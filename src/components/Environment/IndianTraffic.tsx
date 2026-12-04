@@ -945,12 +945,10 @@ export default function IndianTraffic({
         }
       }
 
-      // Distance-culled Rapier kinematic collider (with hysteresis to avoid thrashing)
+      // Distance-culled Rapier kinematic collider (350m radius ensures zero broadphase activation stutters when approaching)
       const handle = handles[i];
       if (handle) {
-        const shouldEnable = handle.enabled
-          ? distSq < 180 * 180
-          : distSq < 155 * 155;
+        const shouldEnable = distSq < 350 * 350;
 
         if (shouldEnable) {
           _upOffset

@@ -109,6 +109,25 @@ export default function TouchControls({
   disabled = false,
   isReversing = false,
 }: TouchControlsProps) {
+  useEffect(() => {
+    const handleClearAll = () => {
+      onTouchControlChange('left', false);
+      onTouchControlChange('right', false);
+      onTouchControlChange('throttle', false);
+      onTouchControlChange('brake', false);
+      onTouchControlChange('handbrake', false);
+    };
+
+    window.addEventListener('blur', handleClearAll);
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) handleClearAll();
+    });
+
+    return () => {
+      window.removeEventListener('blur', handleClearAll);
+    };
+  }, [onTouchControlChange]);
+
   if (disabled) return null;
 
   return (

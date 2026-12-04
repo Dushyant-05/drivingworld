@@ -481,6 +481,19 @@ export function createRoadTextures(maxAnisotropy = 8): RoadTextureSet {
   asphaltRoughness.wrapT = THREE.RepeatWrapping;
   asphaltRoughness.anisotropy = maxAnisotropy;
 
+  const configureTex = (tex: THREE.Texture) => {
+    tex.generateMipmaps = true;
+    tex.minFilter = THREE.LinearMipmapLinearFilter;
+    tex.magFilter = THREE.LinearFilter;
+  };
+  configureTex(asphalt2LaneMap);
+  configureTex(asphalt4LaneMap);
+  configureTex(asphaltTownMap);
+  configureTex(asphaltRuralMap);
+  configureTex(asphaltPlainMap);
+  configureTex(asphaltNormal);
+  configureTex(asphaltRoughness);
+
   return {
     asphalt2LaneMap,
     asphalt4LaneMap,
@@ -615,6 +628,15 @@ export function createTerrainTextureSet(maxAnisotropy = 4): TerrainTextureSet {
   const waterNormalMap = buildNormalFromHeight(wData, wSize, 1.85, true);
   waterNormalMap.repeat.set(4, 4);
   waterNormalMap.anisotropy = maxAnisotropy;
+
+  const configureTex = (tex: THREE.Texture) => {
+    tex.generateMipmaps = true;
+    tex.minFilter = THREE.LinearMipmapLinearFilter;
+    tex.magFilter = THREE.LinearFilter;
+  };
+  configureTex(grassDetailMap);
+  configureTex(terrainNormalMap);
+  configureTex(waterNormalMap);
 
   return { grassDetailMap, terrainNormalMap, waterNormalMap };
 }

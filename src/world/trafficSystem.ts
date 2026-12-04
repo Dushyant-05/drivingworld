@@ -921,7 +921,7 @@ export class IndianTrafficManager {
         const dx = other.position.x - u.position.x;
         const dz = other.position.z - u.position.z;
         const distSq = dx * dx + dz * dz;
-        if (distSq > 72 * 72) continue;
+        if (distSq > 52 * 52) continue;
         if (Math.abs(other.position.y - u.position.y) > 4.2) continue;
 
         const longDist = dx * fwdX + dz * fwdZ;
