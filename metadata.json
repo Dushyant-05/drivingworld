@@ -1,0 +1,8 @@
+{
+  "name": "OPENROAD",
+  "description": "An open-world mountain highway driving simulator with realistic Rapier vehicle physics, dynamic cameras, and procedural 3D environments.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

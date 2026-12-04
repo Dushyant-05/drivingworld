@@ -1,0 +1,329 @@
+'use client';
+
+import { useEffect, useMemo, useRef } from 'react';
+import { Camera, Eye, EyeOff, MapPin, RotateCcw, SlidersHorizontal } from 'lucide-react';
+import { roadSpline } from '@/src/world/roadSpline';
+import type { CameraMode, SpeedUnit, VehicleTelemetry } from '@/src/types/game';
+
+interface DrivingHUDProps {
+  telemetry: VehicleTelemetry;
+  liveTelemetryRef: React.MutableRefObject<VehicleTelemetry | null>;
+  cameraMode: CameraMode;
+  speedUnit: SpeedUnit;
+  hudHidden: boolean;
+  onToggleCamera: () => void;
+  onResetVehicle: () => void;
+  onOpenMenu: () => void;
+  onToggleHud: () => void;
+}
+
+const MINIMAP_SIZE = 132;
+const MINIMAP_SCALE = 0.092;
+
+function MinimapCanvas({
+  liveTelemetryRef,
+  regionName,
+}: {
+  liveTelemetryRef: React.MutableRefObject<VehicleTelemetry | null>;
+  regionName: string;
+}) {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const mapData = useMemo(() => roadSpline.getMapData(), []);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    canvas.width = MINIMAP_SIZE * dpr;
+    canvas.height = MINIMAP_SIZE * dpr;
+
+    let rafId = 0;
+    let lastDraw = 0;
+
+    const draw = (now: number) => {
+      rafId = window.requestAnimationFrame(draw);
+      if (now - lastDraw < 36) return;
+      lastDraw = now;
+
+      const tel = liveTelemetryRef.current;
+      const px = tel?.position[0] ?? 0;
+      const pz = tel?.position[2] ?? 0;
+      const qx = tel?.quaternion[0] ?? 0;
+      const qy = tel?.quaternion[1] ?? 0;
+      const qz = tel?.quaternion[2] ?? 0;
+      const qw = tel?.quaternion[3] ?? 1;
+
+      const fx = -2 * (qx * qz + qw * qy);
+      const fz = 2 * (qx * qx + qy * qy) - 1;
+      const heading = Math.atan2(fx, -fz);
+
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, MINIMAP_SIZE, MINIMAP_SIZE);
+
+      const half = MINIMAP_SIZE * 0.5;
+      const toCanvasX = (wx: number) => half + (wx - px) * MINIMAP_SCALE;
+      const toCanvasY = (wz: number) => half + (wz - pz) * MINIMAP_SCALE;
+
+      ctx.fillStyle = 'rgba(10, 14, 22, 0.72)';
+      ctx.fillRect(0, 0, MINIMAP_SIZE, MINIMAP_SIZE);
+
+      if (mapData.riverPoints.length > 1) {
+        ctx.save();
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.strokeStyle = 'rgba(56, 189, 248, 0.28)';
+        ctx.lineWidth = Math.max(3, 32 * MINIMAP_SCALE);
+        ctx.beginPath();
+        for (let i = 0; i < mapData.riverPoints.length; i++) {
+          const rp = mapData.riverPoints[i];
+          const cx = toCanvasX(rp.x);
+          const cy = toCanvasY(rp.z);
+          if (i === 0) ctx.moveTo(cx, cy);
+          else ctx.lineTo(cx, cy);
+        }
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      ctx.save();
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      for (let r = 0; r < mapData.roads.length; r++) {
+        const road = mapData.roads[r];
+        if (road.points.length < 2) continue;
+        const isMain = road.id === 'main';
+        ctx.strokeStyle = isMain ? 'rgba(255, 255, 255, 0.72)' : 'rgba(255, 255, 255, 0.38)';
+        ctx.lineWidth = isMain ? 2.8 : 1.7;
+
+        ctx.beginPath();
+        for (let i = 0; i < road.points.length; i++) {
+          const [rx, rz] = road.points[i];
+          const cx = toCanvasX(rx);
+          const cy = toCanvasY(rz);
+          if (i === 0) ctx.moveTo(cx, cy);
+          else ctx.lineTo(cx, cy);
+        }
+        if (road.closed) ctx.closePath();
+        ctx.stroke();
+      }
+      ctx.restore();
+
+      ctx.save();
+      ctx.translate(half, half);
+      ctx.rotate(heading);
+
+      ctx.fillStyle = 'rgba(251, 191, 36, 0.32)';
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(-8, -18);
+      ctx.lineTo(8, -18);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.fillStyle = '#fbbf24';
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(0, -6);
+      ctx.lineTo(4.5, 4.5);
+      ctx.lineTo(0, 2);
+      ctx.lineTo(-4.5, 4.5);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.restore();
+    };
+
+    rafId = window.requestAnimationFrame(draw);
+    return () => window.cancelAnimationFrame(rafId);
+  }, [liveTelemetryRef, mapData]);
+
+  return (
+    <div className="w-[140px] rounded-2xl bg-slate-950/75 backdrop-blur-md border border-white/[0.16] p-1 shadow-[0_8px_32px_rgba(0,0,0,0.4)] overflow-hidden">
+      <div className="relative rounded-xl overflow-hidden border border-white/10">
+        <canvas
+          ref={canvasRef}
+          style={{ width: MINIMAP_SIZE, height: MINIMAP_SIZE }}
+          className="block"
+        />
+      </div>
+      <div className="flex items-center justify-center gap-1 px-1.5 py-1 text-[9.5px] font-medium tracking-wide text-slate-200 truncate">
+        <MapPin className="w-2.5 h-2.5 text-amber-400 shrink-0" />
+        <span className="truncate">{regionName}</span>
+      </div>
+    </div>
+  );
+}
+
+export default function DrivingHUD({
+  telemetry,
+  liveTelemetryRef,
+  cameraMode,
+  speedUnit,
+  hudHidden,
+  onToggleCamera,
+  onResetVehicle,
+  onOpenMenu,
+  onToggleHud,
+}: DrivingHUDProps) {
+  const speed = speedUnit === 'kmh' ? telemetry.speedKmh : telemetry.speedMph;
+  const unitLabel = speedUnit === 'kmh' ? 'KM/H' : 'MPH';
+  const gearMode = telemetry.gearMode;
+  const gearSubLabel = gearMode === 'D' && telemetry.gear > 0 ? String(telemetry.gear) : '';
+
+  const rpmRatio = Math.max(0, Math.min(1, telemetry.rpm / telemetry.maxRpm));
+
+  if (hudHidden) {
+    return (
+      <div className="pointer-events-none fixed inset-0 z-20 p-5 flex items-start justify-end">
+        <button
+          type="button"
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={(e) => {
+            e.currentTarget.blur();
+            onToggleHud();
+          }}
+          className="pointer-events-auto flex items-center justify-center w-10 h-10 rounded-full bg-slate-950/80 backdrop-blur-md border border-white/20 text-slate-100 hover:bg-slate-900 transition-all cursor-pointer shadow-xl"
+          title="Show HUD (H)"
+          aria-label="Show HUD"
+        >
+          <Eye className="w-4 h-4 text-amber-400" />
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <div className="pointer-events-none fixed inset-0 z-20 flex flex-col justify-between p-4 sm:p-6 select-none">
+      {/* Top Row: Completely empty left corner + Icon-only top-right Liquid Glass controls */}
+      <div className="flex items-center justify-between gap-4">
+        <div />
+
+        <div className="pointer-events-auto flex items-center gap-2">
+          <button
+            type="button"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={(e) => {
+              e.currentTarget.blur();
+              onToggleCamera();
+            }}
+            className="flex items-center justify-center w-10 h-10 rounded-full bg-slate-950/75 backdrop-blur-md border border-white/18 text-slate-100 hover:bg-slate-900 hover:border-white/30 transition-all cursor-pointer shadow-xl"
+            title={`Switch Camera (${cameraMode === 'chase' ? 'Chase' : 'Hood'})`}
+            aria-label="Switch Camera"
+          >
+            <Camera className="w-4 h-4 text-amber-400" />
+          </button>
+
+          <button
+            type="button"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={(e) => {
+              e.currentTarget.blur();
+              onResetVehicle();
+            }}
+            className="flex items-center justify-center w-10 h-10 rounded-full bg-slate-950/75 backdrop-blur-md border border-white/18 text-slate-100 hover:bg-slate-900 hover:border-white/30 transition-all cursor-pointer shadow-xl"
+            title="Reset to Road (R)"
+            aria-label="Reset Vehicle"
+          >
+            <RotateCcw className="w-4 h-4 text-slate-200" />
+          </button>
+
+          <button
+            type="button"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={(e) => {
+              e.currentTarget.blur();
+              onToggleHud();
+            }}
+            className="flex items-center justify-center w-10 h-10 rounded-full bg-slate-950/75 backdrop-blur-md border border-white/18 text-slate-100 hover:bg-slate-900 hover:border-white/30 transition-all cursor-pointer shadow-xl"
+            title="Hide HUD (H)"
+            aria-label="Hide HUD"
+          >
+            <EyeOff className="w-4 h-4 text-slate-200" />
+          </button>
+
+          <button
+            type="button"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={(e) => {
+              e.currentTarget.blur();
+              onOpenMenu();
+            }}
+            className="flex items-center justify-center w-10 h-10 rounded-full bg-slate-950/75 backdrop-blur-md border border-white/18 text-slate-100 hover:bg-slate-900 hover:border-white/30 transition-all cursor-pointer shadow-xl"
+            title="Settings Menu"
+            aria-label="Settings Menu"
+          >
+            <SlidersHorizontal className="w-4 h-4 text-amber-400" />
+          </button>
+        </div>
+      </div>
+
+      {/* Bottom Row: Minimap (Left) + High-Contrast Liquid Glass Speedometer (Right) */}
+      <div className="flex items-end justify-between gap-4">
+        <div>
+          <MinimapCanvas
+            liveTelemetryRef={liveTelemetryRef}
+            regionName={telemetry.regionName}
+          />
+        </div>
+
+        {/* High-Contrast Liquid Glass Instrument Pod */}
+        <div className="pointer-events-auto flex items-center gap-4 px-5 py-3 rounded-2xl bg-slate-950/82 backdrop-blur-md border border-white/20 shadow-[0_8px_32px_rgba(0,0,0,0.45)]">
+          {/* Speed & Unit */}
+          <div className="flex items-baseline gap-1.5">
+            <span className="font-[family-name:var(--font-display)] text-5xl sm:text-6xl font-bold leading-none tracking-tight text-white tabular-nums drop-shadow-md">
+              {speed}
+            </span>
+            <span className="text-[11px] font-bold tracking-widest text-amber-300/90">
+              {unitLabel}
+            </span>
+          </div>
+
+          <div className="w-px h-8 bg-white/20" />
+
+          {/* Gear Indicator */}
+          <div className="flex flex-col items-center justify-center min-w-[32px]">
+            <span
+              className={`font-[family-name:var(--font-display)] text-3xl font-bold leading-none tabular-nums drop-shadow-sm ${
+                gearMode === 'R'
+                  ? 'text-sky-400'
+                  : gearMode === 'P' || gearMode === 'N'
+                    ? 'text-slate-100'
+                    : 'text-amber-400'
+              }`}
+            >
+              {gearMode}
+            </span>
+            {gearSubLabel && (
+              <span className="text-[11px] font-bold text-slate-200 tabular-nums -mt-0.5">
+                {gearSubLabel}
+              </span>
+            )}
+          </div>
+
+          <div className="w-px h-8 bg-white/20" />
+
+          {/* Sharp RPM Indicator */}
+          <div className="w-24 sm:w-28 flex flex-col justify-center gap-1.5">
+            <div className="w-full h-2 rounded-full bg-white/12 overflow-hidden shadow-inner">
+              <div
+                className={`h-full transition-all duration-75 rounded-full ${
+                  rpmRatio > 0.85 ? 'bg-red-500 shadow-[0_0_8px_rgba(239,68,68,0.6)]' : rpmRatio > 0.7 ? 'bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.6)]' : 'bg-white'
+                }`}
+                style={{ width: `${rpmRatio * 100}%` }}
+              />
+            </div>
+            <div className="flex items-center justify-between text-[10px] font-mono text-slate-300 font-semibold tracking-wide uppercase tabular-nums">
+              <span>{telemetry.rpm} RPM</span>
+              {telemetry.handbrake && <span className="text-amber-400 font-bold">HB</span>}
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

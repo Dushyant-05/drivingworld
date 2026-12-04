@@ -1,0 +1,417 @@
+import RAPIER from '@dimforge/rapier3d-compat';
+import {
+  buildRoadMeshData,
+  buildRoadVergeGeometry,
+  getWorldPropsData,
+} from '@/src/world/worldData';
+import { roadSpline } from '@/src/world/roadSpline';
+import {
+  WORLD_BOUNDS,
+  buildGuardrailColliderData,
+  buildMedianColliderData,
+  buildTerrainChunkPhysicsBuffers,
+  getSpeedBreakerPlacements,
+  getTerrainChunkCoords,
+} from '@/src/world/terrainGeometry';
+
+let rapierInitPromise: Promise<typeof RAPIER> | null = null;
+
+export async function ensureRapierInitialized(): Promise<typeof RAPIER> {
+  if (!rapierInitPromise) {
+    rapierInitPromise = RAPIER.init().then(() => RAPIER);
+  }
+  return rapierInitPromise;
+}
+
+export interface PhysicsEnvironment {
+  rapier: typeof RAPIER;
+  world: RAPIER.World;
+  roadCollider: RAPIER.Collider;
+  vergeCollider: RAPIER.Collider;
+  guardrailCollider: RAPIER.Collider;
+  medianCollider: RAPIER.Collider;
+  softObstacleHandles: Set<number>;
+  groundHandles: Set<number>;
+  syncTerrainChunks: (x: number, z: number) => void;
+  dispose: () => void;
+}
+
+function yawToQuat(yaw: number): { x: number; y: number; z: number; w: number } {
+  const half = yaw * 0.5;
+  return { x: 0, y: Math.sin(half), z: 0, w: Math.cos(half) };
+}
+
+function rotateLocalXZ(
+  origin: [number, number, number],
+  yaw: number,
+  lx: number,
+  ly: number,
+  lz: number,
+): [number, number, number] {
+  const c = Math.cos(yaw);
+  const s = Math.sin(yaw);
+  return [
+    origin[0] + lx * c + lz * s,
+    origin[1] + ly,
+    origin[2] - lx * s + lz * c,
+  ];
+}
+
+export async function createPhysicsWorld(): Promise<PhysicsEnvironment> {
+  const rapier = await ensureRapierInitialized();
+  const world = new rapier.World({ x: 0.0, y: -9.81, z: 0.0 });
+  world.timestep = 1 / 60;
+  world.numSolverIterations = 8;
+
+  // Road surface TriMesh (2-lane, 4-lane NH, town, rural, junction aprons, forecourts & town streets)
+  const roadData = buildRoadMeshData();
+  const roadDesc = rapier.ColliderDesc.trimesh(
+    roadData.physicsVertices,
+    roadData.physicsIndices,
+  )
+    .setFriction(0.95)
+    .setRestitution(0.0);
+  const roadCollider = world.createCollider(roadDesc);
+
+  // Gravel road verge TriMesh matching MountainRoad vergeGeo 1:1
+  const vergeGeo = buildRoadVergeGeometry();
+  const vergePosAttr = vergeGeo.getAttribute('position');
+  const vergeIdxAttr = vergeGeo.getIndex();
+  const vergeVerts = new Float32Array(vergePosAttr.array as Float32Array);
+  const vergeIndices = vergeIdxAttr
+    ? new Uint32Array(vergeIdxAttr.array as Uint16Array | Uint32Array)
+    : new Uint32Array(0);
+  vergeGeo.dispose();
+
+  const vergeDesc = rapier.ColliderDesc.trimesh(vergeVerts, vergeIndices)
+    .setFriction(0.80)
+    .setRestitution(0.0);
+  const vergeCollider = world.createCollider(vergeDesc);
+
+  const groundHandles = new Set<number>([roadCollider.handle, vergeCollider.handle]);
+
+  // Exact 72x72 Chunked Terrain Colliders matching TerrainMesh 1:1 (active 3x3 = 1200m x 1200m around vehicle)
+  const PHYS_CHUNK_RADIUS = 1;
+  const MAX_CACHED_PHYS_CHUNKS = 20;
+  const chunkColliders = new Map<string, RAPIER.Collider>();
+  let lastPhysChunk: [number, number] | null = null;
+
+  const syncTerrainChunks = (x: number, z: number) => {
+    const [pcx, pcz] = getTerrainChunkCoords(x, z);
+    if (lastPhysChunk && lastPhysChunk[0] === pcx && lastPhysChunk[1] === pcz) {
+      return;
+    }
+    lastPhysChunk = [pcx, pcz];
+
+    const maxC = WORLD_BOUNDS.chunksPerAxis - 1;
+    const activeKeys = new Set<string>();
+    let topologyChanged = false;
+
+    for (let dz = -PHYS_CHUNK_RADIUS; dz <= PHYS_CHUNK_RADIUS; dz++) {
+      for (let dx = -PHYS_CHUNK_RADIUS; dx <= PHYS_CHUNK_RADIUS; dx++) {
+        const cx = pcx + dx;
+        const cz = pcz + dz;
+        if (cx < 0 || cx > maxC || cz < 0 || cz > maxC) continue;
+        const key = `${cx}_${cz}`;
+        activeKeys.add(key);
+
+        let col = chunkColliders.get(key);
+        if (col) {
+          // Refresh LRU order
+          chunkColliders.delete(key);
+          chunkColliders.set(key, col);
+          if (!col.isEnabled()) {
+            col.setEnabled(true);
+            topologyChanged = true;
+          }
+          groundHandles.add(col.handle);
+        } else {
+          const { vertices, indices } = buildTerrainChunkPhysicsBuffers(cx, cz, 72);
+          const desc = rapier.ColliderDesc.trimesh(vertices, indices)
+            .setFriction(0.78)
+            .setRestitution(0.0);
+          col = world.createCollider(desc);
+          chunkColliders.set(key, col);
+          groundHandles.add(col.handle);
+          topologyChanged = true;
+        }
+      }
+    }
+
+    for (const [key, col] of chunkColliders.entries()) {
+      if (!activeKeys.has(key) && col.isEnabled()) {
+        col.setEnabled(false);
+        groundHandles.delete(col.handle);
+        topologyChanged = true;
+      }
+    }
+
+    while (chunkColliders.size > MAX_CACHED_PHYS_CHUNKS) {
+      const oldestKey = chunkColliders.keys().next().value;
+      if (!oldestKey || activeKeys.has(oldestKey)) break;
+      const oldCol = chunkColliders.get(oldestKey);
+      if (oldCol) {
+        groundHandles.delete(oldCol.handle);
+        world.removeCollider(oldCol, false);
+        topologyChanged = true;
+      }
+      chunkColliders.delete(oldestKey);
+    }
+
+    if (topologyChanged) {
+      const prevDt = world.timestep;
+      world.timestep = 0;
+      world.step();
+      world.timestep = prevDt;
+    }
+  };
+
+  // Pre-warm initial 3x3 terrain chunks around spawn
+  const initSpawn = roadSpline.getSpawnTransform(0);
+  syncTerrainChunks(initSpawn.position[0], initSpawn.position[2]);
+
+  // Guardrail barrier walls (smooth deflection, zero restitution bounce)
+  const railData = buildGuardrailColliderData();
+  const railDesc = rapier.ColliderDesc.trimesh(railData.vertices, railData.indices)
+    .setFriction(0.14)
+    .setFrictionCombineRule(rapier.CoefficientCombineRule.Min)
+    .setRestitution(0.0)
+    .setRestitutionCombineRule(rapier.CoefficientCombineRule.Min);
+  const guardrailCollider = world.createCollider(railDesc);
+
+  // Region C Concrete Median Divider (with tapered closed bullnose ends, zero bounce)
+  const medianData = buildMedianColliderData();
+  const medianDesc = rapier.ColliderDesc.trimesh(
+    medianData.vertices,
+    medianData.indices,
+  )
+    .setFriction(0.14)
+    .setFrictionCombineRule(rapier.CoefficientCombineRule.Min)
+    .setRestitution(0.0)
+    .setRestitutionCombineRule(rapier.CoefficientCombineRule.Min);
+  const medianCollider = world.createCollider(medianDesc);
+
+  // Region D & Toll Plaza approach gentle speed breakers
+  const breakers = getSpeedBreakerPlacements();
+  for (const sb of breakers) {
+    const sbDesc = rapier.ColliderDesc.roundCuboid(
+      sb.halfExtents[0],
+      sb.halfExtents[1],
+      sb.halfExtents[2],
+      0.025,
+    )
+      .setTranslation(sb.position[0], sb.position[1], sb.position[2])
+      .setRotation({
+        x: sb.quaternion[0],
+        y: sb.quaternion[1],
+        z: sb.quaternion[2],
+        w: sb.quaternion[3],
+      })
+      .setFriction(0.9)
+      .setRestitution(0.0);
+    const sbCol = world.createCollider(sbDesc);
+    groundHandles.add(sbCol.handle);
+  }
+
+  // Static World Obstacle Colliders (trees, buildings, hero landmarks, poles, boulders, soft signs)
+  const worldProps = getWorldPropsData();
+  const softObstacleHandles = new Set<number>();
+
+  const addCylinderCollider = (
+    x: number,
+    yBase: number,
+    z: number,
+    halfH: number,
+    radius: number,
+    friction = 0.25,
+    isSoftSensor = false,
+  ) => {
+    const desc = rapier.ColliderDesc.cylinder(halfH, radius)
+      .setTranslation(x, yBase + halfH - 0.15, z)
+      .setFriction(friction)
+      .setFrictionCombineRule(rapier.CoefficientCombineRule.Min)
+      .setRestitution(0.0)
+      .setRestitutionCombineRule(rapier.CoefficientCombineRule.Min);
+    if (isSoftSensor) {
+      desc.setSensor(true);
+    }
+    const col = world.createCollider(desc);
+    if (isSoftSensor) {
+      softObstacleHandles.add(col.handle);
+    }
+  };
+
+  const addBoxCollider = (
+    x: number,
+    yCenter: number,
+    z: number,
+    hx: number,
+    hy: number,
+    hz: number,
+    yaw: number,
+    friction = 0.25,
+  ) => {
+    const desc = rapier.ColliderDesc.cuboid(hx, hy, hz)
+      .setTranslation(x, yCenter, z)
+      .setRotation(yawToQuat(yaw))
+      .setFriction(friction)
+      .setFrictionCombineRule(rapier.CoefficientCombineRule.Min)
+      .setRestitution(0.0)
+      .setRestitutionCombineRule(rapier.CoefficientCombineRule.Min);
+    world.createCollider(desc);
+  };
+
+  // 1. Tree trunks & bamboo clumps near drivable corridor (roadDist < 85m)
+  const treeGroups: { items: { position: [number, number, number]; scale: number }[]; baseR: number }[] = [
+    { items: worldProps.broadleafTrees, baseR: 0.42 },
+    { items: worldProps.hillTrees, baseR: 0.34 },
+    { items: worldProps.betelPalms, baseR: 0.18 },
+    { items: worldProps.coconutPalms, baseR: 0.24 },
+    { items: worldProps.bambooClumps, baseR: 0.40 },
+  ];
+  for (const grp of treeGroups) {
+    for (const item of grp.items) {
+      const rq = roadSpline.queryXZ(item.position[0], item.position[2]);
+      if (rq.distance > rq.halfWidth + 85) continue;
+      addCylinderCollider(
+        item.position[0],
+        item.position[1],
+        item.position[2],
+        2.6,
+        Math.max(0.16, grp.baseR * item.scale),
+        0.32,
+      );
+    }
+  }
+
+  // 2. Granite boulders near drivable corridor (vertical-walled cylinder so car never launches up a ramp face)
+  for (const rock of worldProps.rocks) {
+    const rq = roadSpline.queryXZ(rock.position[0], rock.position[2]);
+    if (rq.distance > rq.halfWidth + 85) continue;
+    const rad = Math.max(0.5, (rock.scale[0] + rock.scale[2]) * 0.42);
+    const halfH = Math.max(1.2, rock.scale[1] * 0.95);
+    addCylinderCollider(rock.position[0], rock.position[1], rock.position[2], halfH, rad, 0.38);
+  }
+
+  // 3. Roadside Buildings, Houses, Temples, Viewpoints, Bus Stops, Stalls & Billboards
+  for (const st of worldProps.structures) {
+    const sc = st.scale;
+    const [px, py, pz] = st.position;
+    if (st.kind === 'assam-house') {
+      addBoxCollider(px, py + 1.9, pz, 3.8 * sc, 2.0, 3.0 * sc, st.rotationY, 0.28);
+    } else if (st.kind === 'town-building') {
+      const w = (6.9 + (st.variant % 2) * 1.4) * 0.5 * sc;
+      addBoxCollider(px, py + 3.0, pz, w, 3.1, 3.1 * sc, st.rotationY, 0.28);
+    } else if (st.kind === 'temple') {
+      addBoxCollider(px, py + 2.1, pz, 2.75 * sc, 2.2, 2.75 * sc, st.rotationY, 0.3);
+    } else if (st.kind === 'viewpoint') {
+      addBoxCollider(px, py + 1.4, pz, 4.25 * sc, 1.5, 2.6 * sc, st.rotationY, 0.3);
+    } else if (st.kind === 'bus-stop') {
+      addBoxCollider(px, py + 1.25, pz, 2.4 * sc, 1.35, 1.05 * sc, st.rotationY, 0.25);
+    } else if (
+      st.kind === 'tea-stall' ||
+      st.kind === 'fruit-vendor' ||
+      st.kind === 'kirana-shop' ||
+      st.kind === 'market-stall'
+    ) {
+      addBoxCollider(px, py + 1.3, pz, 1.75 * sc, 1.35, 1.18 * sc, st.rotationY, 0.28);
+    } else if (st.kind === 'billboard') {
+      for (const lx of [-2.4, 2.4]) {
+        const p = rotateLocalXZ(st.position, st.rotationY, lx, 0, 0);
+        addCylinderCollider(p[0], p[1], p[2], 2.8, 0.20, 0.25);
+      }
+    }
+  }
+
+  // 4. Hero Landmarks: NHAI Toll Plaza Islands, Petrol Pump, Highway Dhaba
+  const { tollPlaza, petrolPump, highwayDhaba } = worldProps;
+  for (const ix of [-9.6, -4.8, 0, 4.8, 9.6]) {
+    const p = rotateLocalXZ(tollPlaza.position, tollPlaza.rotationY, ix, 1.5, 0);
+    addBoxCollider(p[0], p[1], p[2], 0.56, 1.65, 5.75, tollPlaza.rotationY, 0.16);
+  }
+
+  for (const [cx, cz] of [
+    [-5.2, -2.4],
+    [5.2, -2.4],
+    [-5.2, 2.4],
+    [5.2, 2.4],
+  ]) {
+    const p = rotateLocalXZ(petrolPump.position, petrolPump.rotationY, cx, 0, cz);
+    addCylinderCollider(p[0], p[1], p[2], 2.6, 0.28, 0.2);
+  }
+  for (const dx of [-3.2, 3.2]) {
+    const p = rotateLocalXZ(petrolPump.position, petrolPump.rotationY, dx, 1.2, 0);
+    addBoxCollider(p[0], p[1], p[2], 0.72, 1.3, 2.1, petrolPump.rotationY, 0.22);
+  }
+  {
+    const officeP = rotateLocalXZ(petrolPump.position, petrolPump.rotationY, 0, 1.8, -5.2);
+    addBoxCollider(officeP[0], officeP[1], officeP[2], 4.7, 1.9, 1.7, petrolPump.rotationY, 0.28);
+    const pylonP = rotateLocalXZ(petrolPump.position, petrolPump.rotationY, 7.4, 2.4, 4.8);
+    addBoxCollider(pylonP[0], pylonP[1], pylonP[2], 0.7, 2.6, 0.28, petrolPump.rotationY, 0.25);
+  }
+
+  {
+    const hallP = rotateLocalXZ(highwayDhaba.position, highwayDhaba.rotationY, 0, 1.75, -2.5);
+    addBoxCollider(hallP[0], hallP[1], hallP[2], 5.6, 1.9, 1.15, highwayDhaba.rotationY, 0.28);
+    for (const px of [-5.2, -1.8, 1.8, 5.2]) {
+      const colP = rotateLocalXZ(highwayDhaba.position, highwayDhaba.rotationY, px, 0, 2.8);
+      addCylinderCollider(colP[0], colP[1], colP[2], 1.7, 0.18, 0.25);
+    }
+  }
+
+  // 5. Electric poles, gantry stanchions, and soft roadside signs/milestones
+  for (const ep of worldProps.electricPoles) {
+    addCylinderCollider(ep.position[0], ep.position[1], ep.position[2], 3.4, 0.18, 0.22);
+  }
+
+  for (const sign of worldProps.signs) {
+    if (sign.isGantry) {
+      for (const lx of [-10.4, 10.4]) {
+        const p = rotateLocalXZ(sign.position, sign.rotationY, lx, 0, 0);
+        addCylinderCollider(p[0], p[1], p[2], 3.5, 0.26, 0.2);
+      }
+    } else {
+      // Small roadside signpost: sensor obstacle so hitting it gently scrubs speed without launching the car
+      addCylinderCollider(sign.position[0], sign.position[1], sign.position[2], 1.4, 0.22, 0.1, true);
+    }
+  }
+
+  for (const ms of worldProps.milestones) {
+    // Small roadside milestone: soft sensor obstacle (gentle thud/scrub, never launches the car)
+    addCylinderCollider(ms.position[0], ms.position[1], ms.position[2], 0.9, 0.26, 0.1, true);
+  }
+
+  // 6. Bridge support piers under river & stream bridges
+  for (const pier of worldProps.bridgePiers) {
+    for (const px of [-pier.width * 0.34, pier.width * 0.34]) {
+      const p = rotateLocalXZ(pier.position, pier.rotationY, px, 0, 0);
+      addCylinderCollider(p[0], p[1] - pier.height * 0.5, p[2], pier.height * 0.5, 0.65, 0.28);
+    }
+  }
+
+  // Populate Rapier query pipeline immediately so frame-0 wheel raycasts never miss
+  world.step();
+
+  return {
+    rapier,
+    world,
+    roadCollider,
+    vergeCollider,
+    guardrailCollider,
+    medianCollider,
+    softObstacleHandles,
+    groundHandles,
+    syncTerrainChunks,
+    dispose: () => {
+      chunkColliders.clear();
+      roadData.geometry2Lane.dispose();
+      roadData.geometry4Lane.dispose();
+      roadData.geometryTown.dispose();
+      roadData.geometryRural.dispose();
+      roadData.junctionApronGeo.dispose();
+      roadData.bridgeDeckGeo.dispose();
+      roadData.bridgeCurbGeo.dispose();
+      world.free();
+    },
+  };
+}
