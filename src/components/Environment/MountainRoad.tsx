@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
-import { useThree } from '@react-three/fiber';
+import { useFrame, useThree } from '@react-three/fiber';
 import { LANDMARK_T, roadSpline } from '@/src/world/roadSpline';
 import {
   getSpeedBreakerPlacements,
@@ -16,11 +16,170 @@ import {
   type IndianSignKind,
 } from '@/src/world/worldData';
 import {
+  createConcreteNormalTexture,
   createConcreteTexture,
   createCrosswalkTexture,
   createRoadTextures,
   createSignTexture,
 } from '@/src/systems/proceduralTextures';
+
+function applyRoadSurfaceShader(
+  mat: THREE.MeshStandardMaterial,
+  cloudTimeUniform: { value: number },
+  sheenContrast = 1.0,
+) {
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uRoadCloudTime = cloudTimeUniform;
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+         varying vec3 vRoadWorldPos;`,
+      )
+      .replace(
+        '#include <project_vertex>',
+        `#include <project_vertex>
+         vRoadWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;`,
+      );
+
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+         uniform float uRoadCloudTime;
+         varying vec3 vRoadWorldPos;
+         const vec3 ROAD_SUN_DIR = vec3(0.7208, 0.3145, -0.616);
+         float rHash(vec2 p) {
+           p = fract(p * vec2(127.1, 311.7));
+           p += dot(p, p + 34.5);
+           return fract(p.x * p.y);
+         }
+         float rNoise(vec2 p) {
+           vec2 i = floor(p);
+           vec2 f = fract(p);
+           vec2 u = f * f * (3.0 - 2.0 * f);
+           return mix(
+             mix(rHash(i), rHash(i + vec2(1.0, 0.0)), u.x),
+             mix(rHash(i + vec2(0.0, 1.0)), rHash(i + vec2(1.0, 1.0)), u.x),
+             u.y
+           );
+         }`,
+      )
+      .replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+         // World-space macro bitumen weathering & repaired-patch variation (eliminates longitudinal UV tiling)
+         float rMacro = rNoise(vRoadWorldPos.xz * 0.026);
+         float rMid = rNoise(vRoadWorldPos.xz * 0.115 + vec2(7.3, -4.1));
+         float rPatch = smoothstep(0.66, 0.76, rNoise(vRoadWorldPos.xz * 0.068 + vec2(-3.2, 9.4)));
+         float rFine = rNoise(vRoadWorldPos.xz * 0.65);
+         diffuseColor.rgb *= (0.90 + rMacro * 0.14 + rMid * 0.06);
+         diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.84, 0.85, 0.88), rPatch * 0.36);
+
+         // Warm sun-baked mineral speckling & subtle roadside dust variation
+         diffuseColor.rgb *= (0.96 + rFine * 0.08);
+
+         // Synchronized drifting cloud & canopy dappled sunlight across valley roads
+         vec2 cloudShift = vec2(uRoadCloudTime * 1.4, uRoadCloudTime * 0.6);
+         float rCloud = rNoise((vRoadWorldPos.xz + cloudShift) * 0.0055);
+         float rCanopy = rNoise(vRoadWorldPos.xz * 0.095);
+         float lightVar = mix(0.87, 1.07, smoothstep(0.24, 0.76, rCloud * 0.72 + rCanopy * 0.28));
+         diffuseColor.rgb *= lightVar;`,
+      )
+      .replace(
+        '#include <roughnessmap_fragment>',
+        `#include <roughnessmap_fragment>
+         float rSheen = rNoise(vRoadWorldPos.xz * 0.042 + vec2(2.1, 5.7));
+         float rTrackMod = mix(0.84, 1.06, rSheen);
+         roughnessFactor = clamp(roughnessFactor * mix(1.0, rTrackMod, ${sheenContrast.toFixed(2)}), 0.60, 0.98);`,
+      )
+      .replace(
+        '#include <fog_fragment>',
+        `#ifdef USE_FOG
+           #ifdef FOG_EXP2
+             float fogFactor = 1.0 - exp( - fogDensity * fogDensity * vFogDepth * vFogDepth );
+           #else
+             float fogFactor = smoothstep( fogNear, fogFar, vFogDepth );
+           #endif
+           vec3 rFogDir = normalize(vRoadWorldPos - cameraPosition);
+           float rFogSun = pow(max(0.0, dot(rFogDir, ROAD_SUN_DIR)), 2.2);
+           vec3 rSunHaze = mix(fogColor, vec3(0.95, 0.85, 0.72), rFogSun * 0.56);
+           gl_FragColor.rgb = mix( gl_FragColor.rgb, rSunHaze, fogFactor );
+         #endif`,
+      );
+  };
+  mat.needsUpdate = true;
+}
+
+function applyVergeShader(
+  mat: THREE.MeshStandardMaterial,
+  cloudTimeUniform: { value: number },
+) {
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uRoadCloudTime = cloudTimeUniform;
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+         varying vec3 vVergeWorldPos;`,
+      )
+      .replace(
+        '#include <project_vertex>',
+        `#include <project_vertex>
+         vVergeWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;`,
+      );
+
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+         uniform float uRoadCloudTime;
+         varying vec3 vVergeWorldPos;
+         const vec3 VERGE_SUN_DIR = vec3(0.7208, 0.3145, -0.616);
+         float vHash(vec2 p) {
+           p = fract(p * vec2(127.1, 311.7));
+           p += dot(p, p + 34.5);
+           return fract(p.x * p.y);
+         }
+         float vNoise(vec2 p) {
+           vec2 i = floor(p);
+           vec2 f = fract(p);
+           vec2 u = f * f * (3.0 - 2.0 * f);
+           return mix(
+             mix(vHash(i), vHash(i + vec2(1.0, 0.0)), u.x),
+             mix(vHash(i + vec2(0.0, 1.0)), vHash(i + vec2(1.0, 1.0)), u.x),
+             u.y
+           );
+         }`,
+      )
+      .replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+         float vMacro = vNoise(vVergeWorldPos.xz * 0.052);
+         float vGrassPatch = smoothstep(0.45, 0.82, vNoise(vVergeWorldPos.xz * 0.14 + vec2(3.7, -6.2)));
+         diffuseColor.rgb *= (0.86 + vMacro * 0.28);
+         diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.24, 0.35, 0.16), vGrassPatch * 0.28);
+         vec2 vCloudShift = vec2(uRoadCloudTime * 1.4, uRoadCloudTime * 0.6);
+         float vCloud = vNoise((vVergeWorldPos.xz + vCloudShift) * 0.0055);
+         diffuseColor.rgb *= mix(0.87, 1.07, smoothstep(0.24, 0.76, vCloud));`,
+      )
+      .replace(
+        '#include <fog_fragment>',
+        `#ifdef USE_FOG
+           #ifdef FOG_EXP2
+             float fogFactor = 1.0 - exp( - fogDensity * fogDensity * vFogDepth * vFogDepth );
+           #else
+             float fogFactor = smoothstep( fogNear, fogFar, vFogDepth );
+           #endif
+           vec3 vFogDir = normalize(vVergeWorldPos - cameraPosition);
+           float vFogSun = pow(max(0.0, dot(vFogDir, VERGE_SUN_DIR)), 2.2);
+           vec3 vSunHaze = mix(fogColor, vec3(0.95, 0.85, 0.72), vFogSun * 0.56);
+           gl_FragColor.rgb = mix( gl_FragColor.rgb, vSunHaze, fogFactor );
+         #endif`,
+      );
+  };
+  mat.needsUpdate = true;
+}
 
 function buildGuardrailBeams(): THREE.BufferGeometry {
   const vertices: number[] = [];
@@ -245,14 +404,14 @@ function createVergeGravelTexture(maxAnisotropy = 4): THREE.CanvasTexture {
   canvas.height = size;
   const ctx = canvas.getContext('2d')!;
 
-  // Smooth Assam laterite shoulder -> crushed shingle gravel -> grassy embankment fringe
+  // Smooth Assam laterite shoulder -> crushed shingle gravel -> organic grassy embankment fringe
   const grad = ctx.createLinearGradient(0, 0, size, 0);
-  grad.addColorStop(0.0, '#3e3832');
-  grad.addColorStop(0.20, '#664c36');
-  grad.addColorStop(0.52, '#74543a');
-  grad.addColorStop(0.80, '#6b5340');
-  grad.addColorStop(0.92, '#555f34');
-  grad.addColorStop(1.0, '#435e2f');
+  grad.addColorStop(0.0, '#443c35');
+  grad.addColorStop(0.18, '#694e38');
+  grad.addColorStop(0.48, '#75563c');
+  grad.addColorStop(0.74, '#66543d');
+  grad.addColorStop(0.87, '#4f5d32');
+  grad.addColorStop(1.0, '#3e5a2b');
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, size, size);
 
@@ -261,19 +420,19 @@ function createVergeGravelTexture(maxAnisotropy = 4): THREE.CanvasTexture {
     s = (s * 16807) % 2147483647;
     return (s - 1) / 2147483646;
   };
-  // Crushed river stones & compacted laterite clods
-  for (let i = 0; i < 22000; i++) {
+  // Crushed river stones, compacted laterite clods & creeping roadside turf tufts
+  for (let i = 0; i < 32000; i++) {
     const x = rand() * size;
     const y = rand() * size;
-    const edgeGrass = x > size * 0.72 && rand() > 0.45;
+    const edgeGrass = x > size * 0.64 && rand() > (0.85 - (x / size) * 0.55);
     if (edgeGrass) {
-      const g = Math.floor(68 + rand() * 44);
-      ctx.fillStyle = `rgba(${g - 12},${g + 12},${g - 26},0.42)`;
-      ctx.fillRect(x, y, 2.0, 4.0);
+      const g = Math.floor(66 + rand() * 48);
+      ctx.fillStyle = `rgba(${g - 10},${g + 14},${g - 24},0.46)`;
+      ctx.fillRect(x, y, 2.0, 4.5);
     } else {
-      const shade = Math.floor(58 + rand() * 78);
-      ctx.fillStyle = `rgba(${shade + 22},${shade + 4},${shade - 14},0.36)`;
-      const sz = rand() > 0.85 ? 3.2 : 2.0;
+      const shade = Math.floor(54 + rand() * 82);
+      ctx.fillStyle = `rgba(${shade + 22},${shade + 4},${shade - 14},0.38)`;
+      const sz = rand() > 0.84 ? 3.2 : 1.9;
       ctx.fillRect(x, y, sz, sz);
     }
   }
@@ -296,9 +455,21 @@ export default function MountainRoad() {
   const milestoneCapRef = useRef<THREE.InstancedMesh>(null);
   const poleMastRef = useRef<THREE.InstancedMesh>(null);
   const poleArmRef = useRef<THREE.InstancedMesh>(null);
+  const lampBracketRef = useRef<THREE.InstancedMesh>(null);
+  const lampBulbRef = useRef<THREE.InstancedMesh>(null);
+  const transformerRef = useRef<THREE.InstancedMesh>(null);
+  const cloudTimeRef = useRef<{ value: number } | null>(null);
 
   const worldProps = useMemo(() => getWorldPropsData(), []);
   const speedBreakers = useMemo(() => getSpeedBreakerPlacements(), []);
+  const lampPoles = useMemo(
+    () => worldProps.electricPoles.filter((p) => p.hasStreetLamp),
+    [worldProps.electricPoles],
+  );
+  const transformerPoles = useMemo(
+    () => worldProps.electricPoles.filter((p) => p.hasTransformer),
+    [worldProps.electricPoles],
+  );
 
   const {
     road2LaneGeo,
@@ -311,6 +482,7 @@ export default function MountainRoad() {
     vergeGeo,
     vergeTex,
     concreteTex,
+    concreteNormal,
     crosswalkTex,
     crosswalkSlabs,
     bridgeJoints,
@@ -329,6 +501,11 @@ export default function MountainRoad() {
     milestoneCapGeo,
     poleMastGeo,
     poleArmGeo,
+    lampBracketGeo,
+    lampBulbGeo,
+    transformerGeo,
+    roadMaterials,
+    cloudTimeUniform,
   } = useMemo(() => {
     const roadMesh = buildRoadMeshData();
     const vGeo = buildRoadVergeGeometry();
@@ -352,7 +529,55 @@ export default function MountainRoad() {
     const rTex = createRoadTextures(maxAniso);
     const vTex = createVergeGravelTexture(maxAniso);
     const cTex = createConcreteTexture(maxAniso);
+    const cNorm = createConcreteNormalTexture(maxAniso);
     const cwTex = createCrosswalkTexture(maxAniso);
+
+    const cTimeUniform = { value: 0 };
+
+    const makeAsphaltMat = (
+      map: THREE.CanvasTexture,
+      normalScale: number,
+      roughness: number,
+      envMapIntensity: number,
+      polyFactor: number,
+      sheenContrast = 1.0,
+    ) => {
+      const mat = new THREE.MeshStandardMaterial({
+        map,
+        normalMap: rTex.asphaltNormal,
+        normalScale: new THREE.Vector2(normalScale, normalScale),
+        roughnessMap: rTex.asphaltRoughness,
+        roughness,
+        metalness: 0.0,
+        envMapIntensity,
+        polygonOffset: true,
+        polygonOffsetFactor: polyFactor,
+        polygonOffsetUnits: polyFactor,
+      });
+      applyRoadSurfaceShader(mat, cTimeUniform, sheenContrast);
+      return mat;
+    };
+
+    const road2LaneMat = makeAsphaltMat(rTex.asphalt2LaneMap, 0.78, 0.94, 0.42, -4, 1.0);
+    const road4LaneMat = makeAsphaltMat(rTex.asphalt4LaneMap, 0.76, 0.92, 0.46, -4, 1.12);
+    const roadTownMat = makeAsphaltMat(rTex.asphaltTownMap, 0.72, 0.94, 0.40, -4, 0.95);
+    const roadRuralMat = makeAsphaltMat(rTex.asphaltRuralMap, 0.84, 0.96, 0.34, -4, 0.80);
+    const junctionApronMat = makeAsphaltMat(rTex.asphaltPlainMap, 0.72, 0.94, 0.42, -2, 0.90);
+    const spurTownMat = makeAsphaltMat(rTex.asphaltTownMap, 0.68, 0.94, 0.40, -2, 0.95);
+    const spurPlainMat = makeAsphaltMat(rTex.asphaltPlainMap, 0.68, 0.94, 0.42, -2, 0.90);
+
+    const vergeMat = new THREE.MeshStandardMaterial({
+      map: vTex,
+      normalMap: cNorm,
+      normalScale: new THREE.Vector2(0.42, 0.42),
+      roughness: 0.96,
+      metalness: 0.0,
+      envMapIntensity: 0.26,
+      polygonOffset: true,
+      polygonOffsetFactor: 1,
+      polygonOffsetUnits: 1,
+    });
+    applyVergeShader(vergeMat, cTimeUniform);
 
     // Town zebra crosswalks flanking the 2 Jorhat Town cross-streets
     const cwSlabs: {
@@ -420,6 +645,10 @@ export default function MountainRoad() {
       'chevron-left',
       'chevron-right',
       'breaker-warn',
+      'narrow-bridge',
+      'tea-estate-sign',
+      'junction-jorhat',
+      'junction-tea',
       'gantry-nh',
       'gantry-town',
     ];
@@ -452,6 +681,13 @@ export default function MountainRoad() {
     epMast.translate(0, 3.5, 0);
     const epArm = new THREE.BoxGeometry(1.25, 0.08, 0.09);
     epArm.translate(0, 6.72, 0);
+    const lBrkGeo = new THREE.BoxGeometry(1.35, 0.07, 0.07);
+    lBrkGeo.rotateZ(0.18);
+    lBrkGeo.translate(0.65, 5.75, 0);
+    const lBulbGeo = new THREE.BoxGeometry(0.44, 0.11, 0.22);
+    lBulbGeo.translate(1.26, 5.84, 0);
+    const xfGeo = new THREE.BoxGeometry(0.68, 0.92, 0.58);
+    xfGeo.translate(-0.42, 4.15, 0);
 
     return {
       road2LaneGeo: roadMesh.geometry2Lane,
@@ -464,6 +700,7 @@ export default function MountainRoad() {
       vergeGeo: vGeo,
       vergeTex: vTex,
       concreteTex: cTex,
+      concreteNormal: cNorm,
       crosswalkTex: cwTex,
       crosswalkSlabs: cwSlabs,
       bridgeJoints: joints,
@@ -482,6 +719,20 @@ export default function MountainRoad() {
       milestoneCapGeo: msCap,
       poleMastGeo: epMast,
       poleArmGeo: epArm,
+      lampBracketGeo: lBrkGeo,
+      lampBulbGeo: lBulbGeo,
+      transformerGeo: xfGeo,
+      roadMaterials: {
+        road2LaneMat,
+        road4LaneMat,
+        roadTownMat,
+        roadRuralMat,
+        junctionApronMat,
+        spurTownMat,
+        spurPlainMat,
+        vergeMat,
+      },
+      cloudTimeUniform: cTimeUniform,
     };
   }, [gl, worldProps.electricPoles, worldProps.spurRoads]);
 
@@ -540,9 +791,14 @@ export default function MountainRoad() {
         dummy.updateMatrix();
         milestoneBaseRef.current.setMatrixAt(i, dummy.matrix);
         milestoneCapRef.current.setMatrixAt(i, dummy.matrix);
+        color.set(ms.capColor);
+        milestoneCapRef.current.setColorAt(i, color);
       }
       milestoneBaseRef.current.instanceMatrix.needsUpdate = true;
       milestoneCapRef.current.instanceMatrix.needsUpdate = true;
+      if (milestoneCapRef.current.instanceColor) {
+        milestoneCapRef.current.instanceColor.needsUpdate = true;
+      }
       milestoneBaseRef.current.computeBoundingSphere();
       milestoneCapRef.current.computeBoundingSphere();
     }
@@ -562,7 +818,50 @@ export default function MountainRoad() {
       poleMastRef.current.computeBoundingSphere();
       poleArmRef.current.computeBoundingSphere();
     }
-  }, [worldProps]);
+
+    if (lampBracketRef.current && lampBulbRef.current && lampPoles.length > 0) {
+      for (let i = 0; i < lampPoles.length; i++) {
+        const ep = lampPoles[i];
+        dummy.position.set(ep.position[0], ep.position[1], ep.position[2]);
+        dummy.rotation.set(0, ep.rotationY, 0);
+        dummy.scale.set(1, 1, 1);
+        dummy.updateMatrix();
+        lampBracketRef.current.setMatrixAt(i, dummy.matrix);
+        lampBulbRef.current.setMatrixAt(i, dummy.matrix);
+      }
+      lampBracketRef.current.instanceMatrix.needsUpdate = true;
+      lampBulbRef.current.instanceMatrix.needsUpdate = true;
+      lampBracketRef.current.computeBoundingSphere();
+      lampBulbRef.current.computeBoundingSphere();
+    }
+
+    if (transformerRef.current && transformerPoles.length > 0) {
+      for (let i = 0; i < transformerPoles.length; i++) {
+        const ep = transformerPoles[i];
+        dummy.position.set(ep.position[0], ep.position[1], ep.position[2]);
+        dummy.rotation.set(0, ep.rotationY, 0);
+        dummy.scale.set(1, 1, 1);
+        dummy.updateMatrix();
+        transformerRef.current.setMatrixAt(i, dummy.matrix);
+      }
+      transformerRef.current.instanceMatrix.needsUpdate = true;
+      transformerRef.current.computeBoundingSphere();
+    }
+  }, [worldProps, lampPoles, transformerPoles]);
+
+  useEffect(() => {
+    cloudTimeRef.current = cloudTimeUniform;
+    return () => {
+      cloudTimeRef.current = null;
+    };
+  }, [cloudTimeUniform]);
+
+  useFrame((_, delta) => {
+    const ct = cloudTimeRef.current;
+    if (ct) {
+      ct.value += Math.min(delta, 0.05);
+    }
+  });
 
   useEffect(() => {
     return () => {
@@ -576,6 +875,7 @@ export default function MountainRoad() {
       vergeGeo.dispose();
       vergeTex.dispose();
       concreteTex.dispose();
+      concreteNormal.dispose();
       crosswalkTex.dispose();
       railBeamGeo.dispose();
       drainCurbGeo.dispose();
@@ -589,6 +889,9 @@ export default function MountainRoad() {
       milestoneCapGeo.dispose();
       poleMastGeo.dispose();
       poleArmGeo.dispose();
+      lampBracketGeo.dispose();
+      lampBulbGeo.dispose();
+      transformerGeo.dispose();
       roadTextures.asphalt2LaneMap.dispose();
       roadTextures.asphalt4LaneMap.dispose();
       roadTextures.asphaltTownMap.dispose();
@@ -596,6 +899,14 @@ export default function MountainRoad() {
       roadTextures.asphaltPlainMap.dispose();
       roadTextures.asphaltNormal.dispose();
       roadTextures.asphaltRoughness.dispose();
+      roadMaterials.road2LaneMat.dispose();
+      roadMaterials.road4LaneMat.dispose();
+      roadMaterials.roadTownMat.dispose();
+      roadMaterials.roadRuralMat.dispose();
+      roadMaterials.junctionApronMat.dispose();
+      roadMaterials.spurTownMat.dispose();
+      roadMaterials.spurPlainMat.dispose();
+      roadMaterials.vergeMat.dispose();
       breakerTex.dispose();
       Object.values(signTextures).forEach((t) => t.dispose());
     };
@@ -610,6 +921,7 @@ export default function MountainRoad() {
     vergeGeo,
     vergeTex,
     concreteTex,
+    concreteNormal,
     crosswalkTex,
     railBeamGeo,
     drainCurbGeo,
@@ -623,7 +935,11 @@ export default function MountainRoad() {
     milestoneCapGeo,
     poleMastGeo,
     poleArmGeo,
+    lampBracketGeo,
+    lampBulbGeo,
+    transformerGeo,
     roadTextures,
+    roadMaterials,
     breakerTex,
     signTextures,
   ]);
@@ -631,84 +947,19 @@ export default function MountainRoad() {
   return (
     <group>
       {/* 2-Lane State Highway & Mountain Ghat Roads */}
-      <mesh geometry={road2LaneGeo} receiveShadow>
-        <meshStandardMaterial
-          map={roadTextures.asphalt2LaneMap}
-          normalMap={roadTextures.asphaltNormal}
-          normalScale={new THREE.Vector2(0.72, 0.72)}
-          roughnessMap={roadTextures.asphaltRoughness}
-          roughness={0.96}
-          metalness={0.0}
-          envMapIntensity={0.28}
-          polygonOffset
-          polygonOffsetFactor={-4}
-          polygonOffsetUnits={-4}
-        />
-      </mesh>
+      <mesh geometry={road2LaneGeo} material={roadMaterials.road2LaneMat} receiveShadow />
 
       {/* 4-Lane Divided Indian National Highway */}
-      <mesh geometry={road4LaneGeo} receiveShadow>
-        <meshStandardMaterial
-          map={roadTextures.asphalt4LaneMap}
-          normalMap={roadTextures.asphaltNormal}
-          normalScale={new THREE.Vector2(0.72, 0.72)}
-          roughnessMap={roadTextures.asphaltRoughness}
-          roughness={0.95}
-          metalness={0.0}
-          envMapIntensity={0.28}
-          polygonOffset
-          polygonOffsetFactor={-4}
-          polygonOffsetUnits={-4}
-        />
-      </mesh>
+      <mesh geometry={road4LaneGeo} material={roadMaterials.road4LaneMat} receiveShadow />
 
       {/* Jorhat Town Main Street */}
-      <mesh geometry={roadTownGeo} receiveShadow>
-        <meshStandardMaterial
-          map={roadTextures.asphaltTownMap}
-          normalMap={roadTextures.asphaltNormal}
-          normalScale={new THREE.Vector2(0.68, 0.68)}
-          roughnessMap={roadTextures.asphaltRoughness}
-          roughness={0.96}
-          metalness={0.0}
-          envMapIntensity={0.26}
-          polygonOffset
-          polygonOffsetFactor={-4}
-          polygonOffsetUnits={-4}
-        />
-      </mesh>
+      <mesh geometry={roadTownGeo} material={roadMaterials.roadTownMat} receiveShadow />
 
       {/* Narrow Assam Rural Village & Tea Estate Roads */}
-      <mesh geometry={roadRuralGeo} receiveShadow>
-        <meshStandardMaterial
-          map={roadTextures.asphaltRuralMap}
-          normalMap={roadTextures.asphaltNormal}
-          normalScale={new THREE.Vector2(0.78, 0.78)}
-          roughnessMap={roadTextures.asphaltRoughness}
-          roughness={0.97}
-          metalness={0.0}
-          envMapIntensity={0.24}
-          polygonOffset
-          polygonOffsetFactor={-4}
-          polygonOffsetUnits={-4}
-        />
-      </mesh>
+      <mesh geometry={roadRuralGeo} material={roadMaterials.roadRuralMat} receiveShadow />
 
       {/* Flared T-Junction Bell-Mouth Aprons */}
-      <mesh geometry={junctionApronGeo} receiveShadow>
-        <meshStandardMaterial
-          map={roadTextures.asphaltPlainMap}
-          normalMap={roadTextures.asphaltNormal}
-          normalScale={new THREE.Vector2(0.68, 0.68)}
-          roughnessMap={roadTextures.asphaltRoughness}
-          roughness={0.96}
-          metalness={0.0}
-          envMapIntensity={0.28}
-          polygonOffset
-          polygonOffsetFactor={-2}
-          polygonOffsetUnits={-2}
-        />
-      </mesh>
+      <mesh geometry={junctionApronGeo} material={roadMaterials.junctionApronMat} receiveShadow />
 
       {/* Jorhat Town Pedestrian Zebra Crosswalks & Stop Bars */}
       {crosswalkSlabs.map((cw, idx) => (
@@ -723,7 +974,7 @@ export default function MountainRoad() {
             map={crosswalkTex}
             transparent
             depthWrite={false}
-            roughness={0.9}
+            roughness={0.86}
             polygonOffset
             polygonOffsetFactor={-6}
             polygonOffsetUnits={-6}
@@ -740,7 +991,7 @@ export default function MountainRoad() {
           receiveShadow
         >
           <boxGeometry args={[bj.width, 0.016, 0.28]} />
-          <meshStandardMaterial color="#475569" metalness={0.62} roughness={0.48} />
+          <meshStandardMaterial color="#475569" metalness={0.68} roughness={0.42} />
         </mesh>
       ))}
 
@@ -748,8 +999,10 @@ export default function MountainRoad() {
       <mesh geometry={bridgeDeckGeo} castShadow receiveShadow>
         <meshStandardMaterial
           map={concreteTex}
-          color="#9ca3af"
-          roughness={0.9}
+          normalMap={concreteNormal}
+          normalScale={new THREE.Vector2(0.55, 0.55)}
+          color="#9ba2ae"
+          roughness={0.88}
           metalness={0.03}
         />
       </mesh>
@@ -757,8 +1010,10 @@ export default function MountainRoad() {
       <mesh geometry={bridgeCurbGeo} castShadow receiveShadow>
         <meshStandardMaterial
           map={concreteTex}
-          color="#b6bcc4"
-          roughness={0.88}
+          normalMap={concreteNormal}
+          normalScale={new THREE.Vector2(0.5, 0.5)}
+          color="#b8bec6"
+          roughness={0.86}
           metalness={0.02}
         />
       </mesh>
@@ -768,66 +1023,64 @@ export default function MountainRoad() {
         <group key={`pier-${idx}`} position={pier.position} rotation={[0, pier.rotationY, 0]}>
           <mesh position={[-pier.width * 0.34, 0, 0]} castShadow receiveShadow>
             <cylinderGeometry args={[0.58, 0.72, pier.height, 10]} />
-            <meshStandardMaterial map={concreteTex} color="#8c949e" roughness={0.9} />
+            <meshStandardMaterial
+              map={concreteTex}
+              normalMap={concreteNormal}
+              normalScale={new THREE.Vector2(0.6, 0.6)}
+              color="#8b939d"
+              roughness={0.89}
+            />
           </mesh>
           <mesh position={[pier.width * 0.34, 0, 0]} castShadow receiveShadow>
             <cylinderGeometry args={[0.58, 0.72, pier.height, 10]} />
-            <meshStandardMaterial map={concreteTex} color="#8c949e" roughness={0.9} />
+            <meshStandardMaterial
+              map={concreteTex}
+              normalMap={concreteNormal}
+              normalScale={new THREE.Vector2(0.6, 0.6)}
+              color="#8b939d"
+              roughness={0.89}
+            />
           </mesh>
           <mesh position={[0, pier.height * 0.5 - 0.55, 0]} castShadow receiveShadow>
             <boxGeometry args={[pier.width * 0.92, 0.75, 1.3]} />
-            <meshStandardMaterial map={concreteTex} color="#9ca3af" roughness={0.88} />
+            <meshStandardMaterial
+              map={concreteTex}
+              normalMap={concreteNormal}
+              normalScale={new THREE.Vector2(0.5, 0.5)}
+              color="#9ba2ae"
+              roughness={0.86}
+            />
           </mesh>
         </group>
       ))}
 
       {/* Gravel / Laterite Road Verges Blending Asphalt Into Terrain */}
-      <mesh geometry={vergeGeo} receiveShadow>
-        <meshStandardMaterial
-          map={vergeTex}
-          roughness={0.97}
-          metalness={0.0}
-          envMapIntensity={0.22}
-          polygonOffset
-          polygonOffsetFactor={1}
-          polygonOffsetUnits={1}
-        />
-      </mesh>
+      <mesh geometry={vergeGeo} material={roadMaterials.vergeMat} receiveShadow />
 
       {/* Town Cross-Streets, Petrol Pump & Dhaba Paved Forecourts */}
       {worldProps.spurRoads.map((slab, idx) => (
         <mesh
           key={`spur-${idx}`}
           geometry={spurGeos[idx]}
+          material={
+            slab.kind === 'town-street'
+              ? roadMaterials.spurTownMat
+              : roadMaterials.spurPlainMat
+          }
           position={slab.position}
           rotation={[-Math.PI * 0.5, 0, slab.rotationY]}
           receiveShadow
-        >
-          <meshStandardMaterial
-            map={
-              slab.kind === 'town-street'
-                ? roadTextures.asphaltTownMap
-                : roadTextures.asphaltPlainMap
-            }
-            normalMap={roadTextures.asphaltNormal}
-            normalScale={new THREE.Vector2(0.62, 0.62)}
-            roughnessMap={roadTextures.asphaltRoughness}
-            roughness={0.96}
-            metalness={0.0}
-            envMapIntensity={0.28}
-            polygonOffset
-            polygonOffsetFactor={-2}
-            polygonOffsetUnits={-2}
-          />
-        </mesh>
+        />
       ))}
 
       {/* Roadside Concrete Drainage V-Channels */}
       <mesh geometry={drainCurbGeo} receiveShadow>
         <meshStandardMaterial
           map={concreteTex}
+          normalMap={concreteNormal}
+          normalScale={new THREE.Vector2(0.45, 0.45)}
           color="#9ea4ac"
-          roughness={0.92}
+          roughness={0.9}
           polygonOffset
           polygonOffsetFactor={-2}
           polygonOffsetUnits={-2}
@@ -843,11 +1096,23 @@ export default function MountainRoad() {
         >
           <mesh position={[-(c.halfWidth + 1.15), -0.32, 0]} receiveShadow>
             <boxGeometry args={[0.38, 0.72, 2.3]} />
-            <meshStandardMaterial map={concreteTex} color="#9aa1a9" roughness={0.92} />
+            <meshStandardMaterial
+              map={concreteTex}
+              normalMap={concreteNormal}
+              normalScale={new THREE.Vector2(0.45, 0.45)}
+              color="#9aa1a9"
+              roughness={0.9}
+            />
           </mesh>
           <mesh position={[c.halfWidth + 1.15, -0.32, 0]} receiveShadow>
             <boxGeometry args={[0.38, 0.72, 2.3]} />
-            <meshStandardMaterial map={concreteTex} color="#9aa1a9" roughness={0.92} />
+            <meshStandardMaterial
+              map={concreteTex}
+              normalMap={concreteNormal}
+              normalScale={new THREE.Vector2(0.45, 0.45)}
+              color="#9aa1a9"
+              roughness={0.9}
+            />
           </mesh>
           <mesh
             position={[-(c.halfWidth + 1.32), -0.38, 0]}
@@ -883,10 +1148,10 @@ export default function MountainRoad() {
       {/* Galvanized Steel Folded W-Beam Guardrails */}
       <mesh geometry={railBeamGeo} castShadow receiveShadow>
         <meshStandardMaterial
-          color="#a3acb8"
-          metalness={0.82}
-          roughness={0.32}
-          envMapIntensity={1.3}
+          color="#a8b1bd"
+          metalness={0.84}
+          roughness={0.28}
+          envMapIntensity={1.45}
           side={THREE.DoubleSide}
         />
       </mesh>
@@ -900,7 +1165,7 @@ export default function MountainRoad() {
             castShadow
             receiveShadow
           >
-            <meshStandardMaterial color="#646d78" metalness={0.74} roughness={0.44} />
+            <meshStandardMaterial color="#646d78" metalness={0.74} roughness={0.42} />
           </instancedMesh>
           <instancedMesh
             ref={delineatorRef}
@@ -909,8 +1174,8 @@ export default function MountainRoad() {
             <meshStandardMaterial
               color="#facc15"
               emissive="#f59e0b"
-              emissiveIntensity={0.45}
-              roughness={0.28}
+              emissiveIntensity={0.55}
+              roughness={0.25}
             />
           </instancedMesh>
         </>
@@ -925,7 +1190,13 @@ export default function MountainRoad() {
             castShadow
             receiveShadow
           >
-            <meshStandardMaterial map={concreteTex} color="#b4bac2" roughness={0.9} />
+            <meshStandardMaterial
+              map={concreteTex}
+              normalMap={concreteNormal}
+              normalScale={new THREE.Vector2(0.45, 0.45)}
+              color="#b4bac2"
+              roughness={0.88}
+            />
           </instancedMesh>
           <instancedMesh
             ref={medianCapRef}
@@ -937,7 +1208,7 @@ export default function MountainRoad() {
         </>
       )}
 
-      {/* Indian Yellow-Top Highway Km Milestones */}
+      {/* Indian Highway & State Road Km Milestones */}
       {worldProps.milestones.length > 0 && (
         <>
           <instancedMesh
@@ -952,12 +1223,12 @@ export default function MountainRoad() {
             args={[milestoneCapGeo, undefined, worldProps.milestones.length]}
             castShadow
           >
-            <meshStandardMaterial color="#eab308" roughness={0.68} />
+            <meshStandardMaterial roughness={0.68} />
           </instancedMesh>
         </>
       )}
 
-      {/* Electric Poles & 3-Phase Sagging Overhead Wires */}
+      {/* Electric Poles, Streetlights, Transformers & 3-Phase Sagging Overhead Wires */}
       {worldProps.electricPoles.length > 0 && (
         <>
           <instancedMesh
@@ -973,6 +1244,36 @@ export default function MountainRoad() {
           >
             <meshStandardMaterial color="#475569" metalness={0.65} roughness={0.45} />
           </instancedMesh>
+          {lampPoles.length > 0 && (
+            <>
+              <instancedMesh
+                ref={lampBracketRef}
+                args={[lampBracketGeo, undefined, lampPoles.length]}
+              >
+                <meshStandardMaterial color="#64748b" metalness={0.72} roughness={0.38} />
+              </instancedMesh>
+              <instancedMesh
+                ref={lampBulbRef}
+                args={[lampBulbGeo, undefined, lampPoles.length]}
+              >
+                <meshStandardMaterial
+                  color="#fef3c7"
+                  emissive="#fbbf24"
+                  emissiveIntensity={0.65}
+                  roughness={0.25}
+                />
+              </instancedMesh>
+            </>
+          )}
+          {transformerPoles.length > 0 && (
+            <instancedMesh
+              ref={transformerRef}
+              args={[transformerGeo, undefined, transformerPoles.length]}
+              castShadow
+            >
+              <meshStandardMaterial color="#475569" metalness={0.45} roughness={0.58} />
+            </instancedMesh>
+          )}
           <lineSegments geometry={wireGeo}>
             <lineBasicMaterial color="#1f2937" />
           </lineSegments>

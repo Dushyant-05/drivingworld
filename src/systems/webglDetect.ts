@@ -35,12 +35,23 @@ export function getRenderProfile(): RenderProfile {
     }
   })();
 
+  const isCompactMobile =
+    typeof window !== 'undefined' &&
+    (window.matchMedia('(pointer: coarse)').matches || navigator.maxTouchPoints > 0) &&
+    Math.max(window.innerWidth, window.innerHeight) <= 1366;
+
+  const maxDpr = isSoftwareGl
+    ? 1
+    : isCompactMobile
+      ? Math.min(window.devicePixelRatio || 1, 1.5)
+      : Math.min(window.devicePixelRatio || 1, 2);
+
   cachedProfile = {
     isSoftwareGl,
-    dpr: isSoftwareGl ? [1, 1] : [1, Math.min(window.devicePixelRatio || 1, 2)],
+    dpr: [1, maxDpr],
     antialias: !isSoftwareGl,
     shadowsEnabled: !isSoftwareGl,
-    shadowMapSize: isSoftwareGl ? 512 : 2048,
+    shadowMapSize: isSoftwareGl ? 512 : isCompactMobile ? 1024 : 2048,
   };
 
   return cachedProfile;

@@ -31,7 +31,8 @@ function buildRiverRibbonGeometry(): THREE.BufferGeometry {
   const indices: number[] = [];
 
   // 1. Main winding Assam River ribbon (West -> East across entire 3.2km valley)
-  const mainSteps = 120;
+  // uv.x = downstream flow coordinate, uv.y = cross-channel 0..1 (0 & 1 = banks, 0.5 = deep channel)
+  const mainSteps = 128;
   const xMin = WORLD_BOUNDS.minX - 100;
   const xMax = WORLD_BOUNDS.maxX + 100;
   let accumMain = 0;
@@ -42,8 +43,8 @@ function buildRiverRibbonGeometry(): THREE.BufferGeometry {
     const hw = getMainRiverHalfWidth(x) + 3.2;
     vertices.push(x, RIVER_WATER_Y, zc - hw);
     vertices.push(x, RIVER_WATER_Y, zc + hw);
-    uvs.push(accumMain / 60, 0);
-    uvs.push(accumMain / 60, 1);
+    uvs.push(accumMain / 55, 0);
+    uvs.push(accumMain / 55, 1);
     accumMain += (xMax - xMin) / mainSteps;
   }
   for (let i = 0; i < mainSteps; i++) {
@@ -55,7 +56,7 @@ function buildRiverRibbonGeometry(): THREE.BufferGeometry {
   }
 
   // 2. Tributary stream ribbon flowing South from foothill spring (-420 -> main river)
-  const streamSteps = 44;
+  const streamSteps = 48;
   const zMin = -415;
   const zMax = 350;
   const baseV = vertices.length / 3;
@@ -67,8 +68,8 @@ function buildRiverRibbonGeometry(): THREE.BufferGeometry {
     const hw = getStreamHalfWidth(z) + 2.2;
     vertices.push(xc - hw, RIVER_WATER_Y - 0.01, z);
     vertices.push(xc + hw, RIVER_WATER_Y - 0.01, z);
-    uvs.push(0, accumStream / 40);
-    uvs.push(1, accumStream / 40);
+    uvs.push(accumStream / 36, 0);
+    uvs.push(accumStream / 36, 1);
     accumStream += (zMax - zMin) / streamSteps;
   }
   for (let i = 0; i < streamSteps; i++) {
@@ -88,8 +89,8 @@ function buildRiverRibbonGeometry(): THREE.BufferGeometry {
 }
 
 function buildDistantMountainRing(): THREE.BufferGeometry {
-  const radialSegs = 144;
-  const ringSegs = 9;
+  const radialSegs = 160;
+  const ringSegs = 11;
   const innerRadius = 1420;
   const outerRadius = 3550;
   const centerX = 300;
@@ -99,10 +100,10 @@ function buildDistantMountainRing(): THREE.BufferGeometry {
   const colors: number[] = [];
   const indices: number[] = [];
 
-  const valleyColor = new THREE.Color('#3b593d');
-  const mistMidColor = new THREE.Color('#667e7a');
-  const ridgeRockColor = new THREE.Color('#77838a');
-  const peakMistColor = new THREE.Color('#a4b4be');
+  const valleyColor = new THREE.Color('#345236');
+  const mistMidColor = new THREE.Color('#5a746c');
+  const ridgeRockColor = new THREE.Color('#6f7b84');
+  const peakMistColor = new THREE.Color('#9fb1bc');
   const tmp = new THREE.Color();
 
   for (let r = 0; r <= ringSegs; r++) {
@@ -114,20 +115,20 @@ function buildDistantMountainRing(): THREE.BufferGeometry {
       const z = centerZ + Math.sin(theta) * rad;
 
       const northBias = Math.max(0.36, 0.78 - Math.sin(theta) * 0.48);
-      const ridge1 = Math.pow(1 - Math.abs(Math.sin(theta * 5.0 + 0.6)), 1.6) * 245 * northBias;
-      const ridge2 = Math.abs(Math.cos(theta * 11.0 - 1.2)) * 124 * northBias;
-      const ridge3 = Math.sin(theta * 23.0 + r * 0.6) * 38;
+      const ridge1 = Math.pow(1 - Math.abs(Math.sin(theta * 5.0 + 0.6)), 1.55) * 250 * northBias;
+      const ridge2 = Math.abs(Math.cos(theta * 11.0 - 1.2)) * 128 * northBias;
+      const ridge3 = Math.sin(theta * 23.0 + r * 0.6) * 40 + Math.cos(theta * 37.0 - r * 0.9) * 18;
       const envelope = Math.sin(Math.min(1, t * 1.12) * Math.PI * 0.88);
       const y = 10 + (ridge1 + ridge2 + ridge3) * envelope * (0.45 + t * 0.95);
 
       verts.push(x, y, z);
 
-      if (y > 235) {
-        tmp.lerpColors(ridgeRockColor, peakMistColor, Math.min(1, (y - 235) / 120));
-      } else if (y > 135) {
-        tmp.lerpColors(mistMidColor, ridgeRockColor, Math.min(1, (y - 135) / 100));
+      if (y > 230) {
+        tmp.lerpColors(ridgeRockColor, peakMistColor, Math.min(1, (y - 230) / 120));
+      } else if (y > 130) {
+        tmp.lerpColors(mistMidColor, ridgeRockColor, Math.min(1, (y - 130) / 100));
       } else {
-        tmp.lerpColors(valleyColor, mistMidColor, Math.min(1, Math.max(0, (y - 32) / 103)));
+        tmp.lerpColors(valleyColor, mistMidColor, Math.min(1, Math.max(0, (y - 30) / 100)));
       }
       colors.push(tmp.r, tmp.g, tmp.b);
     }
@@ -166,34 +167,146 @@ function getChunkCoords(x: number, z: number): [number, number] {
   return [cx, cz];
 }
 
+function applyWaterShader(
+  mat: THREE.MeshPhysicalMaterial,
+  waterTimeUniform: { value: number },
+  isPond: boolean,
+) {
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uWaterTime = waterTimeUniform;
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+         varying vec3 vWaterWorldPos;
+         varying vec2 vWaterUv;`,
+      )
+      .replace(
+        '#include <project_vertex>',
+        `#include <project_vertex>
+         vWaterWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;
+         vWaterUv = uv;`,
+      );
+
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+         uniform float uWaterTime;
+         varying vec3 vWaterWorldPos;
+         varying vec2 vWaterUv;
+         const vec3 WATER_SUN_DIR = vec3(0.7208, 0.3145, -0.616);
+         float wHash(vec2 p) {
+           p = fract(p * vec2(127.1, 311.7));
+           p += dot(p, p + 34.5);
+           return fract(p.x * p.y);
+         }
+         float wNoise(vec2 p) {
+           vec2 i = floor(p);
+           vec2 f = fract(p);
+           vec2 u = f * f * (3.0 - 2.0 * f);
+           return mix(
+             mix(wHash(i), wHash(i + vec2(1.0, 0.0)), u.x),
+             mix(wHash(i + vec2(0.0, 1.0)), wHash(i + vec2(1.0, 1.0)), u.x),
+             u.y
+           );
+         }`,
+      )
+      .replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+         float rippleVar = wNoise(vWaterWorldPos.xz * 0.14 + vec2(uWaterTime * 0.22, -uWaterTime * 0.14));
+         ${
+           isPond
+             ? `float radial = length((vWaterUv - vec2(0.5)) * 2.0);
+                float bankProx = clamp(radial, 0.0, 1.0);`
+             : `float bankProx = abs(vWaterUv.y * 2.0 - 1.0);`
+         }
+         // Deep Himalayan emerald channel -> shallow olive-silt shoals -> delicate shoreline shimmer
+         vec3 deepWaterCol = vec3(0.10, 0.27, 0.27);
+         vec3 midWaterCol = vec3(0.15, 0.35, 0.32);
+         vec3 shallowCol = vec3(0.25, 0.40, 0.33);
+         float edgeOrganic = clamp(bankProx + (rippleVar - 0.5) * 0.16, 0.0, 1.0);
+         vec3 waterTint = mix(deepWaterCol, midWaterCol, smoothstep(0.18, 0.65, edgeOrganic));
+         waterTint = mix(waterTint, shallowCol, smoothstep(0.68, 0.94, edgeOrganic));
+         diffuseColor.rgb = waterTint * (0.92 + rippleVar * 0.16);
+
+         float foamNoise = wNoise(vWaterWorldPos.xz * 0.52 + vec2(uWaterTime * 0.35, uWaterTime * 0.18));
+         float shoreFoam = smoothstep(0.86, 0.99, edgeOrganic + foamNoise * 0.08);
+         diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.70, 0.78, 0.75), shoreFoam * 0.45);`,
+      )
+      .replace(
+        '#include <normal_fragment_maps>',
+        `#ifdef USE_NORMALMAP_TANGENTSPACE
+           vec2 uvFlow1 = vWaterWorldPos.xz * 0.062 + vec2(uWaterTime * 0.042, uWaterTime * 0.015);
+           vec2 uvFlow2 = mat2(0.76, -0.65, 0.65, 0.76) * (vWaterWorldPos.xz * 0.115) + vec2(-uWaterTime * 0.024, uWaterTime * 0.032);
+           vec3 mapN1 = texture2D( normalMap, uvFlow1 ).xyz * 2.0 - 1.0;
+           vec3 mapN2 = texture2D( normalMap, uvFlow2 ).xyz * 2.0 - 1.0;
+           vec3 mapN = normalize(vec3((mapN1.xy + mapN2.xy) * 0.52 * normalScale, 1.0));
+           normal = normalize( tbn * mapN );
+         #endif`,
+      )
+      .replace(
+        '#include <emissivemap_fragment>',
+        `#include <emissivemap_fragment>
+         vec3 wViewDir = normalize(cameraPosition - vWaterWorldPos);
+         vec3 wWorldNorm = normalize(vec3(0.0, 1.0, 0.0) + vec3(
+           sin(vWaterWorldPos.x * 0.35 + uWaterTime * 1.4) * 0.08,
+           0.0,
+           cos(vWaterWorldPos.z * 0.35 - uWaterTime * 1.1) * 0.08
+         ));
+         vec3 wRefl = reflect(-wViewDir, wWorldNorm);
+         float sunSparkle = pow(max(0.0, dot(wRefl, WATER_SUN_DIR)), 52.0);
+         float fresnelSky = pow(1.0 - max(0.0, dot(wViewDir, vec3(0.0, 1.0, 0.0))), 3.4);
+         totalEmissiveRadiance += vec3(1.0, 0.88, 0.68) * sunSparkle * 0.32;
+         totalEmissiveRadiance += vec3(0.56, 0.72, 0.84) * fresnelSky * 0.08;`,
+      );
+  };
+  mat.needsUpdate = true;
+}
+
 export default function TerrainMesh({ telemetryRef }: TerrainMeshProps) {
   const { gl } = useThree();
   const distantMatRef = useRef<THREE.MeshStandardMaterial>(null);
-  const waterNormalRef = useRef<THREE.Texture | null>(null);
+  const terrainTimeRef = useRef<{ value: number } | null>(null);
+  const waterTimeRef = useRef<{ value: number } | null>(null);
   const chunksGroupRef = useRef<THREE.Group>(null);
   const playerChunkRef = useRef<[number, number] | null>(null);
   const chunkCacheRef = useRef<Map<string, THREE.Mesh>>(new Map());
 
-  const { distantGeo, riverGeo, texSet, terrainMaterial } = useMemo(() => {
+  const {
+    distantGeo,
+    riverGeo,
+    texSet,
+    terrainMaterial,
+    riverMaterial,
+    pondMaterial,
+    terrainTimeUniform,
+    waterTimeUniform,
+  } = useMemo(() => {
     const dGeo = buildDistantMountainRing();
     const rGeo = buildRiverRibbonGeometry();
     const maxAniso = Math.min(16, gl.capabilities.getMaxAnisotropy());
     const tSet = createTerrainTextureSet(maxAniso);
-    tSet.grassDetailMap.repeat.set(160, 160);
-    tSet.terrainNormalMap.repeat.set(140, 140);
+    tSet.grassDetailMap.repeat.set(220, 220);
+    tSet.terrainNormalMap.repeat.set(180, 180);
+
+    const tTimeUniform = { value: 0 };
+    const wTimeUniform = { value: 0 };
 
     const tMat = new THREE.MeshStandardMaterial({
       vertexColors: true,
       map: tSet.grassDetailMap,
       normalMap: tSet.terrainNormalMap,
-      normalScale: new THREE.Vector2(0.75, 0.75),
-      roughness: 0.92,
+      normalScale: new THREE.Vector2(1.02, 1.02),
+      roughness: 0.91,
       metalness: 0.02,
       polygonOffset: true,
       polygonOffsetFactor: 3,
       polygonOffsetUnits: 3,
     });
     tMat.onBeforeCompile = (shader) => {
+      shader.uniforms.uTerrainTime = tTimeUniform;
       shader.vertexShader = shader.vertexShader
         .replace(
           '#include <common>',
@@ -213,8 +326,10 @@ export default function TerrainMesh({ telemetryRef }: TerrainMeshProps) {
         .replace(
           '#include <common>',
           `#include <common>
+           uniform float uTerrainTime;
            varying vec3 vWorldPos;
            varying vec3 vWorldNorm;
+           const vec3 TERRAIN_SUN_DIR = vec3(0.7208, 0.3145, -0.616);
            float tHash(vec2 p) {
              p = fract(p * vec2(127.1, 311.7));
              p += dot(p, p + 34.5);
@@ -232,31 +347,128 @@ export default function TerrainMesh({ telemetryRef }: TerrainMeshProps) {
            }`,
         )
         .replace(
+          '#include <map_fragment>',
+          `#ifdef USE_MAP
+             // Dual-scale domain-rotated UV lookup eliminates visible grid tiling across hills & plains
+             vec2 uvRot = mat2(0.8, 0.6, -0.6, 0.8) * (vMapUv * 0.41) + vec2(0.37, 0.71);
+             vec4 texA = texture2D( map, vMapUv );
+             vec4 texB = texture2D( map, uvRot );
+             float tileBlend = smoothstep(0.24, 0.76, tNoise(vWorldPos.xz * 0.014));
+             diffuseColor *= mix(texA, texB, tileBlend);
+           #endif`,
+        )
+        .replace(
+          '#include <normal_fragment_maps>',
+          `#ifdef USE_NORMALMAP_TANGENTSPACE
+             vec2 normUvRot = mat2(0.8, 0.6, -0.6, 0.8) * (vNormalMapUv * 0.43) + vec2(0.19, 0.63);
+             vec3 nA = texture2D( normalMap, vNormalMapUv ).xyz * 2.0 - 1.0;
+             vec3 nB = texture2D( normalMap, normUvRot ).xyz * 2.0 - 1.0;
+             vec3 mapN = normalize(mix(nA, nB, 0.42));
+             mapN.xy *= normalScale;
+             normal = normalize( tbn * mapN );
+           #endif`,
+        )
+        .replace(
           '#include <color_fragment>',
           `#include <color_fragment>
-           float nMacro = tNoise(vWorldPos.xz * 0.018);
-           float nMid = tNoise(vWorldPos.xz * 0.085);
+           float nMacro = tNoise(vWorldPos.xz * 0.015);
+           float nMid = tNoise(vWorldPos.xz * 0.075);
            float nFine = tNoise(vWorldPos.xz * 0.42);
-           float organicVar = nMacro * 0.55 + nMid * 0.30 + nFine * 0.15;
-           diffuseColor.rgb *= (0.86 + organicVar * 0.28);
+           float organicVar = nMacro * 0.50 + nMid * 0.30 + nFine * 0.20;
+           diffuseColor.rgb *= (0.83 + organicVar * 0.34);
 
-           float patchMask = smoothstep(0.56, 0.82, nMacro);
-           diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.06, 0.96, 0.82), patchMask * 0.36);
+           // Sun-warmed grassy meadow patches vs cool shaded forest humus & leaf litter
+           float patchMask = smoothstep(0.52, 0.84, nMacro);
+           diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.09, 0.99, 0.80), patchMask * 0.38);
+
+           float groveFloor = smoothstep(0.32, 0.68, tNoise(vWorldPos.xz * 0.0046 + vec2(1.4, -2.2)));
+           float flatEnough = 1.0 - smoothstep(0.28, 0.55, 1.0 - clamp(vWorldNorm.y, 0.0, 1.0));
+           diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.68, 0.78, 0.62), groveFloor * flatEnough * 0.40);
+
+           // Damp darkened soil & silt near river waterline
+           float riverDamp = 1.0 - smoothstep(7.35, 8.65, vWorldPos.y);
+           diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.60, 0.58, 0.53), riverDamp * 0.58);
 
            float slope = 1.0 - clamp(vWorldNorm.y, 0.0, 1.0);
-           float mossMask = smoothstep(0.10, 0.24, slope) * (1.0 - smoothstep(0.28, 0.46, slope));
-           diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.16, 0.28, 0.13), mossMask * 0.45);
+           // Talus gravel & red-brown scree bridging grass & cliffs naturally
+           float screeMask = smoothstep(0.13, 0.26, slope) * (1.0 - smoothstep(0.28, 0.42, slope));
+           vec3 screeCol = mix(vec3(0.37, 0.31, 0.24), vec3(0.29, 0.30, 0.27), nMid);
+           diffuseColor.rgb = mix(diffuseColor.rgb, screeCol, screeMask * (0.28 + nFine * 0.25));
 
-           float cliffMask = smoothstep(0.22, 0.48, slope);
-           float strata = 0.82 + 0.24 * sin(vWorldPos.y * 1.65 + nMid * 4.2 + vWorldPos.x * 0.06);
-           vec3 graniteCol = vec3(0.32, 0.31, 0.29) * strata;
-           vec3 lateriteCol = vec3(0.42, 0.28, 0.20) * strata;
+           float mossMask = smoothstep(0.08, 0.22, slope) * (1.0 - smoothstep(0.26, 0.44, slope));
+           diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.14, 0.27, 0.12), mossMask * 0.46);
+
+           float cliffMask = smoothstep(0.22, 0.46, slope);
+           float strata = 0.78 + 0.28 * sin(vWorldPos.y * 1.75 + nMid * 4.5 + vWorldPos.x * 0.055);
+           float cragGrain = 0.88 + 0.24 * nFine;
+           vec3 graniteCol = vec3(0.33, 0.32, 0.30) * strata * cragGrain;
+           vec3 lateriteCol = vec3(0.43, 0.28, 0.20) * strata * cragGrain;
            vec3 cliffCol = mix(lateriteCol, graniteCol, smoothstep(14.0, 42.0, vWorldPos.y));
-           diffuseColor.rgb = mix(diffuseColor.rgb, cliffCol, cliffMask * 0.88);`,
+           diffuseColor.rgb = mix(diffuseColor.rgb, cliffCol, cliffMask * 0.90);
+
+           // Synchronized drifting cloud & canopy dappled sunlight across forests, valleys, and hills
+           vec2 tCloudShift = vec2(uTerrainTime * 1.4, uTerrainTime * 0.6);
+           float tCloud = tNoise((vWorldPos.xz + tCloudShift) * 0.0055);
+           float tCanopyDapple = tNoise(vWorldPos.xz * 0.092);
+           float sunMottle = mix(0.86, 1.07, smoothstep(0.24, 0.76, tCloud * 0.72 + tCanopyDapple * 0.28));
+           diffuseColor.rgb *= sunMottle;`,
+        )
+        .replace(
+          '#include <roughnessmap_fragment>',
+          `#include <roughnessmap_fragment>
+           float rBankDamp = 1.0 - smoothstep(7.35, 8.45, vWorldPos.y);
+           roughnessFactor = mix(roughnessFactor, 0.34, rBankDamp * 0.82);`,
+        )
+        .replace(
+          '#include <fog_fragment>',
+          `#ifdef USE_FOG
+             #ifdef FOG_EXP2
+               float fogFactor = 1.0 - exp( - fogDensity * fogDensity * vFogDepth * vFogDepth );
+             #else
+               float fogFactor = smoothstep( fogNear, fogFar, vFogDepth );
+             #endif
+             vec3 fogDir = normalize(vWorldPos - cameraPosition);
+             float fogSunScatter = pow(max(0.0, dot(fogDir, TERRAIN_SUN_DIR)), 2.2);
+             vec3 sunInscatterCol = mix(fogColor, vec3(0.95, 0.85, 0.72), fogSunScatter * 0.56);
+             gl_FragColor.rgb = mix( gl_FragColor.rgb, sunInscatterCol, fogFactor );
+           #endif`,
         );
     };
 
-    return { distantGeo: dGeo, riverGeo: rGeo, texSet: tSet, terrainMaterial: tMat };
+    const rMat = new THREE.MeshPhysicalMaterial({
+      color: '#204d4a',
+      normalMap: tSet.waterNormalMap,
+      normalScale: new THREE.Vector2(0.55, 0.55),
+      roughness: 0.06,
+      metalness: 0.14,
+      clearcoat: 0.96,
+      clearcoatRoughness: 0.035,
+      envMapIntensity: 1.75,
+    });
+    applyWaterShader(rMat, wTimeUniform, false);
+
+    const pMat = new THREE.MeshPhysicalMaterial({
+      color: '#1e4842',
+      normalMap: tSet.waterNormalMap,
+      normalScale: new THREE.Vector2(0.46, 0.46),
+      roughness: 0.05,
+      metalness: 0.14,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.03,
+      envMapIntensity: 1.8,
+    });
+    applyWaterShader(pMat, wTimeUniform, true);
+
+    return {
+      distantGeo: dGeo,
+      riverGeo: rGeo,
+      texSet: tSet,
+      terrainMaterial: tMat,
+      riverMaterial: rMat,
+      pondMaterial: pMat,
+      terrainTimeUniform: tTimeUniform,
+      waterTimeUniform: wTimeUniform,
+    };
   }, [gl]);
 
   // Helper to attach/evict active 5x5 terrain chunk meshes imperatively on Three.js group
@@ -329,11 +541,13 @@ export default function TerrainMesh({ telemetryRef }: TerrainMeshProps) {
   }, [syncTerrainChunks, telemetryRef]);
 
   useEffect(() => {
-    waterNormalRef.current = texSet.waterNormalMap;
+    terrainTimeRef.current = terrainTimeUniform;
+    waterTimeRef.current = waterTimeUniform;
     return () => {
-      waterNormalRef.current = null;
+      terrainTimeRef.current = null;
+      waterTimeRef.current = null;
     };
-  }, [texSet]);
+  }, [terrainTimeUniform, waterTimeUniform]);
 
   useEffect(() => {
     const cache = chunkCacheRef.current;
@@ -372,27 +586,66 @@ export default function TerrainMesh({ telemetryRef }: TerrainMeshProps) {
             `#include <common>
              varying vec3 vMountPos;
              varying vec3 vMountNorm;
-             const vec3 SUN_DIR = vec3(0.7208, 0.3145, -0.616);`,
+             const vec3 SUN_DIR = vec3(0.7208, 0.3145, -0.616);
+             float mHash(vec2 p) {
+               p = fract(p * vec2(127.1, 311.7));
+               p += dot(p, p + 34.5);
+               return fract(p.x * p.y);
+             }
+             float mNoise(vec2 p) {
+               vec2 i = floor(p);
+               vec2 f = fract(p);
+               vec2 u = f * f * (3.0 - 2.0 * f);
+               return mix(
+                 mix(mHash(i), mHash(i + vec2(1.0, 0.0)), u.x),
+                 mix(mHash(i + vec2(0.0, 1.0)), mHash(i + vec2(1.0, 1.0)), u.x),
+                 u.y
+               );
+             }
+             float ridgeHeight(vec2 xz) {
+               float r1 = 1.0 - abs(mNoise(xz * 0.0038) * 2.0 - 1.0);
+               float r2 = 1.0 - abs(mNoise(xz * 0.0095 + vec2(4.2, -3.1)) * 2.0 - 1.0);
+               float r3 = mNoise(xz * 0.024);
+               return r1 * 0.56 + r2 * 0.30 + r3 * 0.14;
+             }`,
+          )
+          .replace(
+            '#include <normal_fragment_maps>',
+            `// Procedural 3D ridge normal relief so distant Himalayan ridges sculpt in afternoon sun
+             float eps = 9.0;
+             float hC = ridgeHeight(vMountPos.xz);
+             float hX = ridgeHeight(vMountPos.xz + vec2(eps, 0.0));
+             float hZ = ridgeHeight(vMountPos.xz + vec2(0.0, eps));
+             vec3 worldBump = normalize(vec3((hC - hX) * 0.85, 1.0, (hC - hZ) * 0.85));
+             vec3 sculptedWorldN = normalize(mix(vMountNorm, worldBump, 0.52));
+             normal = normalize(viewMatrix * vec4(sculptedWorldN, 0.0)).xyz;`,
           )
           .replace(
             '#include <color_fragment>',
             `#include <color_fragment>
-             float crag = sin(vMountPos.x * 0.045 + vMountPos.y * 0.14) * cos(vMountPos.z * 0.045);
-             diffuseColor.rgb *= (0.92 + 0.14 * crag);
+             float rDetail = ridgeHeight(vMountPos.xz);
+             float forestCanopy = mNoise(vMountPos.xz * 0.032);
+             float crag = sin(vMountPos.x * 0.042 + vMountPos.y * 0.13) * cos(vMountPos.z * 0.042);
+
+             // Deep forested lower slopes fading into exposed granite couloirs
+             vec3 foothillForest = mix(vec3(0.16, 0.28, 0.17), vec3(0.24, 0.37, 0.21), forestCanopy);
+             float forestMask = (1.0 - smoothstep(95.0, 195.0, vMountPos.y)) * smoothstep(0.32, 0.65, vMountNorm.y);
+             diffuseColor.rgb = mix(diffuseColor.rgb, foothillForest, forestMask * 0.58);
+             diffuseColor.rgb *= (0.86 + rDetail * 0.26 + 0.09 * crag);
 
              // Directional atmospheric scattering (warm golden haze towards sun, cool Himalayan mist away)
              vec3 toCam = normalize(cameraPosition - vMountPos);
              float sunScattering = max(0.0, dot(-toCam, SUN_DIR));
-             vec3 hazeCol = mix(vec3(0.796, 0.859, 0.894), vec3(0.97, 0.88, 0.76), pow(sunScattering, 2.2) * 0.62);
+             vec3 hazeCol = mix(vec3(0.796, 0.859, 0.894), vec3(0.96, 0.87, 0.74), pow(sunScattering, 2.2) * 0.62);
 
              // Soft horizon mist dissolving mountain foothills seamlessly into valley floor & sky dome
-             float valleyMist = clamp(1.0 - (vMountPos.y - 10.0) / 125.0, 0.0, 1.0);
-             diffuseColor.rgb = mix(diffuseColor.rgb, hazeCol, valleyMist * 0.65);
+             float valleyMist = clamp(1.0 - (vMountPos.y - 10.0) / 138.0, 0.0, 1.0);
+             diffuseColor.rgb = mix(diffuseColor.rgb, hazeCol, valleyMist * 0.68);
 
              // Snow-dusted upper ridges catching golden afternoon sunlight
-             float snowCap = smoothstep(225.0, 300.0, vMountPos.y + crag * 18.0) * smoothstep(0.42, 0.85, vMountNorm.y);
-             vec3 snowCol = mix(vec3(0.88, 0.91, 0.94), vec3(1.0, 0.94, 0.84), pow(sunScattering, 1.8) * 0.5);
-             diffuseColor.rgb = mix(diffuseColor.rgb, snowCol, snowCap * 0.78);`,
+             float snowCap = smoothstep(220.0, 295.0, vMountPos.y + crag * 18.0 + rDetail * 24.0) * smoothstep(0.40, 0.84, vMountNorm.y);
+             vec3 snowCol = mix(vec3(0.87, 0.90, 0.94), vec3(1.0, 0.94, 0.84), pow(sunScattering, 1.8) * 0.52);
+             diffuseColor.rgb = mix(diffuseColor.rgb, snowCol, snowCap * 0.82);`,
           );
       };
       dMat.needsUpdate = true;
@@ -400,11 +653,14 @@ export default function TerrainMesh({ telemetryRef }: TerrainMeshProps) {
   }, []);
 
   useFrame((_, delta) => {
-    const wn = waterNormalRef.current;
-    if (wn) {
-      const dt = Math.min(delta, 0.05);
-      wn.offset.x += dt * 0.024;
-      wn.offset.y += dt * 0.012;
+    const dt = Math.min(delta, 0.05);
+    const tt = terrainTimeRef.current;
+    if (tt) {
+      tt.value += dt;
+    }
+    const wt = waterTimeRef.current;
+    if (wt) {
+      wt.value += dt;
     }
 
     const tel = telemetryRef.current;
@@ -423,11 +679,13 @@ export default function TerrainMesh({ telemetryRef }: TerrainMeshProps) {
       distantGeo.dispose();
       riverGeo.dispose();
       terrainMaterial.dispose();
+      riverMaterial.dispose();
+      pondMaterial.dispose();
       texSet.grassDetailMap.dispose();
       texSet.terrainNormalMap.dispose();
       texSet.waterNormalMap.dispose();
     };
-  }, [distantGeo, riverGeo, terrainMaterial, texSet]);
+  }, [distantGeo, riverGeo, terrainMaterial, riverMaterial, pondMaterial, texSet]);
 
   return (
     <group>
@@ -435,18 +693,7 @@ export default function TerrainMesh({ telemetryRef }: TerrainMeshProps) {
       <group ref={chunksGroupRef} />
 
       {/* Winding Assam River & Tea-Valley Tributary Water Surface */}
-      <mesh geometry={riverGeo} receiveShadow>
-        <meshPhysicalMaterial
-          color="#245350"
-          normalMap={texSet.waterNormalMap}
-          normalScale={new THREE.Vector2(0.45, 0.45)}
-          roughness={0.07}
-          metalness={0.14}
-          clearcoat={0.95}
-          clearcoatRoughness={0.04}
-          envMapIntensity={1.65}
-        />
-      </mesh>
+      <mesh geometry={riverGeo} material={riverMaterial} receiveShadow />
 
       {/* Reflective Rippling Assamese Village Ponds (Pukhuri) */}
       {ASSAM_PONDS.map((pond, i) => (
@@ -454,19 +701,10 @@ export default function TerrainMesh({ telemetryRef }: TerrainMeshProps) {
           key={i}
           position={[pond.x, pond.waterY, pond.z]}
           rotation={[-Math.PI / 2, 0, 0]}
+          material={pondMaterial}
           receiveShadow
         >
           <circleGeometry args={[pond.radius + 1.4, 40]} />
-          <meshPhysicalMaterial
-            color="#204a44"
-            normalMap={texSet.waterNormalMap}
-            normalScale={new THREE.Vector2(0.38, 0.38)}
-            roughness={0.05}
-            metalness={0.14}
-            clearcoat={1.0}
-            clearcoatRoughness={0.035}
-            envMapIntensity={1.7}
-          />
         </mesh>
       ))}
 
@@ -475,7 +713,7 @@ export default function TerrainMesh({ telemetryRef }: TerrainMeshProps) {
         <meshStandardMaterial
           ref={distantMatRef}
           vertexColors
-          roughness={0.96}
+          roughness={0.95}
           metalness={0.0}
         />
       </mesh>

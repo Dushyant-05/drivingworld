@@ -19,7 +19,7 @@ const SUN_DIR = SUN_OFFSET.clone().normalize();
 const _sunRight = new THREE.Vector3().crossVectors(new THREE.Vector3(0, 1, 0), SUN_DIR).normalize();
 const _sunUp = new THREE.Vector3().crossVectors(SUN_DIR, _sunRight).normalize();
 const _targetPos = new THREE.Vector3();
-const SHADOW_FRUSTUM_HALF = 54;
+const SHADOW_FRUSTUM_HALF = 66;
 
 const SKY_VERT = /* glsl */ `
   varying vec3 vWorldDir;
@@ -79,13 +79,13 @@ const SKY_FRAG = /* glsl */ `
     sky = mix(sky, zenithCol, smoothstep(0.18, 0.88, elev));
 
     // Mie forward-scattering golden afternoon glow & solar disc
-    float horizonGlow = pow(1.0 - elev, 3.2) * pow(sunDot, 2.0);
-    sky = mix(sky, horizonWarm, clamp(horizonGlow * 0.85, 0.0, 0.72));
+    float horizonGlow = pow(1.0 - elev, 3.0) * pow(sunDot, 2.0);
+    sky = mix(sky, horizonWarm, clamp(horizonGlow * 0.88, 0.0, 0.74));
 
-    float sunHalo = pow(sunDot, 10.0) * 0.38 + pow(sunDot, 96.0) * 0.75;
+    float sunHalo = pow(sunDot, 10.0) * 0.36 + pow(sunDot, 96.0) * 0.72;
     sky += vec3(1.0, 0.87, 0.66) * sunHalo;
     float sunDisc = smoothstep(0.99945, 0.99982, sunDot);
-    sky += vec3(2.2, 1.9, 1.45) * sunDisc;
+    sky += vec3(2.1, 1.82, 1.4) * sunDisc;
 
     // Animated volumetric-style FBM cumulus cloud canopy
     if (dir.y > 0.015) {
@@ -102,7 +102,7 @@ const SKY_FRAG = /* glsl */ `
       float shadowNoise = fbmClouds(cloudUV * 0.82 + windOffset + uSunDir.xz * 0.12);
       float litFactor = clamp(0.65 + (baseNoise - shadowNoise) * 2.6 + pow(sunDot, 3.0) * 0.45, 0.0, 1.0);
 
-      vec3 cloudDark = vec3(0.56, 0.63, 0.72);
+      vec3 cloudDark = vec3(0.55, 0.62, 0.72);
       vec3 cloudLit = mix(vec3(0.97, 0.96, 0.94), vec3(1.0, 0.90, 0.74), pow(sunDot, 2.2) * 0.75);
       vec3 cloudCol = mix(cloudDark, cloudLit, litFactor);
 
@@ -213,90 +213,95 @@ export default function SkyAndLighting({
     }
   }, 0);
 
-  const fogDensity = graphicsQuality === 'low' ? 0.00072 : 0.00052;
+  const fogDensity =
+    graphicsQuality === 'low'
+      ? 0.00062
+      : graphicsQuality === 'ultra'
+        ? 0.00035
+        : 0.00042;
 
   return (
     <>
-      <color attach="background" args={['#cbdbe4']} />
-      <fogExp2 attach="fog" args={['#cbdbe4', fogDensity]} />
+      <color attach="background" args={['#bce2f0']} />
+      <fogExp2 attach="fog" args={['#c4dbe6', fogDensity]} />
 
       {/* Custom Procedural GLSL Atmospheric Sky & Volumetric-Style FBM Cloud Dome */}
       <mesh ref={domeRef} material={skyMaterial} renderOrder={-10} frustumCulled={false}>
         <sphereGeometry args={[2800, 48, 32]} />
       </mesh>
 
-      {/* Warm golden-afternoon Forza-inspired IBL reflection dome */}
+      {/* Warm golden-afternoon IBL reflection dome */}
       <Environment
-        resolution={graphicsQuality === 'low' ? 128 : 256}
+        resolution={graphicsQuality === 'low' ? 128 : graphicsQuality === 'ultra' ? 512 : 256}
         frames={1}
-        environmentIntensity={0.92}
+        environmentIntensity={1.05}
       >
-        <color attach="background" args={['#8fb6db']} />
+        <color attach="background" args={['#9fc4e8']} />
         <Lightformer
           form="circle"
-          intensity={3.6}
-          color="#ffe3b3"
+          intensity={4.2}
+          color="#fff3d6"
           position={[14, 7, -12]}
           rotation={[Math.PI / 3, -Math.PI / 4, 0]}
-          scale={[10, 10, 1]}
+          scale={[12, 12, 1]}
         />
         <Lightformer
           form="rect"
-          intensity={1.7}
-          color="#b8d9f8"
+          intensity={1.9}
+          color="#c4e2ff"
           position={[0, 10, 0]}
           rotation={[Math.PI / 2, 0, 0]}
-          scale={[26, 26, 1]}
+          scale={[28, 28, 1]}
         />
         <Lightformer
           form="rect"
-          intensity={1.35}
-          color="#f7dec0"
+          intensity={1.5}
+          color="#fae2cc"
           position={[-10, 3, -6]}
           rotation={[0, Math.PI / 2.5, 0]}
-          scale={[20, 4, 1]}
+          scale={[22, 5, 1]}
         />
         <Lightformer
           form="rect"
-          intensity={1.1}
-          color="#9fc4e8"
+          intensity={1.25}
+          color="#b0d2f6"
           position={[10, 4, 6]}
           rotation={[0, -Math.PI / 2, 0]}
-          scale={[18, 6, 1]}
+          scale={[20, 7, 1]}
         />
         <Lightformer
           form="ring"
-          intensity={0.85}
-          color="#466134"
+          intensity={1.0}
+          color="#52703c"
           position={[0, -5, 0]}
           rotation={[-Math.PI / 2, 0, 0]}
-          scale={[28, 28, 1]}
+          scale={[30, 30, 1]}
         />
       </Environment>
 
       {/* Luminous Sky / Lush Subtropical Valley Ground Fill */}
-      <hemisphereLight args={['#b8dcfa', '#546636', 0.96]} />
+      <hemisphereLight args={['#dceefb', '#566b3d', 1.05]} />
 
-      {/* Subtle Sky Bounce for Shaded Faces */}
+      {/* Subtle Cool Sky Bounce for Shaded Faces */}
       <directionalLight
         position={[-90, 38, 85]}
-        color="#9ec2e8"
-        intensity={0.38}
+        color="#a8ccf2"
+        intensity={0.48}
       />
 
       {/* Upward Diffuse Ground Bounce from Vast Green-Gold Valley Plains */}
       <directionalLight
         position={[-44, -38, 38]}
-        color="#697a42"
-        intensity={0.22}
+        color="#788f4e"
+        intensity={0.32}
       />
 
       {/* Golden Afternoon Key Sunlight with Softened Penumbra Shadows */}
       <object3D ref={targetRef} />
       <directionalLight
         ref={sunRef}
-        color="#ffeed4"
-        intensity={2.75}
+        color="#fff4e0"
+        intensity={3.15}
         castShadow={shadowsEnabled}
         shadow-mapSize-width={shadowMapSize}
         shadow-mapSize-height={shadowMapSize}
@@ -306,9 +311,9 @@ export default function SkyAndLighting({
         shadow-camera-right={SHADOW_FRUSTUM_HALF}
         shadow-camera-top={SHADOW_FRUSTUM_HALF}
         shadow-camera-bottom={-SHADOW_FRUSTUM_HALF}
-        shadow-bias={-0.00035}
-        shadow-normalBias={0.038}
-        shadow-radius={2.0}
+        shadow-bias={-0.0003}
+        shadow-normalBias={0.032}
+        shadow-radius={2.4}
       />
     </>
   );

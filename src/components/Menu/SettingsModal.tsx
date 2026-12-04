@@ -92,13 +92,13 @@ export default function SettingsModal({
               <div className="text-xs font-medium text-slate-400 mb-2">
                 Graphics Quality
               </div>
-              <div className="grid grid-cols-3 gap-1.5 p-1 rounded-xl bg-[#090C12] border border-white/10">
-                {(['low', 'medium', 'high'] as GraphicsQuality[]).map((mode) => (
+              <div className="grid grid-cols-4 gap-1 p-1 rounded-xl bg-[#090C12] border border-white/10">
+                {(['low', 'medium', 'high', 'ultra'] as GraphicsQuality[]).map((mode) => (
                   <button
                     key={mode}
                     type="button"
                     onClick={() => setField('graphicsQuality', mode)}
-                    className={`py-2 text-xs font-medium rounded-lg capitalize transition-colors cursor-pointer ${
+                    className={`py-2 text-[11px] font-medium rounded-lg capitalize transition-colors cursor-pointer ${
                       settings.graphicsQuality === mode
                         ? 'bg-amber-500 text-[#090C12] font-semibold'
                         : 'text-slate-300 hover:text-white'

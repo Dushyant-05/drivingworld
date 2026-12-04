@@ -4,7 +4,7 @@ export type CameraMode = 'chase' | 'hood';
 
 export type SpeedUnit = 'kmh' | 'mph';
 
-export type GraphicsQuality = 'low' | 'medium' | 'high';
+export type GraphicsQuality = 'low' | 'medium' | 'high' | 'ultra';
 
 export type GearboxState = 'P' | 'R' | 'N' | 'D';
 

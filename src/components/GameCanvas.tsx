@@ -6,6 +6,8 @@ import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { createPhysicsWorld, type PhysicsEnvironment } from '@/src/physics/rapierWorld';
 import { RapierSportsCarController } from '@/src/physics/vehiclePhysics';
 import { roadSpline } from '@/src/world/roadSpline';
+import { queryRiver } from '@/src/world/riverMath';
+import { ASSAM_PONDS } from '@/src/world/terrainMath';
 import { getRenderProfile } from '@/src/systems/webglDetect';
 import type { EngineAudioSystem } from '@/src/systems/audioEngine';
 import type {
@@ -21,6 +23,7 @@ import TerrainMesh from './Environment/TerrainMesh';
 import MountainRoad from './Environment/MountainRoad';
 import FoliageInstanced from './Environment/FoliageInstanced';
 import IndianStructures from './Environment/IndianStructures';
+import LivingWorldDetails from './Environment/LivingWorldDetails';
 import IndianTraffic from './Environment/IndianTraffic';
 import SportsCar from './Vehicle/SportsCar';
 import CameraRig from './Camera/CameraRig';
@@ -149,6 +152,16 @@ function PhysicsSimulation({
     telemetryRef.current = ctrl.telemetry;
     if (liveTelemetryRef) liveTelemetryRef.current = ctrl.telemetry;
 
+    const px = ctrl.telemetry.position[0];
+    const pz = ctrl.telemetry.position[2];
+    const riverQ = queryRiver(px, pz);
+    let distToWater = Math.max(0, riverQ.distToCenter - riverQ.halfWidth);
+    for (let i = 0; i < ASSAM_PONDS.length; i++) {
+      const pond = ASSAM_PONDS[i];
+      const pd = Math.max(0, Math.hypot(px - pond.x, pz - pond.z) - pond.radius);
+      if (pd < distToWater) distToWater = pd;
+    }
+
     audioSystem.update(
       ctrl.telemetry.rpm,
       ctrl.telemetry.throttle,
@@ -156,6 +169,8 @@ function PhysicsSimulation({
       ctrl.telemetry.speedKmh,
       ctrl.telemetry.isBraking,
       gameMode === 'playing',
+      ctrl.telemetry.regionName,
+      distToWater,
     );
 
     if (gameMode !== 'playing') return;
@@ -297,17 +312,21 @@ const GameCanvas = memo(function GameCanvas({
   const shadowsEnabled =
     renderProfile.shadowsEnabled && settings.graphicsQuality !== 'low';
   const shadowMapSize =
-    settings.graphicsQuality === 'high'
-      ? renderProfile.shadowMapSize
-      : settings.graphicsQuality === 'medium'
-        ? 1024
-        : 512;
+    settings.graphicsQuality === 'ultra'
+      ? 4096
+      : settings.graphicsQuality === 'high'
+        ? Math.max(2048, renderProfile.shadowMapSize)
+        : settings.graphicsQuality === 'medium'
+          ? 1024
+          : 512;
   const dpr: [number, number] =
     renderProfile.isSoftwareGl || settings.graphicsQuality === 'low'
       ? [1, 1]
-      : settings.graphicsQuality === 'high'
-        ? renderProfile.dpr
-        : [1, 1.35];
+      : settings.graphicsQuality === 'ultra'
+        ? [1, Math.max(renderProfile.dpr[1], 2)]
+        : settings.graphicsQuality === 'high'
+          ? renderProfile.dpr
+          : [1, Math.min(renderProfile.dpr[1], 1.4)];
 
   return (
     <div className="fixed inset-0 w-full h-full bg-[#090C12]">
@@ -326,7 +345,7 @@ const GameCanvas = memo(function GameCanvas({
           antialias: renderProfile.antialias && settings.graphicsQuality !== 'low',
           powerPreference: 'high-performance',
           toneMapping: THREE.ACESFilmicToneMapping,
-          toneMappingExposure: 1.06,
+          toneMappingExposure: 1.04,
         }}
         onCreated={({ gl }) => {
           gl.outputColorSpace = THREE.SRGBColorSpace;
@@ -350,8 +369,12 @@ const GameCanvas = memo(function GameCanvas({
 
         <TerrainMesh telemetryRef={telemetryRef} />
         <MountainRoad />
-        <FoliageInstanced graphicsQuality={settings.graphicsQuality} />
+        <FoliageInstanced
+          telemetryRef={telemetryRef}
+          graphicsQuality={settings.graphicsQuality}
+        />
         <IndianStructures telemetryRef={telemetryRef} />
+        <LivingWorldDetails telemetryRef={telemetryRef} />
         <IndianTraffic
           telemetryRef={telemetryRef}
           physicsEnvRef={physicsEnvRef}

@@ -5,9 +5,11 @@ import * as THREE from 'three';
 import { useFrame } from '@react-three/fiber';
 import type RAPIER from '@dimforge/rapier3d-compat';
 import type { PhysicsEnvironment } from '@/src/physics/rapierWorld';
+import { createContactShadowTexture } from '@/src/systems/proceduralTextures';
 import type { VehicleTelemetry } from '@/src/types/game';
 import {
   IndianTrafficManager,
+  type TrafficPlayerInput,
   type TrafficUnitSpec,
 } from '@/src/world/trafficSystem';
 
@@ -17,9 +19,11 @@ interface IndianTrafficProps {
   physicsReady: boolean;
 }
 
-interface SharedTrafficMaterials {
+interface SharedTrafficResources {
   wheelGeo: THREE.CylinderGeometry;
+  rimGeo: THREE.CylinderGeometry;
   smallWheelGeo: THREE.CylinderGeometry;
+  smallRimGeo: THREE.CylinderGeometry;
   busBodyGeo: THREE.BufferGeometry;
   sedanBodyGeo: THREE.BufferGeometry;
   suvBodyGeo: THREE.BufferGeometry;
@@ -31,10 +35,20 @@ interface SharedTrafficMaterials {
   tireMat: THREE.MeshStandardMaterial;
   rimMat: THREE.MeshStandardMaterial;
   glassMat: THREE.MeshStandardMaterial;
+  grilleMat: THREE.MeshStandardMaterial;
   headlightMat: THREE.MeshStandardMaterial;
-  taillightMat: THREE.MeshStandardMaterial;
   chromeMat: THREE.MeshStandardMaterial;
   riderMat: THREE.MeshStandardMaterial;
+  shadowTex: THREE.CanvasTexture;
+  contactShadowMat: THREE.MeshBasicMaterial;
+  getPaintMat: (color: string, glossy?: boolean) => THREE.Material;
+  disposePooled: () => void;
+}
+
+interface RapierTrafficHandle {
+  body: RAPIER.RigidBody;
+  collider: RAPIER.Collider;
+  enabled: boolean;
 }
 
 function makeTrafficSilhouette(
@@ -66,60 +80,152 @@ const _upOffset = new THREE.Vector3();
 const _kPos = { x: 0, y: 0, z: 0 };
 const _kRot = { x: 0, y: 0, z: 0, w: 1 };
 
+function VehicleWheel({
+  pos,
+  scale,
+  isSmall,
+  isRight,
+  shared,
+  registerSteer,
+  registerSpin,
+}: {
+  pos: readonly [number, number, number];
+  scale?: readonly [number, number, number];
+  isSmall?: boolean;
+  isRight?: boolean;
+  shared: SharedTrafficResources;
+  registerSteer?: (g: THREE.Group | null) => void;
+  registerSpin: (g: THREE.Group | null) => void;
+}) {
+  const tireGeo = isSmall ? shared.smallWheelGeo : shared.wheelGeo;
+  const rimGeo = isSmall ? shared.smallRimGeo : shared.rimGeo;
+  const rimOffset = (isRight ? 1 : -1) * (isSmall ? 0.082 : 0.122);
+
+  return (
+    <group position={pos} scale={scale} ref={registerSteer}>
+      <group ref={registerSpin}>
+        <mesh geometry={tireGeo} material={shared.tireMat} castShadow />
+        <mesh
+          position={[rimOffset, 0, 0]}
+          geometry={rimGeo}
+          material={shared.rimMat}
+        />
+      </group>
+    </group>
+  );
+}
+
 function TrafficVehicleModel({
   spec,
   shared,
-  registerWheel,
+  registerBody,
+  registerShadow,
+  registerWheelSteer,
+  registerWheelSpin,
+  registerBrakeMat,
 }: {
   spec: TrafficUnitSpec;
-  shared: SharedTrafficMaterials;
-  registerWheel: (index: number, mesh: THREE.Mesh | null) => void;
+  shared: SharedTrafficResources;
+  registerBody: (grp: THREE.Group | null) => void;
+  registerShadow: (mesh: THREE.Mesh | null) => void;
+  registerWheelSteer: (index: number, grp: THREE.Group | null) => void;
+  registerWheelSpin: (index: number, grp: THREE.Group | null) => void;
+  registerBrakeMat: (mat: THREE.MeshStandardMaterial | null) => void;
 }) {
-  const { kind, primaryColor, secondaryColor } = spec;
+  const { kind, primaryColor, secondaryColor, halfExtents } = spec;
+  const primaryMat = shared.getPaintMat(
+    primaryColor,
+    kind === 'sedan' || kind === 'suv' || kind === 'hatchback',
+  );
+  const secondaryMat = shared.getPaintMat(secondaryColor, false);
+
+  const shadowW = halfExtents[0] * 2.35;
+  const shadowL = halfExtents[2] * 2.18;
+
+  const brakeMat = useMemo(
+    () =>
+      new THREE.MeshStandardMaterial({
+        color: '#dc2626',
+        emissive: '#ef4444',
+        emissiveIntensity: 0.85,
+        toneMapped: false,
+      }),
+    [],
+  );
+
+  useEffect(() => {
+    registerBrakeMat(brakeMat);
+    return () => {
+      registerBrakeMat(null);
+      brakeMat.dispose();
+    };
+  }, [brakeMat, registerBrakeMat]);
 
   if (kind === 'bus') {
     return (
       <group>
-        {/* Sculpted Indian State / Tourist Coach Body */}
-        <mesh geometry={shared.busBodyGeo} castShadow receiveShadow>
-          <meshStandardMaterial color={primaryColor} roughness={0.4} metalness={0.22} />
+        <mesh
+          ref={registerShadow}
+          position={[0, 0.03, 0]}
+          rotation={[-Math.PI / 2, 0, 0]}
+          material={shared.contactShadowMat}
+          renderOrder={1}
+        >
+          <planeGeometry args={[shadowW, shadowL]} />
         </mesh>
-        {/* Upper Cream / Accent Window Band */}
-        <mesh position={[0, 2.02, 0.06]} castShadow>
-          <boxGeometry args={[2.32, 0.88, 8.78]} />
-          <meshStandardMaterial color={secondaryColor} roughness={0.48} />
-        </mesh>
-        {/* Panoramic Front Windshield & Side Windows */}
-        <mesh position={[0, 1.98, -4.64]} rotation={[0, Math.PI, 0]}>
-          <planeGeometry args={[2.08, 0.95]} />
-          <primitive object={shared.glassMat} attach="material" />
-        </mesh>
-        <mesh position={[1.18, 2.0, -0.2]}>
-          <boxGeometry args={[0.02, 0.72, 7.6]} />
-          <primitive object={shared.glassMat} attach="material" />
-        </mesh>
-        <mesh position={[-1.18, 2.0, -0.2]}>
-          <boxGeometry args={[0.02, 0.72, 7.6]} />
-          <primitive object={shared.glassMat} attach="material" />
-        </mesh>
-        {/* Rooftop Luggage Rack */}
-        <mesh position={[0, 2.7, 0.8]} castShadow>
-          <boxGeometry args={[2.0, 0.22, 5.2]} />
-          <primitive object={shared.chromeMat} attach="material" />
-        </mesh>
-        {/* Headlights & Taillights */}
-        {[-0.82, 0.82].map((lx, i) => (
-          <mesh key={`hl-${i}`} position={[lx, 0.78, -4.57]}>
-            <boxGeometry args={[0.32, 0.18, 0.04]} />
-            <primitive object={shared.headlightMat} attach="material" />
+
+        <group ref={registerBody}>
+          {/* Sculpted Indian State / Tourist Coach Body */}
+          <mesh geometry={shared.busBodyGeo} material={primaryMat} castShadow receiveShadow />
+          {/* Upper Cream / Accent Window Band */}
+          <mesh position={[0, 2.02, 0.06]} material={secondaryMat} castShadow>
+            <boxGeometry args={[2.32, 0.88, 8.78]} />
           </mesh>
-        ))}
-        {[-0.86, 0.86].map((lx, i) => (
-          <mesh key={`tl-${i}`} position={[lx, 0.82, 4.57]}>
-            <boxGeometry args={[0.28, 0.18, 0.04]} />
-            <primitive object={shared.taillightMat} attach="material" />
+          {/* Panoramic Front Windshield & Side Windows (solid thin box so visible from all angles) */}
+          <mesh position={[0, 1.98, -4.58]} material={shared.glassMat}>
+            <boxGeometry args={[2.1, 0.94, 0.06]} />
           </mesh>
-        ))}
+          {/* Route Destination Header Strip */}
+          <mesh position={[0, 2.52, -4.54]}>
+            <boxGeometry args={[1.6, 0.16, 0.06]} />
+            <meshStandardMaterial
+              color="#fef3c7"
+              emissive="#f59e0b"
+              emissiveIntensity={0.7}
+            />
+          </mesh>
+          {/* Front Grille & Mirrors */}
+          <mesh position={[0, 0.82, -4.57]} material={shared.grilleMat}>
+            <boxGeometry args={[1.45, 0.4, 0.05]} />
+          </mesh>
+          {[-1.24, 1.24].map((mx, i) => (
+            <mesh key={`bm-${i}`} position={[mx, 2.06, -4.35]} material={shared.grilleMat}>
+              <boxGeometry args={[0.14, 0.34, 0.14]} />
+            </mesh>
+          ))}
+          <mesh position={[1.18, 2.0, -0.2]} material={shared.glassMat}>
+            <boxGeometry args={[0.04, 0.72, 7.6]} />
+          </mesh>
+          <mesh position={[-1.18, 2.0, -0.2]} material={shared.glassMat}>
+            <boxGeometry args={[0.04, 0.72, 7.6]} />
+          </mesh>
+          {/* Rooftop Luggage Rack */}
+          <mesh position={[0, 2.7, 0.8]} material={shared.chromeMat} castShadow>
+            <boxGeometry args={[2.0, 0.22, 5.2]} />
+          </mesh>
+          {/* Headlights & Taillights */}
+          {[-0.82, 0.82].map((lx, i) => (
+            <mesh key={`hl-${i}`} position={[lx, 0.78, -4.57]} material={shared.headlightMat}>
+              <boxGeometry args={[0.32, 0.18, 0.05]} />
+            </mesh>
+          ))}
+          {[-0.86, 0.86].map((lx, i) => (
+            <mesh key={`tl-${i}`} position={[lx, 0.82, 4.57]} material={brakeMat}>
+              <boxGeometry args={[0.3, 0.2, 0.05]} />
+            </mesh>
+          ))}
+        </group>
+
         {/* 4 Wheels */}
         {(
           [
@@ -129,14 +235,14 @@ function TrafficVehicleModel({
             [1.08, 0.44, 2.55],
           ] as const
         ).map((pos, idx) => (
-          <mesh
+          <VehicleWheel
             key={idx}
-            ref={(m) => registerWheel(idx, m)}
-            position={pos}
+            pos={pos}
             scale={[1.2, 1.25, 1.25]}
-            geometry={shared.wheelGeo}
-            material={shared.tireMat}
-            castShadow
+            isRight={pos[0] > 0}
+            shared={shared}
+            registerSteer={idx < 2 ? (g) => registerWheelSteer(idx, g) : undefined}
+            registerSpin={(g) => registerWheelSpin(idx, g)}
           />
         ))}
       </group>
@@ -146,44 +252,64 @@ function TrafficVehicleModel({
   if (kind === 'truck') {
     return (
       <group>
-        {/* Iconic Indian Saffron/Amber Forward Cab */}
-        <mesh position={[0, 1.48, -2.42]} castShadow receiveShadow>
-          <boxGeometry args={[2.22, 1.95, 2.4]} />
-          <meshStandardMaterial color={primaryColor} roughness={0.44} metalness={0.22} />
+        <mesh
+          ref={registerShadow}
+          position={[0, 0.03, 0]}
+          rotation={[-Math.PI / 2, 0, 0]}
+          material={shared.contactShadowMat}
+          renderOrder={1}
+        >
+          <planeGeometry args={[shadowW, shadowL]} />
         </mesh>
-        {/* Cab Windshield */}
-        <mesh position={[0, 1.82, -3.64]}>
-          <planeGeometry args={[1.9, 0.72]} />
-          <primitive object={shared.glassMat} attach="material" />
-        </mesh>
-        {/* Decorative Crown Visor */}
-        <mesh position={[0, 2.58, -3.2]} castShadow>
-          <boxGeometry args={[2.28, 0.28, 1.0]} />
-          <meshStandardMaterial color={secondaryColor} roughness={0.5} />
-        </mesh>
-        {/* Rear Wooden & Tarpaulin High-Sided Cargo Bed */}
-        <mesh position={[0, 1.85, 1.35]} castShadow receiveShadow>
-          <boxGeometry args={[2.3, 2.35, 4.95]} />
-          <meshStandardMaterial color={secondaryColor} roughness={0.78} />
-        </mesh>
-        {/* Rear Yellow Decorative Tailboard */}
-        <mesh position={[0, 1.02, 3.84]}>
-          <boxGeometry args={[2.1, 0.65, 0.06]} />
-          <meshStandardMaterial color="#facc15" roughness={0.5} />
-        </mesh>
-        {/* Headlights & Taillights */}
-        {[-0.78, 0.78].map((lx, i) => (
-          <mesh key={`hl-${i}`} position={[lx, 0.8, -3.64]}>
-            <boxGeometry args={[0.28, 0.16, 0.04]} />
-            <primitive object={shared.headlightMat} attach="material" />
+
+        <group ref={registerBody}>
+          {/* Forward Cab */}
+          <mesh position={[0, 1.48, -2.42]} material={primaryMat} castShadow receiveShadow>
+            <boxGeometry args={[2.22, 1.95, 2.4]} />
           </mesh>
-        ))}
-        {[-0.84, 0.84].map((lx, i) => (
-          <mesh key={`tl-${i}`} position={[lx, 0.78, 3.86]}>
-            <boxGeometry args={[0.26, 0.16, 0.04]} />
-            <primitive object={shared.taillightMat} attach="material" />
+          {/* Solid Cab Windshield (visible from all angles) */}
+          <mesh position={[0, 1.84, -3.62]} material={shared.glassMat}>
+            <boxGeometry args={[1.94, 0.72, 0.05]} />
           </mesh>
-        ))}
+          {/* Front Grille & Bumper */}
+          <mesh position={[0, 0.96, -3.63]} material={shared.grilleMat}>
+            <boxGeometry args={[1.64, 0.52, 0.06]} />
+          </mesh>
+          <mesh position={[0, 0.56, -3.64]} material={shared.chromeMat}>
+            <boxGeometry args={[2.24, 0.24, 0.14]} />
+          </mesh>
+          {/* Decorative Crown Visor */}
+          <mesh position={[0, 2.58, -3.2]} material={secondaryMat} castShadow>
+            <boxGeometry args={[2.28, 0.28, 1.0]} />
+          </mesh>
+          {/* Side Mirrors */}
+          {[-1.2, 1.2].map((mx, i) => (
+            <mesh key={`tm-${i}`} position={[mx, 1.85, -3.35]} material={shared.grilleMat}>
+              <boxGeometry args={[0.12, 0.34, 0.12]} />
+            </mesh>
+          ))}
+          {/* High-Sided Cargo Bed */}
+          <mesh position={[0, 1.85, 1.35]} material={secondaryMat} castShadow receiveShadow>
+            <boxGeometry args={[2.3, 2.35, 4.95]} />
+          </mesh>
+          {/* Rear Yellow Decorative Tailboard */}
+          <mesh position={[0, 1.02, 3.84]}>
+            <boxGeometry args={[2.1, 0.65, 0.06]} />
+            <meshStandardMaterial color="#facc15" roughness={0.5} />
+          </mesh>
+          {/* Headlights & Taillights */}
+          {[-0.78, 0.78].map((lx, i) => (
+            <mesh key={`hl-${i}`} position={[lx, 0.8, -3.64]} material={shared.headlightMat}>
+              <boxGeometry args={[0.28, 0.16, 0.05]} />
+            </mesh>
+          ))}
+          {[-0.84, 0.84].map((lx, i) => (
+            <mesh key={`tl-${i}`} position={[lx, 0.74, 3.86]} material={brakeMat}>
+              <boxGeometry args={[0.28, 0.18, 0.05]} />
+            </mesh>
+          ))}
+        </group>
+
         {/* 4 Wheels */}
         {(
           [
@@ -193,14 +319,14 @@ function TrafficVehicleModel({
             [1.06, 0.44, 2.15],
           ] as const
         ).map((pos, idx) => (
-          <mesh
+          <VehicleWheel
             key={idx}
-            ref={(m) => registerWheel(idx, m)}
-            position={pos}
+            pos={pos}
             scale={[1.25, 1.25, 1.25]}
-            geometry={shared.wheelGeo}
-            material={shared.tireMat}
-            castShadow
+            isRight={pos[0] > 0}
+            shared={shared}
+            registerSteer={idx < 2 ? (g) => registerWheelSteer(idx, g) : undefined}
+            registerSpin={(g) => registerWheelSpin(idx, g)}
           />
         ))}
       </group>
@@ -210,31 +336,37 @@ function TrafficVehicleModel({
   if (kind === 'auto') {
     return (
       <group>
-        {/* Green & Yellow 3-Wheeler Auto-Rickshaw Lower Body */}
-        <mesh position={[0, 0.66, 0.08]} castShadow receiveShadow>
-          <boxGeometry args={[1.28, 0.74, 2.38]} />
-          <meshStandardMaterial color={primaryColor} roughness={0.45} metalness={0.2} />
+        <mesh
+          ref={registerShadow}
+          position={[0, 0.03, 0]}
+          rotation={[-Math.PI / 2, 0, 0]}
+          material={shared.contactShadowMat}
+          renderOrder={1}
+        >
+          <planeGeometry args={[shadowW, shadowL]} />
         </mesh>
-        {/* Front Nose Fairing */}
-        <mesh position={[0, 0.85, -1.1]} rotation={[-0.25, 0, 0]} castShadow>
-          <boxGeometry args={[0.88, 0.85, 0.42]} />
-          <meshStandardMaterial color={primaryColor} roughness={0.45} />
-        </mesh>
-        {/* Windshield */}
-        <mesh position={[0, 1.28, -0.92]} rotation={[0.2, 0, 0]}>
-          <boxGeometry args={[0.98, 0.45, 0.06]} />
-          <primitive object={shared.glassMat} attach="material" />
-        </mesh>
-        {/* Iconic Yellow / Black Sculpted Soft-Top Canopy */}
-        <mesh geometry={shared.autoCanopyGeo} castShadow>
-          <meshStandardMaterial color={secondaryColor} roughness={0.72} />
-        </mesh>
-        {/* Single Center Headlight */}
-        <mesh position={[0, 0.85, -1.32]}>
-          <cylinderGeometry args={[0.1, 0.1, 0.06, 10]} />
-          <primitive object={shared.headlightMat} attach="material" />
-        </mesh>
-        {/* 3 Wheels (1 front center, 2 rear) */}
+
+        <group ref={registerBody}>
+          <mesh position={[0, 0.66, 0.08]} material={primaryMat} castShadow receiveShadow>
+            <boxGeometry args={[1.28, 0.74, 2.38]} />
+          </mesh>
+          <mesh position={[0, 0.85, -1.1]} rotation={[-0.25, 0, 0]} material={primaryMat} castShadow>
+            <boxGeometry args={[0.88, 0.85, 0.42]} />
+          </mesh>
+          <mesh position={[0, 1.28, -0.92]} rotation={[0.2, 0, 0]} material={shared.glassMat}>
+            <boxGeometry args={[0.98, 0.45, 0.06]} />
+          </mesh>
+          <mesh geometry={shared.autoCanopyGeo} material={secondaryMat} castShadow />
+          <mesh position={[0, 0.85, -1.32]} material={shared.headlightMat}>
+            <cylinderGeometry args={[0.1, 0.1, 0.06, 10]} />
+          </mesh>
+          {[-0.45, 0.45].map((lx, i) => (
+            <mesh key={`tl-${i}`} position={[lx, 0.64, 1.28]} material={brakeMat}>
+              <boxGeometry args={[0.18, 0.12, 0.05]} />
+            </mesh>
+          ))}
+        </group>
+
         {(
           [
             [0, 0.24, -1.02],
@@ -242,13 +374,14 @@ function TrafficVehicleModel({
             [0.58, 0.24, 0.86],
           ] as const
         ).map((pos, idx) => (
-          <mesh
+          <VehicleWheel
             key={idx}
-            ref={(m) => registerWheel(idx, m)}
-            position={pos}
-            geometry={shared.smallWheelGeo}
-            material={shared.tireMat}
-            castShadow
+            pos={pos}
+            isSmall
+            isRight={pos[0] > 0}
+            shared={shared}
+            registerSteer={idx === 0 ? (g) => registerWheelSteer(0, g) : undefined}
+            registerSpin={(g) => registerWheelSpin(idx, g)}
           />
         ))}
       </group>
@@ -257,60 +390,64 @@ function TrafficVehicleModel({
 
   if (kind === 'motorcycle' || kind === 'scooter') {
     const isScooter = kind === 'scooter';
+    const wheelY = isScooter ? 0.212 : 0.26;
     return (
       <group>
-        {/* Body / Frame */}
-        <mesh position={[0, 0.56, 0.05]} castShadow>
-          <boxGeometry
-            args={[isScooter ? 0.44 : 0.3, isScooter ? 0.42 : 0.34, 1.38]}
-          />
-          <meshStandardMaterial color={primaryColor} roughness={0.42} metalness={0.25} />
+        <mesh
+          ref={registerShadow}
+          position={[0, 0.03, 0]}
+          rotation={[-Math.PI / 2, 0, 0]}
+          material={shared.contactShadowMat}
+          renderOrder={1}
+        >
+          <planeGeometry args={[0.95, 2.1]} />
         </mesh>
-        {isScooter && (
-          <mesh position={[0, 0.68, -0.54]} rotation={[0.18, 0, 0]} castShadow>
-            <boxGeometry args={[0.42, 0.62, 0.22]} />
-            <meshStandardMaterial color={primaryColor} roughness={0.42} />
+
+        <group ref={registerBody}>
+          <mesh position={[0, 0.56, 0.05]} material={primaryMat} castShadow>
+            <boxGeometry
+              args={[isScooter ? 0.44 : 0.3, isScooter ? 0.42 : 0.34, 1.38]}
+            />
           </mesh>
-        )}
-        {/* Seat */}
-        <mesh position={[0, 0.82, 0.24]} castShadow>
-          <boxGeometry args={[0.28, 0.12, 0.68]} />
-          <meshStandardMaterial color="#18181b" roughness={0.85} />
-        </mesh>
-        {/* Handlebar */}
-        <mesh position={[0, 0.98, -0.52]} castShadow>
-          <boxGeometry args={[0.66, 0.06, 0.08]} />
-          <primitive object={shared.chromeMat} attach="material" />
-        </mesh>
-        {/* Headlight */}
-        <mesh position={[0, 0.9, -0.66]}>
-          <boxGeometry args={[0.18, 0.14, 0.06]} />
-          <primitive object={shared.headlightMat} attach="material" />
-        </mesh>
-        {/* Rider Torso + Helmet */}
-        <mesh position={[0, 1.18, 0.16]} rotation={[-0.22, 0, 0]} castShadow>
-          <boxGeometry args={[0.38, 0.54, 0.26]} />
-          <meshStandardMaterial color={secondaryColor} roughness={0.8} />
-        </mesh>
-        <mesh position={[0, 1.56, 0.04]} castShadow>
-          <sphereGeometry args={[0.16, 10, 10]} />
-          <primitive object={shared.riderMat} attach="material" />
-        </mesh>
-        {/* 2 Wheels */}
+          {isScooter && (
+            <mesh position={[0, 0.68, -0.54]} rotation={[0.18, 0, 0]} material={primaryMat} castShadow>
+              <boxGeometry args={[0.42, 0.62, 0.22]} />
+            </mesh>
+          )}
+          <mesh position={[0, 0.82, 0.24]} material={shared.grilleMat} castShadow>
+            <boxGeometry args={[0.28, 0.12, 0.68]} />
+          </mesh>
+          <mesh position={[0, 0.98, -0.52]} material={shared.chromeMat} castShadow>
+            <boxGeometry args={[0.66, 0.06, 0.08]} />
+          </mesh>
+          <mesh position={[0, 0.9, -0.66]} material={shared.headlightMat}>
+            <boxGeometry args={[0.18, 0.14, 0.06]} />
+          </mesh>
+          <mesh position={[0, 0.78, 0.75]} material={brakeMat}>
+            <boxGeometry args={[0.14, 0.1, 0.05]} />
+          </mesh>
+          <mesh position={[0, 1.18, 0.16]} rotation={[-0.22, 0, 0]} material={secondaryMat} castShadow>
+            <boxGeometry args={[0.38, 0.54, 0.26]} />
+          </mesh>
+          <mesh position={[0, 1.56, 0.04]} material={shared.riderMat} castShadow>
+            <sphereGeometry args={[0.16, 10, 10]} />
+          </mesh>
+        </group>
+
         {(
           [
-            [0, 0.26, -0.62],
-            [0, 0.26, 0.62],
+            [0, wheelY, -0.62],
+            [0, wheelY, 0.62],
           ] as const
         ).map((pos, idx) => (
-          <mesh
+          <VehicleWheel
             key={idx}
-            ref={(m) => registerWheel(idx, m)}
-            position={pos}
+            pos={pos}
             scale={isScooter ? [0.85, 0.88, 0.88] : [0.85, 1.08, 1.08]}
-            geometry={shared.smallWheelGeo}
-            material={shared.tireMat}
-            castShadow
+            isSmall
+            shared={shared}
+            registerSteer={idx === 0 ? (g) => registerWheelSteer(0, g) : undefined}
+            registerSpin={(g) => registerWheelSpin(idx, g)}
           />
         ))}
       </group>
@@ -324,6 +461,7 @@ function TrafficVehicleModel({
   const bodyWidth = isSuv ? 1.86 : isHatch ? 1.64 : 1.74;
   const wheelZ = isHatch ? 1.14 : 1.38;
   const wheelX = bodyWidth * 0.48;
+  const wheelY = isSuv ? 0.39 : 0.335;
 
   const bodyGeo = isSuv
     ? shared.suvBodyGeo
@@ -338,53 +476,87 @@ function TrafficVehicleModel({
 
   return (
     <group>
-      {/* Sculpted Beveled Car Body & Sloped Greenhouse */}
-      <mesh geometry={bodyGeo} castShadow receiveShadow>
-        <meshStandardMaterial color={primaryColor} roughness={0.3} metalness={0.44} />
+      <mesh
+        ref={registerShadow}
+        position={[0, 0.03, 0]}
+        rotation={[-Math.PI / 2, 0, 0]}
+        material={shared.contactShadowMat}
+        renderOrder={1}
+      >
+        <planeGeometry args={[shadowW, shadowL]} />
       </mesh>
-      {/* Flush Sloped-Windshield Glass Wrap */}
-      <mesh geometry={glassGeo}>
-        <primitive object={shared.glassMat} attach="material" />
-      </mesh>
-      {/* Front & Rear Bumpers */}
-      <mesh position={[0, 0.36, -bodyLen * 0.5 - 0.02]}>
-        <boxGeometry args={[bodyWidth * 0.96, 0.24, 0.12]} />
-        <meshStandardMaterial color={secondaryColor} roughness={0.6} />
-      </mesh>
-      <mesh position={[0, 0.38, bodyLen * 0.5 + 0.02]}>
-        <boxGeometry args={[bodyWidth * 0.96, 0.24, 0.12]} />
-        <meshStandardMaterial color={secondaryColor} roughness={0.6} />
-      </mesh>
-      {/* Headlights & Taillights */}
-      {[-bodyWidth * 0.34, bodyWidth * 0.34].map((lx, i) => (
-        <mesh key={`hl-${i}`} position={[lx, 0.62, -bodyLen * 0.5 - 0.02]}>
-          <boxGeometry args={[0.28, 0.14, 0.04]} />
-          <primitive object={shared.headlightMat} attach="material" />
+
+      <group ref={registerBody}>
+        {/* Sculpted Beveled Car Body & Sloped Greenhouse */}
+        <mesh geometry={bodyGeo} material={primaryMat} castShadow receiveShadow />
+        {/* Flush Sloped-Windshield Glass Wrap */}
+        <mesh geometry={glassGeo} material={shared.glassMat} />
+        {/* Front Grille */}
+        <mesh position={[0, 0.56, -bodyLen * 0.5 - 0.01]} material={shared.grilleMat}>
+          <boxGeometry args={[bodyWidth * 0.52, 0.22, 0.05]} />
         </mesh>
-      ))}
-      {[-bodyWidth * 0.34, bodyWidth * 0.34].map((lx, i) => (
-        <mesh key={`tl-${i}`} position={[lx, 0.66, bodyLen * 0.5 + 0.02]}>
-          <boxGeometry args={[0.28, 0.14, 0.04]} />
-          <primitive object={shared.taillightMat} attach="material" />
+        {/* Front & Rear Bumpers */}
+        <mesh position={[0, 0.36, -bodyLen * 0.5 - 0.02]} material={secondaryMat}>
+          <boxGeometry args={[bodyWidth * 0.96, 0.24, 0.12]} />
         </mesh>
-      ))}
-      {/* 4 Wheels */}
+        <mesh position={[0, 0.38, bodyLen * 0.5 + 0.02]} material={secondaryMat}>
+          <boxGeometry args={[bodyWidth * 0.96, 0.24, 0.12]} />
+        </mesh>
+        {/* Side Mirrors */}
+        {[-bodyWidth * 0.53, bodyWidth * 0.53].map((mx, i) => (
+          <mesh
+            key={`m-${i}`}
+            position={[mx, isSuv ? 1.1 : 0.94, isHatch ? -0.45 : -0.58]}
+            material={primaryMat}
+          >
+            <boxGeometry args={[0.16, 0.1, 0.14]} />
+          </mesh>
+        ))}
+        {/* SUV Roof Rails */}
+        {isSuv &&
+          [-0.58, 0.58].map((rx, i) => (
+            <mesh key={`rail-${i}`} position={[rx, 1.77, 0.42]} material={shared.chromeMat}>
+              <boxGeometry args={[0.06, 0.06, 1.85]} />
+            </mesh>
+          ))}
+        {/* Headlights & Dynamic Brake Taillights */}
+        {[-bodyWidth * 0.34, bodyWidth * 0.34].map((lx, i) => (
+          <mesh
+            key={`hl-${i}`}
+            position={[lx, isSuv ? 0.72 : 0.62, -bodyLen * 0.5 - 0.02]}
+            material={shared.headlightMat}
+          >
+            <boxGeometry args={[0.28, 0.14, 0.04]} />
+          </mesh>
+        ))}
+        {[-bodyWidth * 0.34, bodyWidth * 0.34].map((lx, i) => (
+          <mesh
+            key={`tl-${i}`}
+            position={[lx, isSuv ? 0.78 : 0.66, bodyLen * 0.5 + 0.02]}
+            material={brakeMat}
+          >
+            <boxGeometry args={[0.3, 0.14, 0.05]} />
+          </mesh>
+        ))}
+      </group>
+
+      {/* 4 Wheels (Front 2 articulate steering) */}
       {(
         [
-          [-wheelX, 0.34, -wheelZ],
-          [wheelX, 0.34, -wheelZ],
-          [-wheelX, 0.34, wheelZ],
-          [wheelX, 0.34, wheelZ],
+          [-wheelX, wheelY, -wheelZ],
+          [wheelX, wheelY, -wheelZ],
+          [-wheelX, wheelY, wheelZ],
+          [wheelX, wheelY, wheelZ],
         ] as const
       ).map((pos, idx) => (
-        <mesh
+        <VehicleWheel
           key={idx}
-          ref={(m) => registerWheel(idx, m)}
-          position={pos}
+          pos={pos}
           scale={isSuv ? [1.05, 1.12, 1.12] : [0.95, 0.95, 0.95]}
-          geometry={shared.wheelGeo}
-          material={shared.tireMat}
-          castShadow
+          isRight={pos[0] > 0}
+          shared={shared}
+          registerSteer={idx < 2 ? (g) => registerWheelSteer(idx, g) : undefined}
+          registerSpin={(g) => registerWheelSpin(idx, g)}
         />
       ))}
     </group>
@@ -397,17 +569,33 @@ export default function IndianTraffic({
   physicsReady,
 }: IndianTrafficProps) {
   const [trafficManager] = useState(() => new IndianTrafficManager());
-  const groupRefs = useRef<(THREE.Group | null)[]>([]);
-  const wheelRefs = useRef<(THREE.Mesh | null)[][]>(
-    trafficManager.units.map(() => []),
-  );
-  const rapierBodiesRef = useRef<RAPIER.RigidBody[]>([]);
+  const unitCount = trafficManager.units.length;
 
-  const shared = useMemo<SharedTrafficMaterials>(() => {
+  const groupRefs = useRef<(THREE.Group | null)[]>([]);
+  const bodyRefs = useRef<(THREE.Group | null)[]>([]);
+  const contactShadowRefs = useRef<(THREE.Mesh | null)[]>([]);
+  const wheelSteerRefs = useRef<(THREE.Group | null)[][]>(
+    Array.from({ length: unitCount }, () => []),
+  );
+  const wheelSpinRefs = useRef<(THREE.Group | null)[][]>(
+    Array.from({ length: unitCount }, () => []),
+  );
+  const brakeMatRefs = useRef<(THREE.MeshStandardMaterial | null)[]>([]);
+  const shadowCullStateRef = useRef<boolean[]>(
+    Array.from({ length: unitCount }, () => true),
+  );
+  const rapierHandlesRef = useRef<RapierTrafficHandle[]>([]);
+
+  const shared = useMemo<SharedTrafficResources>(() => {
     const wheelGeo = new THREE.CylinderGeometry(0.35, 0.35, 0.24, 14);
     wheelGeo.rotateZ(Math.PI * 0.5);
+    const rimGeo = new THREE.CylinderGeometry(0.21, 0.21, 0.02, 12);
+    rimGeo.rotateZ(Math.PI * 0.5);
+
     const smallWheelGeo = new THREE.CylinderGeometry(0.24, 0.24, 0.16, 12);
     smallWheelGeo.rotateZ(Math.PI * 0.5);
+    const smallRimGeo = new THREE.CylinderGeometry(0.14, 0.14, 0.02, 10);
+    smallRimGeo.rotateZ(Math.PI * 0.5);
 
     const busBodyGeo = makeTrafficSilhouette(
       [
@@ -425,7 +613,7 @@ export default function IndianTraffic({
       [
         [-2.12, 0.32],
         [-2.08, 0.72],
-        [-1.08, 0.90],
+        [-1.08, 0.9],
         [-0.45, 1.42],
         [0.85, 1.42],
         [1.48, 0.95],
@@ -437,12 +625,12 @@ export default function IndianTraffic({
     );
     const suvBodyGeo = makeTrafficSilhouette(
       [
-        [-2.20, 0.34],
+        [-2.2, 0.34],
         [-2.15, 0.92],
         [-1.18, 1.08],
         [-0.55, 1.72],
         [1.52, 1.72],
-        [2.10, 1.12],
+        [2.1, 1.12],
         [2.18, 0.36],
       ],
       1.86,
@@ -450,12 +638,12 @@ export default function IndianTraffic({
     );
     const hatchBodyGeo = makeTrafficSilhouette(
       [
-        [-1.77, 0.30],
+        [-1.77, 0.3],
         [-1.72, 0.74],
         [-0.88, 0.92],
         [-0.25, 1.42],
         [1.18, 1.42],
-        [1.68, 0.90],
+        [1.68, 0.9],
         [1.76, 0.32],
       ],
       1.64,
@@ -465,7 +653,7 @@ export default function IndianTraffic({
       [
         [-0.86, 1.24],
         [-0.64, 1.72],
-        [1.12, 1.70],
+        [1.12, 1.7],
         [1.18, 1.24],
       ],
       1.22,
@@ -474,10 +662,10 @@ export default function IndianTraffic({
 
     const sedanGlassGeo = makeTrafficSilhouette(
       [
-        [-1.00, 0.96],
+        [-1.0, 0.96],
         [-0.48, 1.36],
         [0.82, 1.36],
-        [1.40, 0.98],
+        [1.4, 0.98],
       ],
       1.77,
       0.02,
@@ -503,9 +691,45 @@ export default function IndianTraffic({
       0.02,
     );
 
+    const shadowTex = createContactShadowTexture();
+    const contactShadowMat = new THREE.MeshBasicMaterial({
+      map: shadowTex,
+      transparent: true,
+      opacity: 0.56,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -5,
+      polygonOffsetUnits: -5,
+    });
+
+    const pooledPaintMats = new Map<string, THREE.Material>();
+    const getPaintMat = (color: string, glossy = false): THREE.Material => {
+      const key = `${color}_${glossy ? 'g' : 'm'}`;
+      const existing = pooledPaintMats.get(key);
+      if (existing) return existing;
+      const mat = glossy
+        ? new THREE.MeshPhysicalMaterial({
+            color,
+            roughness: 0.2,
+            metalness: 0.58,
+            clearcoat: 0.85,
+            clearcoatRoughness: 0.08,
+            envMapIntensity: 1.4,
+          })
+        : new THREE.MeshStandardMaterial({
+            color,
+            roughness: 0.44,
+            metalness: 0.22,
+          });
+      pooledPaintMats.set(key, mat);
+      return mat;
+    };
+
     return {
       wheelGeo,
+      rimGeo,
       smallWheelGeo,
+      smallRimGeo,
       busBodyGeo,
       sedanBodyGeo,
       suvBodyGeo,
@@ -514,44 +738,61 @@ export default function IndianTraffic({
       suvGlassGeo,
       hatchGlassGeo,
       autoCanopyGeo,
-      tireMat: new THREE.MeshStandardMaterial({ color: '#18181b', roughness: 0.85 }),
+      tireMat: new THREE.MeshStandardMaterial({
+        color: '#18181b',
+        roughness: 0.86,
+        metalness: 0.04,
+      }),
       rimMat: new THREE.MeshStandardMaterial({
-        color: '#cbd5e1',
-        metalness: 0.7,
-        roughness: 0.3,
+        color: '#d4dce6',
+        metalness: 0.86,
+        roughness: 0.22,
       }),
       glassMat: new THREE.MeshStandardMaterial({
         color: '#0f172a',
-        roughness: 0.12,
-        metalness: 0.6,
+        roughness: 0.08,
+        metalness: 0.65,
+        envMapIntensity: 1.4,
+      }),
+      grilleMat: new THREE.MeshStandardMaterial({
+        color: '#111318',
+        roughness: 0.72,
+        metalness: 0.25,
       }),
       headlightMat: new THREE.MeshStandardMaterial({
         color: '#fff7ed',
         emissive: '#fef3c7',
-        emissiveIntensity: 1.4,
-      }),
-      taillightMat: new THREE.MeshStandardMaterial({
-        color: '#dc2626',
-        emissive: '#ef4444',
-        emissiveIntensity: 1.1,
+        emissiveIntensity: 1.6,
+        toneMapped: false,
       }),
       chromeMat: new THREE.MeshStandardMaterial({
         color: '#cbd5e1',
-        metalness: 0.8,
-        roughness: 0.25,
+        metalness: 0.82,
+        roughness: 0.22,
       }),
       riderMat: new THREE.MeshStandardMaterial({
         color: '#1e293b',
-        roughness: 0.4,
+        roughness: 0.45,
         metalness: 0.2,
       }),
+      shadowTex,
+      contactShadowMat,
+      getPaintMat,
+      disposePooled: () => {
+        for (const m of pooledPaintMats.values()) {
+          m.dispose();
+        }
+        pooledPaintMats.clear();
+      },
     };
   }, []);
 
   useEffect(() => {
     return () => {
       shared.wheelGeo.dispose();
+      shared.rimGeo.dispose();
       shared.smallWheelGeo.dispose();
+      shared.smallRimGeo.dispose();
       shared.busBodyGeo.dispose();
       shared.sedanBodyGeo.dispose();
       shared.suvBodyGeo.dispose();
@@ -563,21 +804,24 @@ export default function IndianTraffic({
       shared.tireMat.dispose();
       shared.rimMat.dispose();
       shared.glassMat.dispose();
+      shared.grilleMat.dispose();
       shared.headlightMat.dispose();
-      shared.taillightMat.dispose();
       shared.chromeMat.dispose();
       shared.riderMat.dispose();
+      shared.contactShadowMat.dispose();
+      shared.shadowTex.dispose();
+      shared.disposePooled();
     };
   }, [shared]);
 
-  // Register kinematic Rapier bodies for solid traffic vehicle collisions
+  // Register kinematic Rapier bodies (distance-culled per frame so distant cars consume zero broadphase cost)
   useEffect(() => {
     if (!physicsReady) return;
     const env = physicsEnvRef.current;
     if (!env) return;
 
     const { rapier, world } = env;
-    const createdBodies: RAPIER.RigidBody[] = [];
+    const createdHandles: RapierTrafficHandle[] = [];
 
     for (const u of trafficManager.units) {
       const [hx, hy, hz] = u.spec.halfExtents;
@@ -599,60 +843,140 @@ export default function IndianTraffic({
         .setFrictionCombineRule(rapier.CoefficientCombineRule.Min)
         .setRestitution(0.0)
         .setRestitutionCombineRule(rapier.CoefficientCombineRule.Min);
-      world.createCollider(colDesc, body);
-      createdBodies.push(body);
+      const collider = world.createCollider(colDesc, body);
+      createdHandles.push({ body, collider, enabled: true });
     }
 
-    rapierBodiesRef.current = createdBodies;
+    rapierHandlesRef.current = createdHandles;
 
     return () => {
       const w = env.world;
-      for (const b of createdBodies) {
+      for (const item of createdHandles) {
         try {
-          w.removeRigidBody(b);
+          w.removeRigidBody(item.body);
         } catch {
           // Ignore if world already freed
         }
       }
-      rapierBodiesRef.current = [];
+      rapierHandlesRef.current = [];
     };
   }, [physicsReady, physicsEnvRef, trafficManager]);
 
   useFrame((_, rawDelta) => {
-    const playerPos = telemetryRef.current?.position ?? ([0, 10, 0] as [number, number, number]);
-    trafficManager.step(rawDelta, playerPos);
+    const tel = telemetryRef.current;
+    const playerInput: TrafficPlayerInput = tel
+      ? {
+          position: tel.position,
+          velocity: tel.velocity,
+          quaternion: tel.quaternion,
+        }
+      : { position: [0, 10, 0] };
 
+    trafficManager.step(rawDelta, playerInput);
+
+    const px = playerInput.position[0];
+    const pz = playerInput.position[2];
     const units = trafficManager.units;
-    const bodies = rapierBodiesRef.current;
+    const handles = rapierHandlesRef.current;
 
     for (let i = 0; i < units.length; i++) {
       const u = units[i];
-      const grp = groupRefs.current[i];
-      if (grp) {
-        grp.position.copy(u.position);
-        grp.quaternion.copy(u.quaternion);
-      }
+      const dx = u.position.x - px;
+      const dz = u.position.z - pz;
+      const distSq = dx * dx + dz * dz;
 
-      const wheels = wheelRefs.current[i];
-      if (wheels) {
-        for (let w = 0; w < wheels.length; w++) {
-          const wm = wheels[w];
-          if (wm) wm.rotation.x = u.wheelSpin;
+      const grp = groupRefs.current[i];
+      const isVisible = distSq < 420 * 420;
+      if (grp) {
+        grp.visible = isVisible;
+        if (isVisible) {
+          grp.position.copy(u.position);
+          grp.quaternion.copy(u.quaternion);
         }
       }
 
-      const body = bodies[i];
-      if (body) {
-        _upOffset.set(0, u.spec.halfExtents[1] + 0.24, 0).applyQuaternion(u.quaternion);
-        _kPos.x = u.position.x + _upOffset.x;
-        _kPos.y = u.position.y + _upOffset.y;
-        _kPos.z = u.position.z + _upOffset.z;
-        _kRot.x = u.quaternion.x;
-        _kRot.y = u.quaternion.y;
-        _kRot.z = u.quaternion.z;
-        _kRot.w = u.quaternion.w;
-        body.setNextKinematicTranslation(_kPos);
-        body.setNextKinematicRotation(_kRot);
+      if (isVisible) {
+        // Distance-culled shadow casting
+        const wantsShadow = distSq < 120 * 120;
+        if (shadowCullStateRef.current[i] !== wantsShadow && grp) {
+          shadowCullStateRef.current[i] = wantsShadow;
+          grp.traverse((obj) => {
+            if ('isMesh' in obj && obj.isMesh && obj !== contactShadowRefs.current[i]) {
+              obj.castShadow = wantsShadow;
+            }
+          });
+        }
+
+        // Contact shadow visibility
+        const cShadow = contactShadowRefs.current[i];
+        if (cShadow) {
+          cShadow.visible = distSq < 165 * 165;
+        }
+
+        // Sprung body pitch (braking dive/squat) & roll
+        const bodyGrp = bodyRefs.current[i];
+        if (bodyGrp) {
+          bodyGrp.rotation.x = u.visualPitch;
+          bodyGrp.rotation.z = u.visualRoll;
+        }
+
+        // Wheel spin & front wheel steering (skip beyond 210m)
+        if (distSq < 210 * 210) {
+          const steers = wheelSteerRefs.current[i];
+          if (steers) {
+            for (let s = 0; s < steers.length; s++) {
+              const st = steers[s];
+              if (st) st.rotation.y = u.steerAngle;
+            }
+          }
+          const spins = wheelSpinRefs.current[i];
+          if (spins) {
+            for (let w = 0; w < spins.length; w++) {
+              const sp = spins[w];
+              if (sp) sp.rotation.x = u.wheelSpin;
+            }
+          }
+        }
+
+        // Dynamic brake taillights
+        const bMat = brakeMatRefs.current[i];
+        if (bMat) {
+          bMat.emissiveIntensity = 0.8 + u.brakeIntensity * 3.6;
+        }
+      }
+
+      // Distance-culled Rapier kinematic collider (with hysteresis to avoid thrashing)
+      const handle = handles[i];
+      if (handle) {
+        const shouldEnable = handle.enabled
+          ? distSq < 180 * 180
+          : distSq < 155 * 155;
+
+        if (shouldEnable) {
+          _upOffset
+            .set(0, u.spec.halfExtents[1] + 0.24, 0)
+            .applyQuaternion(u.quaternion);
+          _kPos.x = u.position.x + _upOffset.x;
+          _kPos.y = u.position.y + _upOffset.y;
+          _kPos.z = u.position.z + _upOffset.z;
+          _kRot.x = u.quaternion.x;
+          _kRot.y = u.quaternion.y;
+          _kRot.z = u.quaternion.z;
+          _kRot.w = u.quaternion.w;
+
+          if (!handle.enabled) {
+            handle.body.setTranslation(_kPos, false);
+            handle.body.setRotation(_kRot, false);
+            handle.collider.setEnabled(true);
+            handle.enabled = true;
+          } else {
+            handle.body.setNextKinematicTranslation(_kPos);
+            handle.body.setNextKinematicRotation(_kRot);
+          }
+        } else if (handle.enabled) {
+          handle.collider.setEnabled(false);
+          handle.enabled = false;
+        }
       }
     }
   }, -3);
@@ -671,9 +995,22 @@ export default function IndianTraffic({
           <TrafficVehicleModel
             spec={u.spec}
             shared={shared}
-            registerWheel={(wIdx, mesh) => {
-              if (!wheelRefs.current[idx]) wheelRefs.current[idx] = [];
-              wheelRefs.current[idx][wIdx] = mesh;
+            registerBody={(grp) => {
+              bodyRefs.current[idx] = grp;
+            }}
+            registerShadow={(m) => {
+              contactShadowRefs.current[idx] = m;
+            }}
+            registerWheelSteer={(sIdx, grp) => {
+              if (!wheelSteerRefs.current[idx]) wheelSteerRefs.current[idx] = [];
+              wheelSteerRefs.current[idx][sIdx] = grp;
+            }}
+            registerWheelSpin={(wIdx, grp) => {
+              if (!wheelSpinRefs.current[idx]) wheelSpinRefs.current[idx] = [];
+              wheelSpinRefs.current[idx][wIdx] = grp;
+            }}
+            registerBrakeMat={(mat) => {
+              brakeMatRefs.current[idx] = mat;
             }}
           />
         </group>

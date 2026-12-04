@@ -261,10 +261,13 @@ export async function createPhysicsWorld(): Promise<PhysicsEnvironment> {
     world.createCollider(desc);
   };
 
-  // 1. Tree trunks & bamboo clumps near drivable corridor (roadDist < 85m)
+  // 1. Tree trunks & bamboo clumps near drivable corridor (roadDist < 60m)
   const treeGroups: { items: { position: [number, number, number]; scale: number }[]; baseR: number }[] = [
     { items: worldProps.broadleafTrees, baseR: 0.42 },
+    { items: worldProps.jungleCanopyTrees, baseR: 0.48 },
+    { items: worldProps.albiziaShadeTrees, baseR: 0.34 },
     { items: worldProps.hillTrees, baseR: 0.34 },
+    { items: worldProps.hillPineTrees, baseR: 0.32 },
     { items: worldProps.betelPalms, baseR: 0.18 },
     { items: worldProps.coconutPalms, baseR: 0.24 },
     { items: worldProps.bambooClumps, baseR: 0.40 },
@@ -272,7 +275,7 @@ export async function createPhysicsWorld(): Promise<PhysicsEnvironment> {
   for (const grp of treeGroups) {
     for (const item of grp.items) {
       const rq = roadSpline.queryXZ(item.position[0], item.position[2]);
-      if (rq.distance > rq.halfWidth + 85) continue;
+      if (rq.distance > rq.halfWidth + 60) continue;
       addCylinderCollider(
         item.position[0],
         item.position[1],
@@ -293,15 +296,29 @@ export async function createPhysicsWorld(): Promise<PhysicsEnvironment> {
     addCylinderCollider(rock.position[0], rock.position[1], rock.position[2], halfH, rad, 0.38);
   }
 
-  // 3. Roadside Buildings, Houses, Temples, Viewpoints, Bus Stops, Stalls & Billboards
+  // 3. Roadside Buildings, Houses, Tea Estate Architecture, Temples, Viewpoints, Bus Stops, Stalls & Billboards
   for (const st of worldProps.structures) {
     const sc = st.scale;
     const [px, py, pz] = st.position;
     if (st.kind === 'assam-house') {
       addBoxCollider(px, py + 1.9, pz, 3.8 * sc, 2.0, 3.0 * sc, st.rotationY, 0.28);
+    } else if (st.kind === 'tea-factory') {
+      addBoxCollider(px, py + 3.0, pz, 8.2 * sc, 3.1, 4.8 * sc, st.rotationY, 0.28);
+    } else if (st.kind === 'tea-bungalow') {
+      addBoxCollider(px, py + 2.3, pz, 5.5 * sc, 2.4, 4.2 * sc, st.rotationY, 0.28);
+    } else if (st.kind === 'bhoral') {
+      addCylinderCollider(px, py, pz, 1.5, 1.15 * sc, 0.28);
+    } else if (st.kind === 'tea-gate') {
+      for (const lx of [-7.6, 7.6]) {
+        const p = rotateLocalXZ(st.position, st.rotationY, lx, 2.7, 0);
+        addBoxCollider(p[0], p[1], p[2], 0.72, 2.8, 0.72, st.rotationY, 0.25);
+      }
     } else if (st.kind === 'town-building') {
-      const w = (6.9 + (st.variant % 2) * 1.4) * 0.5 * sc;
-      addBoxCollider(px, py + 3.0, pz, w, 3.1, 3.1 * sc, st.rotationY, 0.28);
+      const floors = 2 + (st.variant % 3);
+      const halfH = floors * 1.55;
+      const w = (6.6 + (st.variant % 3) * 1.15) * 0.5 * sc;
+      const d = (5.8 + ((st.variant >> 1) % 2) * 0.9) * 0.5 * sc;
+      addBoxCollider(px, py + halfH, pz, w, halfH + 0.1, d, st.rotationY, 0.28);
     } else if (st.kind === 'temple') {
       addBoxCollider(px, py + 2.1, pz, 2.75 * sc, 2.2, 2.75 * sc, st.rotationY, 0.3);
     } else if (st.kind === 'viewpoint') {
@@ -321,6 +338,32 @@ export async function createPhysicsWorld(): Promise<PhysicsEnvironment> {
         addCylinderCollider(p[0], p[1], p[2], 2.8, 0.20, 0.25);
       }
     }
+  }
+
+  // 3b. Parked Vehicles near Petrol Pump, Highway Dhaba, Tea Factory, Town & Village Roadside
+  for (const pv of worldProps.parkedVehicles) {
+    const [hx, hy, hz] =
+      pv.kind === 'truck'
+        ? [1.16, 1.4, 3.7]
+        : pv.kind === 'suv'
+          ? [0.95, 0.9, 2.22]
+          : pv.kind === 'sedan'
+            ? [0.89, 0.76, 2.14]
+            : pv.kind === 'hatchback'
+              ? [0.84, 0.76, 1.8]
+              : pv.kind === 'auto'
+                ? [0.68, 0.85, 1.25]
+                : [0.34, 0.56, 0.82];
+    addBoxCollider(
+      pv.position[0],
+      pv.position[1] + hy,
+      pv.position[2],
+      hx,
+      hy,
+      hz,
+      pv.rotationY,
+      0.22,
+    );
   }
 
   // 4. Hero Landmarks: NHAI Toll Plaza Islands, Petrol Pump, Highway Dhaba
