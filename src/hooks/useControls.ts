@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef } from 'react';
 import type { ControlInputs } from '@/src/types/game';
 
+export type TouchControlAction = 'left' | 'right' | 'throttle' | 'brake' | 'handbrake';
+
 interface UseControlsOptions {
   enabled: boolean;
   onToggleCamera: () => void;
@@ -17,6 +19,13 @@ export function useControls({
   onToggleHud,
 }: UseControlsOptions) {
   const keysRef = useRef<Set<string>>(new Set());
+  const touchStateRef = useRef<Record<TouchControlAction, boolean>>({
+    left: false,
+    right: false,
+    throttle: false,
+    brake: false,
+    handbrake: false,
+  });
   const callbacksRef = useRef({
     onToggleCamera,
     onResetVehicle,
@@ -33,11 +42,28 @@ export function useControls({
     };
   }, [onToggleCamera, onResetVehicle, onToggleMenu, onToggleHud]);
 
+  const clearTouchControls = useCallback(() => {
+    const t = touchStateRef.current;
+    t.left = false;
+    t.right = false;
+    t.throttle = false;
+    t.brake = false;
+    t.handbrake = false;
+  }, []);
+
+  const setTouchControl = useCallback(
+    (action: TouchControlAction, active: boolean) => {
+      touchStateRef.current[action] = enabled ? active : false;
+    },
+    [enabled],
+  );
+
   useEffect(() => {
     const keys = keysRef.current;
 
     if (!enabled) {
       keys.clear();
+      clearTouchControls();
     }
 
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -45,7 +71,10 @@ export function useControls({
 
       if (code === 'Escape') {
         keys.clear();
-        callbacksRef.current.onToggleMenu();
+        clearTouchControls();
+        if (!e.repeat) {
+          callbacksRef.current.onToggleMenu();
+        }
         return;
       }
 
@@ -74,28 +103,29 @@ export function useControls({
       keys.delete(e.code);
     };
 
-    const clearKeys = () => {
+    const clearAllInputs = () => {
       keys.clear();
+      clearTouchControls();
     };
 
     const handleVisibility = () => {
-      if (document.hidden) keys.clear();
+      if (document.hidden) clearAllInputs();
     };
 
     window.addEventListener('keydown', handleKeyDown);
     window.addEventListener('keyup', handleKeyUp);
-    window.addEventListener('blur', clearKeys);
-    window.addEventListener('contextmenu', clearKeys);
+    window.addEventListener('blur', clearAllInputs);
+    window.addEventListener('contextmenu', clearAllInputs);
     document.addEventListener('visibilitychange', handleVisibility);
 
     return () => {
       window.removeEventListener('keydown', handleKeyDown);
       window.removeEventListener('keyup', handleKeyUp);
-      window.removeEventListener('blur', clearKeys);
-      window.removeEventListener('contextmenu', clearKeys);
+      window.removeEventListener('blur', clearAllInputs);
+      window.removeEventListener('contextmenu', clearAllInputs);
       document.removeEventListener('visibilitychange', handleVisibility);
     };
-  }, [enabled]);
+  }, [enabled, clearTouchControls]);
 
   const getControlInputs = useCallback((): ControlInputs => {
     if (!enabled) {
@@ -109,11 +139,12 @@ export function useControls({
     }
 
     const keys = keysRef.current;
-    const up = keys.has('KeyW') || keys.has('ArrowUp');
-    const down = keys.has('KeyS') || keys.has('ArrowDown');
-    const left = keys.has('KeyA') || keys.has('ArrowLeft');
-    const right = keys.has('KeyD') || keys.has('ArrowRight');
-    const space = keys.has('Space');
+    const touch = touchStateRef.current;
+    const up = keys.has('KeyW') || keys.has('ArrowUp') || touch.throttle;
+    const down = keys.has('KeyS') || keys.has('ArrowDown') || touch.brake;
+    const left = keys.has('KeyA') || keys.has('ArrowLeft') || touch.left;
+    const right = keys.has('KeyD') || keys.has('ArrowRight') || touch.right;
+    const space = keys.has('Space') || touch.handbrake;
 
     // Prevent conflicting longitudinal inputs: brake takes priority over throttle if both held
     const throttle = up && !down ? 1 : 0;
@@ -130,5 +161,5 @@ export function useControls({
     };
   }, [enabled]);
 
-  return { getControlInputs };
+  return { getControlInputs, setTouchControl, clearTouchControls };
 }

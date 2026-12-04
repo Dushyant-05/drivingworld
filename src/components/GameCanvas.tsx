@@ -2,7 +2,7 @@
 
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
-import { Canvas, useFrame } from '@react-three/fiber';
+import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { createPhysicsWorld, type PhysicsEnvironment } from '@/src/physics/rapierWorld';
 import { RapierSportsCarController } from '@/src/physics/vehiclePhysics';
 import { roadSpline } from '@/src/world/roadSpline';
@@ -195,6 +195,41 @@ function PhysicsSimulation({
   return null;
 }
 
+function ViewportResizeSync() {
+  const { camera, setSize } = useThree();
+
+  useEffect(() => {
+    const syncSize = () => {
+      const w = window.innerWidth;
+      const h = window.innerHeight;
+      if (w > 0 && h > 0) {
+        setSize(w, h);
+        if ('aspect' in camera) {
+          const persp = camera as THREE.PerspectiveCamera;
+          persp.aspect = w / h;
+          persp.updateProjectionMatrix();
+        }
+      }
+    };
+
+    const handleDelayedSync = () => {
+      syncSize();
+      window.setTimeout(syncSize, 120);
+      window.setTimeout(syncSize, 320);
+    };
+
+    window.addEventListener('orientationchange', handleDelayedSync);
+    document.addEventListener('fullscreenchange', handleDelayedSync);
+
+    return () => {
+      window.removeEventListener('orientationchange', handleDelayedSync);
+      document.removeEventListener('fullscreenchange', handleDelayedSync);
+    };
+  }, [camera, setSize]);
+
+  return null;
+}
+
 interface GameCanvasProps {
   gameMode: GameMode;
   cameraMode: CameraMode;
@@ -334,6 +369,8 @@ const GameCanvas = memo(function GameCanvas({
           cameraMode={cameraMode}
           sensitivity={settings.cameraSensitivity}
         />
+
+        <ViewportResizeSync />
 
         <PhysicsSimulation
           gameMode={gameMode}

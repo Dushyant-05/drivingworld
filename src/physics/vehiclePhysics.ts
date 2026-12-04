@@ -45,6 +45,39 @@ const _forceVec = new THREE.Vector3();
 const _interpPos = new THREE.Vector3();
 const _interpQuat = new THREE.Quaternion();
 
+// Critically damped 2nd-order actuator with velocity clamping for jerk-free S-curve transitions
+function smoothCriticallyDamped(
+  current: number,
+  velocity: number,
+  target: number,
+  omega: number,
+  dt: number,
+  maxSpeed = Infinity,
+): [number, number] {
+  const diff = target - current;
+  if (Math.abs(diff) < 1e-6 && Math.abs(velocity) < 1e-5) {
+    return [target, 0];
+  }
+  const change = -diff;
+  const maxDelta = maxSpeed < Infinity ? maxSpeed * (2 / omega) : Infinity;
+  const clampedChange =
+    maxDelta < Infinity
+      ? THREE.MathUtils.clamp(change, -maxDelta, maxDelta)
+      : change;
+  const tempTarget = current - clampedChange;
+  const temp = (velocity + omega * clampedChange) * dt;
+  const decay = Math.exp(-omega * dt);
+  let newVelocity = (velocity - omega * temp) * decay;
+  let newValue = tempTarget + (clampedChange + temp) * decay;
+
+  // Prevent overshoot past target
+  if (Math.abs(diff) > 1e-6 && (diff > 0) === (newValue > target)) {
+    newValue = target;
+    newVelocity = 0;
+  }
+  return [newValue, newVelocity];
+}
+
 export class RapierSportsCarController {
   public readonly chassisBody: RAPIER.RigidBody;
   public readonly chassisCollider: RAPIER.Collider;
@@ -60,6 +93,8 @@ export class RapierSportsCarController {
   private currSuspOffsets = [-0.099, -0.099, -0.099, -0.099];
   private prevSpinAngles = [0, 0, 0, 0];
   private currSpinAngles = [0, 0, 0, 0];
+  private prevWheelSteerAngles = [0, 0, 0, 0];
+  private currWheelSteerAngles = [0, 0, 0, 0];
 
   private prevPos = new THREE.Vector3();
   private currPos = new THREE.Vector3();
@@ -67,16 +102,21 @@ export class RapierSportsCarController {
   private currQuat = new THREE.Quaternion();
 
   private smoothSteerInput = 0;
+  private steerVelocity = 0;
   private steerAngle = 0;
   private smoothThrottle = 0;
+  private throttleVelocity = 0;
   private smoothBrake = 0;
+  private brakeVelocity = 0;
   private rearGripScale = 1.0;
 
   private gearMode: GearboxState = 'P';
   private currentGear = 1;
+  private effectiveGearRatio = GEAR_RATIOS[0];
   private shiftCooldown = 0;
   private shiftBlendTimer = 0;
   private reverseHoldTimer = 0;
+  private reverseEngageBlend = 0;
   private idleStandstillTimer = 0;
   private currentRpm = IDLE_RPM;
   private driftFactor = 0;
@@ -252,16 +292,23 @@ export class RapierSportsCarController {
     this.filteredCompVels = [0, 0, 0, 0];
     this.prevSuspOffsets = [-0.099, -0.099, -0.099, -0.099];
     this.currSuspOffsets = [-0.099, -0.099, -0.099, -0.099];
+    this.prevWheelSteerAngles = [0, 0, 0, 0];
+    this.currWheelSteerAngles = [0, 0, 0, 0];
     this.smoothSteerInput = 0;
+    this.steerVelocity = 0;
     this.steerAngle = 0;
     this.smoothThrottle = 0;
+    this.throttleVelocity = 0;
     this.smoothBrake = 0;
+    this.brakeVelocity = 0;
     this.rearGripScale = 1.0;
     this.gearMode = 'P';
     this.currentGear = 1;
+    this.effectiveGearRatio = GEAR_RATIOS[0];
     this.shiftCooldown = 0;
     this.shiftBlendTimer = 0;
     this.reverseHoldTimer = 0;
+    this.reverseEngageBlend = 0;
     this.idleStandstillTimer = 0;
     this.currentRpm = IDLE_RPM;
     this.driftFactor = 0;
@@ -281,6 +328,9 @@ export class RapierSportsCarController {
     this.telemetry.rpm = IDLE_RPM;
     this.telemetry.gearMode = 'P';
     this.telemetry.gear = 0;
+    this.telemetry.throttle = 0;
+    this.telemetry.brake = 0;
+    this.telemetry.handbrake = false;
     this.telemetry.steering = 0;
     this.telemetry.steerAngle = 0;
     this.telemetry.isReversing = false;
@@ -293,6 +343,11 @@ export class RapierSportsCarController {
     this.telemetry.longitudinalG = 0;
     this.telemetry.lateralG = 0;
     this.telemetry.impactIntensity = 0;
+    for (let i = 0; i < 4; i++) {
+      this.telemetry.wheels[i].suspensionOffset = -0.099;
+      this.telemetry.wheels[i].steerAngle = 0;
+      this.telemetry.wheels[i].slip = 0;
+    }
   }
 
   public stepFrame(frameDelta: number, inputs: ControlInputs) {
@@ -307,6 +362,7 @@ export class RapierSportsCarController {
       for (let i = 0; i < 4; i++) {
         this.prevSuspOffsets[i] = this.currSuspOffsets[i];
         this.prevSpinAngles[i] = this.currSpinAngles[i];
+        this.prevWheelSteerAngles[i] = this.currWheelSteerAngles[i];
       }
 
       this.stepPhysics(fixedDt, inputs);
@@ -349,6 +405,11 @@ export class RapierSportsCarController {
       this.telemetry.wheels[i].spinAngle = THREE.MathUtils.lerp(
         this.prevSpinAngles[i],
         this.currSpinAngles[i],
+        alpha,
+      );
+      this.telemetry.wheels[i].steerAngle = THREE.MathUtils.lerp(
+        this.prevWheelSteerAngles[i],
+        this.currWheelSteerAngles[i],
         alpha,
       );
     }
@@ -399,11 +460,27 @@ export class RapierSportsCarController {
     const roadQuery = roadSpline.queryXZ(bodyPos.x, bodyPos.z);
     this.regionNameCache = roadQuery.regionName;
 
-    // 1. Progressive Pedal & Handbrake Filtering
-    const throttleRate = inputs.throttle > this.smoothThrottle ? 5.8 : 9.2;
-    const brakeRate = inputs.brake > this.smoothBrake ? 8.6 : 12.5;
-    this.smoothThrottle = THREE.MathUtils.damp(this.smoothThrottle, inputs.throttle, throttleRate, dt);
-    this.smoothBrake = THREE.MathUtils.damp(this.smoothBrake, inputs.brake, brakeRate, dt);
+    // 1. Progressive 2nd-Order Pedal & Handbrake Filtering (S-curve tip-in & natural roll-off)
+    const throttlePressing = inputs.throttle > this.smoothThrottle;
+    const brakePressing = inputs.brake > this.smoothBrake;
+    [this.smoothThrottle, this.throttleVelocity] = smoothCriticallyDamped(
+      this.smoothThrottle,
+      this.throttleVelocity,
+      inputs.throttle,
+      throttlePressing ? 11.5 : 13.0,
+      dt,
+      throttlePressing ? 4.2 : 5.0,
+    );
+    [this.smoothBrake, this.brakeVelocity] = smoothCriticallyDamped(
+      this.smoothBrake,
+      this.brakeVelocity,
+      inputs.brake,
+      brakePressing ? 12.5 : 14.5,
+      dt,
+      brakePressing ? 4.5 : 5.5,
+    );
+    this.smoothThrottle = THREE.MathUtils.clamp(this.smoothThrottle, 0, 1);
+    this.smoothBrake = THREE.MathUtils.clamp(this.smoothBrake, 0, 1);
 
     // Gradual grip recovery when releasing handbrake makes drifts predictable & smooth
     const targetRearGripScale = inputs.handbrake ? 0.48 : 1.0;
@@ -465,40 +542,58 @@ export class RapierSportsCarController {
       }
     }
 
-    // 3. Progressive Speed-Sensitive Steering with Natural Self-Centering
+    this.reverseEngageBlend =
+      this.gearMode === 'R'
+        ? THREE.MathUtils.damp(this.reverseEngageBlend, 1.0, 7.5, dt)
+        : 0;
+
+    // 3. Progressive Speed-Sensitive Steering with Critically Damped Rack & Self-Centering
     const speedRatio = THREE.MathUtils.clamp(speedKmh / 210, 0, 1);
-    const isSteeringActive = Math.abs(inputs.steer) > 0.05;
-    const isCounterSteering =
-      isSteeringActive &&
-      Math.sign(inputs.steer) !== Math.sign(this.smoothSteerInput) &&
-      Math.abs(this.smoothSteerInput) > 0.08;
+    const isSteeringActive = Math.abs(inputs.steer) > 0.02;
+    const steerTarget = isSteeringActive ? THREE.MathUtils.clamp(inputs.steer, -1, 1) : 0;
 
-    // Subtle non-linear input curve smooths initial turn-in while preserving 100% full lock
-    const shapedSteer =
-      Math.sign(inputs.steer) *
-      (0.68 * Math.abs(inputs.steer) + 0.32 * inputs.steer * inputs.steer);
+    // Smooth rational speed curve (finite slope near 0 km/h avoids low-speed steering twitch)
+    const speedCurve = (speedRatio * 1.32) / (speedRatio + 0.32);
 
-    let steerFilterRate: number;
+    let steerOmega: number;
+    let maxSteerSpeed: number;
     if (isSteeringActive) {
-      steerFilterRate =
-        THREE.MathUtils.lerp(5.8, 1.95, Math.pow(speedRatio, 0.72)) *
-        (isCounterSteering ? 1.65 : 1.0);
+      // Smoothly boost return-across-center authority when counter-steering, fading smoothly to 0 at center
+      const counterSteerBlend = THREE.MathUtils.clamp(-steerTarget * this.smoothSteerInput, 0, 1);
+      const baseOmega = THREE.MathUtils.lerp(15.0, 9.2, speedCurve);
+      const baseMaxSpeed = THREE.MathUtils.lerp(4.4, 2.55, speedCurve);
+      steerOmega = baseOmega * (1.0 + 0.25 * counterSteerBlend);
+      maxSteerSpeed = baseMaxSpeed * (1.0 + 0.32 * counterSteerBlend);
     } else {
-      // Natural self-aligning caster torque returns steering faster with speed, gently tempered during drifts
-      steerFilterRate =
-        (4.8 + speedRatio * 5.2) * (this.driftFactor > 0.2 ? 0.72 : 1.0);
+      // Natural self-aligning caster torque scales smoothly with speed, tempered slightly during drifts
+      const movingBlend = THREE.MathUtils.smoothstep(speedKmh, 1.5, 45);
+      const driftReturnScale =
+        1.0 - THREE.MathUtils.smoothstep(this.driftFactor, 0.14, 0.58) * 0.25;
+      steerOmega =
+        THREE.MathUtils.lerp(
+          6.5,
+          10.2,
+          THREE.MathUtils.lerp(0.15, 1.0, speedCurve) * movingBlend,
+        ) * driftReturnScale;
+      maxSteerSpeed =
+        THREE.MathUtils.lerp(2.4, 3.4, movingBlend * speedCurve) * driftReturnScale;
     }
-    this.smoothSteerInput = THREE.MathUtils.damp(
+
+    [this.smoothSteerInput, this.steerVelocity] = smoothCriticallyDamped(
       this.smoothSteerInput,
-      isSteeringActive ? shapedSteer : 0,
-      steerFilterRate,
+      this.steerVelocity,
+      steerTarget,
+      steerOmega,
       dt,
+      maxSteerSpeed,
     );
+    this.smoothSteerInput = THREE.MathUtils.clamp(this.smoothSteerInput, -1, 1);
 
     // Speed-sensitive max wheel lock (~31 deg at low speed -> ~3.0 deg at 210+ km/h),
-    // with extra counter-steer authority when catching a drift
-    const baseMaxSteer = THREE.MathUtils.lerp(0.54, 0.052, Math.pow(speedRatio, 0.45));
-    const driftSteerAuthority = this.driftFactor > 0.15 ? 1 + this.driftFactor * 0.44 : 1.0;
+    // with continuous counter-steer authority when catching a drift
+    const baseMaxSteer = THREE.MathUtils.lerp(0.54, 0.052, speedCurve);
+    const driftSteerAuthority =
+      1.0 + THREE.MathUtils.smoothstep(this.driftFactor, 0.12, 0.55) * 0.44;
     this.steerAngle = this.smoothSteerInput * baseMaxSteer * driftSteerAuthority;
 
     // 4. 6-Speed Automatic Transmission, Clutch Launch Slip & Kickdown
@@ -566,34 +661,47 @@ export class RapierSportsCarController {
       1,
     );
     const torqueCurve = 0.68 + 0.40 * Math.sin(rpmNorm * Math.PI * 0.92);
-    const activeGearRatio =
+    const targetGearRatio =
       this.gearMode === 'R' ? 3.2 : GEAR_RATIOS[Math.max(0, this.currentGear - 1)];
+    this.effectiveGearRatio =
+      this.gearMode === 'D'
+        ? THREE.MathUtils.damp(this.effectiveGearRatio, targetGearRatio, 12.0, dt)
+        : targetGearRatio;
+    const activeGearRatio = this.effectiveGearRatio;
     const shiftProgress = 1.0 - THREE.MathUtils.clamp(this.shiftBlendTimer / 0.16, 0, 1);
     const shiftTorqueScale =
-      this.shiftBlendTimer > 0 ? 1.0 - 0.42 * Math.sin(shiftProgress * Math.PI) : 1.0;
+      this.shiftBlendTimer > 0 ? 1.0 - 0.34 * Math.sin(shiftProgress * Math.PI) : 1.0;
 
     // Gentle launch ramp at 0-14 km/h avoids abrupt standstill jerk while delivering strong GT-R pull
     const launchRamp = THREE.MathUtils.smoothstep(speedKmh, 0, 14) * 0.32 + 0.68;
     // Smooth top-end taper around 262 km/h
     const highSpeedTaper = 1.0 - THREE.MathUtils.smoothstep(speedKmh, 240, 286) * 0.44;
 
+    const progressiveThrottle = this.smoothThrottle * (0.72 + 0.28 * this.smoothThrottle);
+    const progressiveBrake = this.smoothBrake * (0.74 + 0.26 * this.smoothBrake);
+
     let driveForceTotal = 0;
     let isBrakingFlag = false;
 
     if (this.gearMode === 'P') {
-      isBrakingFlag = inputs.brake > 0.05 || inputs.handbrake;
+      isBrakingFlag = inputs.brake > 0.05 || this.smoothBrake > 0.04 || inputs.handbrake;
       driveForceTotal = 0;
     } else if (this.gearMode === 'R') {
-      if (forwardSpeed > 0.25) {
-        driveForceTotal = -this.smoothBrake * 13500;
-        isBrakingFlag = true;
-      } else if (this.smoothBrake > 0.02 && forwardSpeed > -14.8) {
-        driveForceTotal = -this.smoothBrake * 5200;
-      }
+      const forwardStopBlend = THREE.MathUtils.smoothstep(forwardSpeed, 0.05, 0.55);
+      const revSpeedTaper = 1.0 - THREE.MathUtils.smoothstep(-forwardSpeed, 12.2, 15.0);
+      const brakeDrive = -progressiveBrake * 13500 * forwardStopBlend;
+      const revDrive =
+        -progressiveBrake *
+        5200 *
+        this.reverseEngageBlend *
+        revSpeedTaper *
+        (1 - forwardStopBlend);
+      driveForceTotal = brakeDrive + revDrive;
+      isBrakingFlag = forwardSpeed > 0.15 && (inputs.brake > 0.05 || this.smoothBrake > 0.04);
     } else if (this.gearMode === 'D') {
-      if (this.smoothThrottle > 0.02) {
+      if (progressiveThrottle > 0.0005) {
         const rawDrive =
-          this.smoothThrottle *
+          progressiveThrottle *
           8050 *
           torqueCurve *
           (activeGearRatio / 2.24) *
@@ -603,10 +711,10 @@ export class RapierSportsCarController {
           shiftTorqueScale;
         driveForceTotal = Math.min(rawDrive, 11000);
       }
-      if (this.smoothBrake > 0.02) {
+      if (this.smoothBrake > 0.02 || inputs.brake > 0.05) {
         isBrakingFlag = true;
       }
-    } else if (this.smoothBrake > 0.02) {
+    } else if (this.smoothBrake > 0.02 || inputs.brake > 0.05) {
       isBrakingFlag = true;
     }
 
@@ -746,12 +854,12 @@ export class RapierSportsCarController {
 
       // Subtle Ackermann geometry: inner wheel turns ~8% sharper than outer wheel
       let wheelSteer = 0;
-      if (isFront && Math.abs(this.steerAngle) > 0.0005) {
+      if (isFront && Math.abs(this.steerAngle) > 0.0002) {
         const turningLeft = this.steerAngle > 0;
         const isInner = (turningLeft && isLeft) || (!turningLeft && !isLeft);
         wheelSteer = this.steerAngle * (isInner ? 1.08 : 0.92);
       }
-      this.telemetry.wheels[i].steerAngle = wheelSteer;
+      this.currWheelSteerAngles[i] = wheelSteer;
 
       const isRearLocked = inputs.handbrake && !isFront;
       if (!groundedFlags[i]) {
@@ -825,14 +933,16 @@ export class RapierSportsCarController {
       }
 
       // Progressive hydraulic brakes (62% front / 38% rear brake bias)
-      if (this.gearMode !== 'R' && this.gearMode !== 'P' && this.smoothBrake > 0.02) {
-        const brakeStrength = 15200 * (isFront ? 0.31 : 0.19) * this.smoothBrake;
-        if (Math.abs(vLong) > 0.08) {
-          const stopTaper = THREE.MathUtils.clamp(Math.abs(vLong) / 2.0, 0.22, 1.0);
-          fLong -= Math.sign(vLong) * brakeStrength * stopTaper;
-        } else {
-          fLong -= vLong * 3200 * this.smoothBrake;
-        }
+      if (this.gearMode !== 'R' && this.gearMode !== 'P' && progressiveBrake > 0.001) {
+        const brakeStrength = 15200 * (isFront ? 0.31 : 0.19) * progressiveBrake;
+        const absV = Math.abs(vLong);
+        const stopTaper = THREE.MathUtils.lerp(
+          0.24,
+          1.0,
+          THREE.MathUtils.smoothstep(absV, 0.15, 2.4),
+        );
+        const velSign = THREE.MathUtils.clamp(vLong / 0.32, -1, 1);
+        fLong -= velSign * brakeStrength * stopTaper;
       }
 
       // Handbrake locks rear wheels
@@ -847,10 +957,15 @@ export class RapierSportsCarController {
         fLong -= Math.sign(vLong) * normalLoad * rollingResCoeff;
       }
 
-      // Natural engine braking proportional to active gear when coasting off-throttle
-      if (noPedals && !inputs.handbrake && this.gearMode !== 'P' && Math.abs(vLong) > 0.6) {
+      // Natural engine braking proportional to active gear smoothly fading in when coasting off-throttle
+      const coastFactor =
+        THREE.MathUtils.clamp(1.0 - this.smoothThrottle * 3.5, 0, 1) *
+        THREE.MathUtils.clamp(1.0 - this.smoothBrake * 3.5, 0, 1) *
+        (inputs.handbrake ? 0 : 1);
+      if (coastFactor > 0.001 && this.gearMode !== 'P') {
+        const speedFade = THREE.MathUtils.smoothstep(Math.abs(vLong), 0.25, 2.2);
         const gearFactor = this.gearMode === 'N' ? 0.22 : activeGearRatio / 2.24;
-        fLong -= vLong * (18 + 34 * gearFactor);
+        fLong -= vLong * (18 + 32 * gearFactor) * coastFactor * speedFade;
       }
 
       // Load- & speed-sensitive Pacejka lateral tire force with progressive saturation
@@ -863,22 +978,22 @@ export class RapierSportsCarController {
         loadSensitivity;
       const gripCoeff = baseLatGrip * surfaceGripMul;
       const totalWheelSpeed = Math.hypot(vLong, vLat);
-      let fLat = 0;
-      let slipRatio = 0;
 
-      if (totalWheelSpeed < 1.2) {
-        const crawlGain = Math.min(1, totalWheelSpeed / 0.6 + 0.15);
-        fLat = THREE.MathUtils.clamp(
-          -vLat * normalLoad * 0.58 * crawlGain,
-          -normalLoad * gripCoeff,
-          normalLoad * gripCoeff,
-        );
-      } else {
-        const slipAngle = Math.atan2(vLat, Math.max(0.8, Math.abs(vLong)));
-        const pacejkaLat = Math.sin(1.34 * Math.atan(7.2 * slipAngle));
-        fLat = -pacejkaLat * normalLoad * gripCoeff;
-        slipRatio = THREE.MathUtils.clamp((Math.abs(slipAngle) - 0.06) / 0.36, 0, 1);
-      }
+      const crawlGain = THREE.MathUtils.smoothstep(totalWheelSpeed, 0.02, 0.55) * 0.85 + 0.15;
+      const lowSpeedLat = THREE.MathUtils.clamp(
+        -vLat * normalLoad * 1.15 * crawlGain,
+        -normalLoad * gripCoeff,
+        normalLoad * gripCoeff,
+      );
+
+      const slipAngle = Math.atan2(vLat, Math.max(0.85, Math.abs(vLong)));
+      const pacejkaLat = Math.sin(1.34 * Math.atan(7.2 * slipAngle));
+      const highSpeedLat = -pacejkaLat * normalLoad * gripCoeff;
+
+      const pacejkaBlend = THREE.MathUtils.smoothstep(totalWheelSpeed, 0.6, 2.2);
+      let fLat = THREE.MathUtils.lerp(lowSpeedLat, highSpeedLat, pacejkaBlend);
+      const slipRatio =
+        pacejkaBlend * THREE.MathUtils.clamp((Math.abs(slipAngle) - 0.06) / 0.36, 0, 1);
 
       // Friction circle coupling prevents unrealistic combined longitudinal + lateral excess
       const maxTireForce = normalLoad * Math.max(gripCoeff, 1.42 * surfaceGripMul);
@@ -916,14 +1031,20 @@ export class RapierSportsCarController {
       true,
     );
 
-    // Cornering yaw stability & drift exit assist prevents unwanted sliding in normal turns
-    if (speedKmh > 24 && !inputs.handbrake) {
-      if (maxSlip > 0.12) {
-        const yawDampTorque = -angVel.y * (2900 + speedRatio * 1950);
-        this.chassisBody.addTorque({ x: 0, y: yawDampTorque, z: 0 }, true);
-      } else if (Math.abs(this.steerAngle) < 0.02) {
-        // Straight-line highway directional composure
-        this.chassisBody.addTorque({ x: 0, y: -angVel.y * (1100 + speedRatio * 900), z: 0 }, true);
+    // Smooth continuous cornering yaw stability & straight-line directional composure
+    const speedStabBlend = THREE.MathUtils.smoothstep(speedKmh, 14, 34);
+    const handbrakeStabFade = inputs.handbrake
+      ? 0
+      : THREE.MathUtils.smoothstep(this.rearGripScale, 0.55, 0.96);
+    if (speedStabBlend > 0.001 && handbrakeStabFade > 0.001) {
+      const straightBlend =
+        1.0 - THREE.MathUtils.smoothstep(Math.abs(this.steerAngle), 0.012, 0.048);
+      const slipStabBlend = THREE.MathUtils.smoothstep(maxSlip, 0.08, 0.28);
+      const straightCoeff = (1100 + speedRatio * 900) * straightBlend;
+      const slipCoeff = (2900 + speedRatio * 1950) * slipStabBlend;
+      const yawDampCoeff = Math.max(straightCoeff, slipCoeff) * speedStabBlend * handbrakeStabFade;
+      if (yawDampCoeff > 1) {
+        this.chassisBody.addTorque({ x: 0, y: -angVel.y * yawDampCoeff, z: 0 }, true);
       }
     }
 

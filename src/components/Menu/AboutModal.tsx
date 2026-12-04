@@ -3,17 +3,18 @@
 import { X } from 'lucide-react';
 
 interface AboutModalProps {
+  isTouchDevice: boolean;
   onClose: () => void;
 }
 
-export default function AboutModal({ onClose }: AboutModalProps) {
+export default function AboutModal({ isTouchDevice, onClose }: AboutModalProps) {
   return (
     <div className="fixed inset-0 z-40 flex items-center justify-center p-4 bg-black/65">
       <div
         role="dialog"
         aria-modal="true"
         aria-labelledby="about-title"
-        className="w-full max-w-lg rounded-2xl bg-[#0E131D] border border-white/12 p-6 sm:p-7 shadow-2xl text-slate-100"
+        className="w-full max-w-lg max-h-[90dvh] overflow-y-auto touch-pan-y rounded-2xl bg-[#0E131D] border border-white/12 p-5 sm:p-7 shadow-2xl text-slate-100"
       >
         <div className="flex items-center justify-between pb-4 border-b border-white/10">
           <h2
@@ -46,32 +47,53 @@ export default function AboutModal({ onClose }: AboutModalProps) {
             <div className="text-xs font-medium text-slate-400 mb-2.5">
               Driving Controls
             </div>
-            <div className="grid grid-cols-2 gap-y-2 gap-x-4 text-xs">
-              <div className="flex justify-between">
-                <span className="text-slate-400">Accelerate</span>
-                <span className="font-mono text-white">W / Up</span>
+            {isTouchDevice ? (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-y-2 gap-x-4 text-xs">
+                <div className="flex justify-between">
+                  <span className="text-slate-400">Steer Left / Right</span>
+                  <span className="font-mono text-white">Bottom Left Pads</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-400">Accelerate</span>
+                  <span className="font-mono text-white">GAS Pedal</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-400">Brake / Reverse</span>
+                  <span className="font-mono text-white">BRAKE Pedal</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-400">Handbrake Drift</span>
+                  <span className="font-mono text-white">HB Button</span>
+                </div>
               </div>
-              <div className="flex justify-between">
-                <span className="text-slate-400">Brake / Reverse</span>
-                <span className="font-mono text-white">S / Down</span>
+            ) : (
+              <div className="grid grid-cols-2 gap-y-2 gap-x-4 text-xs">
+                <div className="flex justify-between">
+                  <span className="text-slate-400">Accelerate</span>
+                  <span className="font-mono text-white">W / Up</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-400">Brake / Reverse</span>
+                  <span className="font-mono text-white">S / Down</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-400">Steer Left / Right</span>
+                  <span className="font-mono text-white">A / D</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-400">Handbrake Drift</span>
+                  <span className="font-mono text-white">Space</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-400">Switch Camera</span>
+                  <span className="font-mono text-white">C</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-400">Reset to Highway</span>
+                  <span className="font-mono text-white">R</span>
+                </div>
               </div>
-              <div className="flex justify-between">
-                <span className="text-slate-400">Steer Left / Right</span>
-                <span className="font-mono text-white">A / D</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-slate-400">Handbrake Drift</span>
-                <span className="font-mono text-white">Space</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-slate-400">Switch Camera</span>
-                <span className="font-mono text-white">C</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-slate-400">Reset to Highway</span>
-                <span className="font-mono text-white">R</span>
-              </div>
-            </div>
+            )}
           </div>
 
           <div className="pt-3 border-t border-white/10 text-xs text-slate-400 flex items-center justify-between">

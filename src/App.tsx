@@ -1,7 +1,9 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { RotateCw, Smartphone } from 'lucide-react';
 import { useControls } from '@/src/hooks/useControls';
+import { useDeviceEnvironment } from '@/src/hooks/useDeviceEnvironment';
 import { EngineAudioSystem } from '@/src/systems/audioEngine';
 import type {
   CameraMode,
@@ -45,6 +47,40 @@ const INITIAL_TELEMETRY: VehicleTelemetry = {
   ],
 };
 
+async function requestImmersiveLandscape(lockLandscape: boolean) {
+  try {
+    const docEl = document.documentElement as HTMLElement & {
+      webkitRequestFullscreen?: () => Promise<void> | void;
+    };
+    const doc = document as Document & {
+      webkitFullscreenElement?: Element;
+    };
+
+    if (!document.fullscreenElement && !doc.webkitFullscreenElement) {
+      if (typeof docEl.requestFullscreen === 'function') {
+        await docEl.requestFullscreen({ navigationUI: 'hide' });
+      } else if (typeof docEl.webkitRequestFullscreen === 'function') {
+        await Promise.resolve(docEl.webkitRequestFullscreen());
+      }
+    }
+  } catch {
+    // Fullscreen unavailable or denied — continue gameplay seamlessly
+  }
+
+  if (lockLandscape) {
+    try {
+      const orientation = screen.orientation as ScreenOrientation & {
+        lock?: (mode: string) => Promise<void>;
+      };
+      if (orientation && typeof orientation.lock === 'function') {
+        await orientation.lock('landscape');
+      }
+    } catch {
+      // Orientation lock unsupported (e.g. iOS Safari) — portrait prompt handles fallback
+    }
+  }
+}
+
 export default function App() {
   const [gameMode, setGameMode] = useState<GameMode>('menu');
   const [cameraMode, setCameraMode] = useState<CameraMode>('chase');
@@ -54,6 +90,9 @@ export default function App() {
   const [resetSignal, setResetSignal] = useState(0);
   const [telemetry, setTelemetry] = useState<VehicleTelemetry>(INITIAL_TELEMETRY);
   const liveTelemetryRef = useRef<VehicleTelemetry | null>(INITIAL_TELEMETRY);
+
+  const { isTouchDevice, isPortrait } = useDeviceEnvironment();
+  const showPortraitOverlay = gameMode === 'playing' && isTouchDevice && isPortrait;
 
   const [settings, setSettings] = useState<GameSettings>({
     graphicsQuality: 'high',
@@ -101,14 +140,18 @@ export default function App() {
   }, []);
 
   const handleStartDriving = useCallback(() => {
+    void requestImmersiveLandscape(isTouchDevice);
     audioSystem.start();
     audioSystem.setConfig(settings.audioEnabled, settings.audioVolume);
     setActiveModal('none');
     setGameMode('playing');
-  }, [audioSystem, settings.audioEnabled, settings.audioVolume]);
+  }, [audioSystem, isTouchDevice, settings.audioEnabled, settings.audioVolume]);
 
-  const { getControlInputs } = useControls({
-    enabled: gameMode === 'playing' && activeModal === 'none',
+  const controlsEnabled =
+    gameMode === 'playing' && activeModal === 'none' && !showPortraitOverlay;
+
+  const { getControlInputs, setTouchControl } = useControls({
+    enabled: controlsEnabled,
     onToggleCamera: handleToggleCamera,
     onResetVehicle: handleResetVehicle,
     onToggleMenu: handleToggleMenu,
@@ -116,7 +159,7 @@ export default function App() {
   });
 
   return (
-    <main className="relative w-screen h-screen overflow-hidden bg-[#090C12]">
+    <main className="fixed inset-0 w-full h-full overflow-hidden bg-[#090C12] select-none touch-none">
       <GameCanvas
         gameMode={gameMode}
         cameraMode={cameraMode}
@@ -132,6 +175,7 @@ export default function App() {
       {gameMode === 'menu' && (
         <MainMenu
           physicsReady={physicsReady}
+          isTouchDevice={isTouchDevice}
           onStartDriving={handleStartDriving}
           onOpenSettings={() => setActiveModal('settings')}
           onOpenAbout={() => setActiveModal('about')}
@@ -145,11 +189,42 @@ export default function App() {
           cameraMode={cameraMode}
           speedUnit={settings.speedUnit}
           hudHidden={hudHidden}
+          isTouchDevice={isTouchDevice}
+          controlsDisabled={!controlsEnabled}
+          onTouchControlChange={setTouchControl}
           onToggleCamera={handleToggleCamera}
           onResetVehicle={handleResetVehicle}
           onOpenMenu={() => setGameMode('menu')}
           onToggleHud={handleToggleHud}
         />
+      )}
+
+      {showPortraitOverlay && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Rotate device to landscape"
+          className="fixed inset-0 z-50 flex flex-col items-center justify-center p-6 bg-[#090C12]/92 backdrop-blur-md text-center text-slate-100 select-none"
+        >
+          <div className="relative flex items-center justify-center w-20 h-20 rounded-2xl bg-slate-900/90 border border-amber-400/35 shadow-[0_0_32px_rgba(245,158,11,0.2)] mb-5">
+            <Smartphone className="w-9 h-9 text-amber-400 -rotate-90" />
+            <RotateCw className="w-5 h-5 absolute -top-2 -right-2 bg-amber-500 text-[#090C12] rounded-full p-0.5" />
+          </div>
+          <h2 className="font-[family-name:var(--font-display)] text-2xl font-bold tracking-wide text-white">
+            Rotate Device to Landscape
+          </h2>
+          <p className="mt-2 max-w-xs text-sm text-slate-300 leading-relaxed">
+            Turn your phone or tablet sideways to continue driving with full
+            landscape controls.
+          </p>
+          <button
+            type="button"
+            onClick={() => setGameMode('menu')}
+            className="mt-6 px-5 py-2.5 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-xs font-semibold tracking-wider text-slate-200 uppercase transition-colors cursor-pointer"
+          >
+            Back to Menu
+          </button>
+        </div>
       )}
 
       {activeModal === 'settings' && (
@@ -161,7 +236,10 @@ export default function App() {
       )}
 
       {activeModal === 'about' && (
-        <AboutModal onClose={() => setActiveModal('none')} />
+        <AboutModal
+          isTouchDevice={isTouchDevice}
+          onClose={() => setActiveModal('none')}
+        />
       )}
     </main>
   );

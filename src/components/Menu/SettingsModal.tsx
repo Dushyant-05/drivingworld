@@ -33,7 +33,7 @@ export default function SettingsModal({
         role="dialog"
         aria-modal="true"
         aria-labelledby="settings-title"
-        className="w-full max-w-lg rounded-2xl bg-[#0E131D] border border-white/12 p-6 sm:p-7 shadow-2xl text-slate-100"
+        className="w-full max-w-lg max-h-[90dvh] overflow-y-auto touch-pan-y rounded-2xl bg-[#0E131D] border border-white/12 p-5 sm:p-7 shadow-2xl text-slate-100"
       >
         <div className="flex items-center justify-between pb-4 border-b border-white/10">
           <h2

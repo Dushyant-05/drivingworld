@@ -3,7 +3,9 @@
 import { useEffect, useMemo, useRef } from 'react';
 import { Camera, Eye, EyeOff, MapPin, RotateCcw, SlidersHorizontal } from 'lucide-react';
 import { roadSpline } from '@/src/world/roadSpline';
+import type { TouchControlAction } from '@/src/hooks/useControls';
 import type { CameraMode, SpeedUnit, VehicleTelemetry } from '@/src/types/game';
+import TouchControls from './TouchControls';
 
 interface DrivingHUDProps {
   telemetry: VehicleTelemetry;
@@ -11,6 +13,9 @@ interface DrivingHUDProps {
   cameraMode: CameraMode;
   speedUnit: SpeedUnit;
   hudHidden: boolean;
+  isTouchDevice: boolean;
+  controlsDisabled?: boolean;
+  onTouchControlChange: (action: TouchControlAction, active: boolean) => void;
   onToggleCamera: () => void;
   onResetVehicle: () => void;
   onOpenMenu: () => void;
@@ -23,9 +28,11 @@ const MINIMAP_SCALE = 0.092;
 function MinimapCanvas({
   liveTelemetryRef,
   regionName,
+  compact = false,
 }: {
   liveTelemetryRef: React.MutableRefObject<VehicleTelemetry | null>;
   regionName: string;
+  compact?: boolean;
 }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const mapData = useMemo(() => roadSpline.getMapData(), []);
@@ -143,15 +150,22 @@ function MinimapCanvas({
   }, [liveTelemetryRef, mapData]);
 
   return (
-    <div className="w-[140px] rounded-2xl bg-slate-950/75 backdrop-blur-md border border-white/[0.16] p-1 shadow-[0_8px_32px_rgba(0,0,0,0.4)] overflow-hidden">
+    <div
+      className={`${
+        compact ? 'w-[90px] sm:w-[108px] md:w-[126px]' : 'w-[140px]'
+      } rounded-2xl bg-slate-950/75 backdrop-blur-md border border-white/[0.16] p-1 shadow-[0_8px_32px_rgba(0,0,0,0.4)] overflow-hidden`}
+    >
       <div className="relative rounded-xl overflow-hidden border border-white/10">
         <canvas
           ref={canvasRef}
-          style={{ width: MINIMAP_SIZE, height: MINIMAP_SIZE }}
-          className="block"
+          className="block w-full aspect-square"
         />
       </div>
-      <div className="flex items-center justify-center gap-1 px-1.5 py-1 text-[9.5px] font-medium tracking-wide text-slate-200 truncate">
+      <div
+        className={`flex items-center justify-center gap-1 px-1 py-0.5 sm:py-1 font-medium tracking-wide text-slate-200 truncate ${
+          compact ? 'text-[8.5px] sm:text-[9.5px]' : 'text-[9.5px]'
+        }`}
+      >
         <MapPin className="w-2.5 h-2.5 text-amber-400 shrink-0" />
         <span className="truncate">{regionName}</span>
       </div>
@@ -165,6 +179,9 @@ export default function DrivingHUD({
   cameraMode,
   speedUnit,
   hudHidden,
+  isTouchDevice,
+  controlsDisabled = false,
+  onTouchControlChange,
   onToggleCamera,
   onResetVehicle,
   onOpenMenu,
@@ -179,59 +196,14 @@ export default function DrivingHUD({
 
   if (hudHidden) {
     return (
-      <div className="pointer-events-none fixed inset-0 z-20 p-5 flex items-start justify-end">
-        <button
-          type="button"
-          onMouseDown={(e) => e.preventDefault()}
-          onClick={(e) => {
-            e.currentTarget.blur();
-            onToggleHud();
+      <>
+        <div
+          className="pointer-events-none fixed inset-0 z-20 p-3 sm:p-5 flex items-start justify-end"
+          style={{
+            paddingTop: 'max(0.75rem, env(safe-area-inset-top))',
+            paddingRight: 'max(0.75rem, env(safe-area-inset-right))',
           }}
-          className="pointer-events-auto flex items-center justify-center w-10 h-10 rounded-full bg-slate-950/80 backdrop-blur-md border border-white/20 text-slate-100 hover:bg-slate-900 transition-all cursor-pointer shadow-xl"
-          title="Show HUD (H)"
-          aria-label="Show HUD"
         >
-          <Eye className="w-4 h-4 text-amber-400" />
-        </button>
-      </div>
-    );
-  }
-
-  return (
-    <div className="pointer-events-none fixed inset-0 z-20 flex flex-col justify-between p-4 sm:p-6 select-none">
-      {/* Top Row: Completely empty left corner + Icon-only top-right Liquid Glass controls */}
-      <div className="flex items-center justify-between gap-4">
-        <div />
-
-        <div className="pointer-events-auto flex items-center gap-2">
-          <button
-            type="button"
-            onMouseDown={(e) => e.preventDefault()}
-            onClick={(e) => {
-              e.currentTarget.blur();
-              onToggleCamera();
-            }}
-            className="flex items-center justify-center w-10 h-10 rounded-full bg-slate-950/75 backdrop-blur-md border border-white/18 text-slate-100 hover:bg-slate-900 hover:border-white/30 transition-all cursor-pointer shadow-xl"
-            title={`Switch Camera (${cameraMode === 'chase' ? 'Chase' : 'Hood'})`}
-            aria-label="Switch Camera"
-          >
-            <Camera className="w-4 h-4 text-amber-400" />
-          </button>
-
-          <button
-            type="button"
-            onMouseDown={(e) => e.preventDefault()}
-            onClick={(e) => {
-              e.currentTarget.blur();
-              onResetVehicle();
-            }}
-            className="flex items-center justify-center w-10 h-10 rounded-full bg-slate-950/75 backdrop-blur-md border border-white/18 text-slate-100 hover:bg-slate-900 hover:border-white/30 transition-all cursor-pointer shadow-xl"
-            title="Reset to Road (R)"
-            aria-label="Reset Vehicle"
-          >
-            <RotateCcw className="w-4 h-4 text-slate-200" />
-          </button>
-
           <button
             type="button"
             onMouseDown={(e) => e.preventDefault()}
@@ -239,27 +211,185 @@ export default function DrivingHUD({
               e.currentTarget.blur();
               onToggleHud();
             }}
-            className="flex items-center justify-center w-10 h-10 rounded-full bg-slate-950/75 backdrop-blur-md border border-white/18 text-slate-100 hover:bg-slate-900 hover:border-white/30 transition-all cursor-pointer shadow-xl"
-            title="Hide HUD (H)"
-            aria-label="Hide HUD"
+            className="pointer-events-auto flex items-center justify-center w-10 h-10 rounded-full bg-slate-950/80 backdrop-blur-md border border-white/20 text-slate-100 hover:bg-slate-900 transition-all cursor-pointer shadow-xl"
+            title="Show HUD (H)"
+            aria-label="Show HUD"
           >
-            <EyeOff className="w-4 h-4 text-slate-200" />
-          </button>
-
-          <button
-            type="button"
-            onMouseDown={(e) => e.preventDefault()}
-            onClick={(e) => {
-              e.currentTarget.blur();
-              onOpenMenu();
-            }}
-            className="flex items-center justify-center w-10 h-10 rounded-full bg-slate-950/75 backdrop-blur-md border border-white/18 text-slate-100 hover:bg-slate-900 hover:border-white/30 transition-all cursor-pointer shadow-xl"
-            title="Settings Menu"
-            aria-label="Settings Menu"
-          >
-            <SlidersHorizontal className="w-4 h-4 text-amber-400" />
+            <Eye className="w-4 h-4 text-amber-400" />
           </button>
         </div>
+
+        {isTouchDevice && (
+          <TouchControls
+            onTouchControlChange={onTouchControlChange}
+            disabled={controlsDisabled}
+            isReversing={telemetry.isReversing}
+          />
+        )}
+      </>
+    );
+  }
+
+  const actionButtonClass = isTouchDevice
+    ? 'flex items-center justify-center w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-slate-950/75 backdrop-blur-md border border-white/18 text-slate-100 active:scale-95 transition-all cursor-pointer shadow-xl'
+    : 'flex items-center justify-center w-10 h-10 rounded-full bg-slate-950/75 backdrop-blur-md border border-white/18 text-slate-100 hover:bg-slate-900 hover:border-white/30 transition-all cursor-pointer shadow-xl';
+
+  const actionButtons = (
+    <div className="pointer-events-auto flex items-center gap-1.5 sm:gap-2 shrink-0">
+      <button
+        type="button"
+        onMouseDown={(e) => e.preventDefault()}
+        onClick={(e) => {
+          e.currentTarget.blur();
+          onToggleCamera();
+        }}
+        className={actionButtonClass}
+        title={`Switch Camera (${cameraMode === 'chase' ? 'Chase' : 'Hood'})`}
+        aria-label="Switch Camera"
+      >
+        <Camera className="w-4 h-4 text-amber-400" />
+      </button>
+
+      <button
+        type="button"
+        onMouseDown={(e) => e.preventDefault()}
+        onClick={(e) => {
+          e.currentTarget.blur();
+          onResetVehicle();
+        }}
+        className={actionButtonClass}
+        title="Reset to Road (R)"
+        aria-label="Reset Vehicle"
+      >
+        <RotateCcw className="w-4 h-4 text-slate-200" />
+      </button>
+
+      <button
+        type="button"
+        onMouseDown={(e) => e.preventDefault()}
+        onClick={(e) => {
+          e.currentTarget.blur();
+          onToggleHud();
+        }}
+        className={actionButtonClass}
+        title="Hide HUD (H)"
+        aria-label="Hide HUD"
+      >
+        <EyeOff className="w-4 h-4 text-slate-200" />
+      </button>
+
+      <button
+        type="button"
+        onMouseDown={(e) => e.preventDefault()}
+        onClick={(e) => {
+          e.currentTarget.blur();
+          onOpenMenu();
+        }}
+        className={actionButtonClass}
+        title="Settings Menu"
+        aria-label="Settings Menu"
+      >
+        <SlidersHorizontal className="w-4 h-4 text-amber-400" />
+      </button>
+    </div>
+  );
+
+  // Touch / Mobile & Tablet Layout: Minimap top-left, Speedometer top-center, Actions top-right,
+  // leaving bottom-left and bottom-right completely clear for ergonomic thumb steering & pedals.
+  if (isTouchDevice) {
+    return (
+      <>
+        <div
+          className="pointer-events-none fixed inset-x-0 top-0 z-20 flex items-start justify-between gap-2 select-none"
+          style={{
+            paddingTop: 'max(0.625rem, env(safe-area-inset-top))',
+            paddingLeft: 'max(0.75rem, env(safe-area-inset-left))',
+            paddingRight: 'max(0.75rem, env(safe-area-inset-right))',
+          }}
+        >
+          {/* Top-Left: Compact Minimap */}
+          <div className="shrink-0">
+            <MinimapCanvas
+              liveTelemetryRef={liveTelemetryRef}
+              regionName={telemetry.regionName}
+              compact
+            />
+          </div>
+
+          {/* Top-Center: Compact Liquid Glass Speedometer Pod */}
+          <div className="pointer-events-auto flex items-center gap-2.5 sm:gap-3.5 px-3 py-1.5 sm:px-4 sm:py-2 rounded-2xl bg-slate-950/80 backdrop-blur-md border border-white/20 shadow-[0_8px_32px_rgba(0,0,0,0.45)] shrink-0">
+            <div className="flex items-baseline gap-1">
+              <span className="font-[family-name:var(--font-display)] text-2xl sm:text-4xl md:text-5xl font-bold leading-none tracking-tight text-white tabular-nums drop-shadow-md">
+                {speed}
+              </span>
+              <span className="text-[9px] sm:text-[10px] font-bold tracking-widest text-amber-300/90">
+                {unitLabel}
+              </span>
+            </div>
+
+            <div className="w-px h-6 sm:h-7 bg-white/20" />
+
+            <div className="flex flex-col items-center justify-center min-w-[22px] sm:min-w-[28px]">
+              <span
+                className={`font-[family-name:var(--font-display)] text-xl sm:text-2xl md:text-3xl font-bold leading-none tabular-nums drop-shadow-sm ${
+                  gearMode === 'R'
+                    ? 'text-sky-400'
+                    : gearMode === 'P' || gearMode === 'N'
+                      ? 'text-slate-100'
+                      : 'text-amber-400'
+                }`}
+              >
+                {gearMode}
+              </span>
+              {gearSubLabel && (
+                <span className="text-[9px] sm:text-[10px] font-bold text-slate-200 tabular-nums -mt-0.5">
+                  {gearSubLabel}
+                </span>
+              )}
+            </div>
+
+            <div className="w-px h-6 sm:h-7 bg-white/20" />
+
+            <div className="w-16 sm:w-22 md:w-24 flex flex-col justify-center gap-1">
+              <div className="w-full h-1.5 sm:h-2 rounded-full bg-white/12 overflow-hidden shadow-inner">
+                <div
+                  className={`h-full transition-all duration-75 rounded-full ${
+                    rpmRatio > 0.85
+                      ? 'bg-red-500 shadow-[0_0_8px_rgba(239,68,68,0.6)]'
+                      : rpmRatio > 0.7
+                        ? 'bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.6)]'
+                        : 'bg-white'
+                  }`}
+                  style={{ width: `${rpmRatio * 100}%` }}
+                />
+              </div>
+              <div className="flex items-center justify-between text-[8.5px] sm:text-[9.5px] font-mono text-slate-300 font-semibold tracking-wide uppercase tabular-nums">
+                <span>{telemetry.rpm}</span>
+                {telemetry.handbrake && <span className="text-amber-400 font-bold">HB</span>}
+              </div>
+            </div>
+          </div>
+
+          {/* Top-Right: Compact Action Buttons */}
+          {actionButtons}
+        </div>
+
+        <TouchControls
+          onTouchControlChange={onTouchControlChange}
+          disabled={controlsDisabled}
+          isReversing={telemetry.isReversing}
+        />
+      </>
+    );
+  }
+
+  // Desktop Layout (Preserved 100%)
+  return (
+    <div className="pointer-events-none fixed inset-0 z-20 flex flex-col justify-between p-4 sm:p-6 select-none">
+      {/* Top Row: Empty left corner + Icon-only top-right Liquid Glass controls */}
+      <div className="flex items-center justify-between gap-4">
+        <div />
+        {actionButtons}
       </div>
 
       {/* Bottom Row: Minimap (Left) + High-Contrast Liquid Glass Speedometer (Right) */}
