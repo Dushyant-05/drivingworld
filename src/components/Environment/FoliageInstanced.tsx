@@ -15,6 +15,7 @@ import { WORLD_BOUNDS } from '@/src/world/terrainGeometry';
 interface FoliageInstancedProps {
   telemetryRef: React.MutableRefObject<VehicleTelemetry | null>;
   graphicsQuality: GraphicsQuality;
+  isMobile?: boolean;
 }
 
 const CELL_SIZE = 200;
@@ -910,6 +911,7 @@ function populateStaticRocks(rocks: RockInstanceData[], mesh: THREE.InstancedMes
 export default function FoliageInstanced({
   telemetryRef,
   graphicsQuality,
+  isMobile = false,
 }: FoliageInstancedProps) {
   const { gl } = useThree();
 
@@ -943,7 +945,12 @@ export default function FoliageInstanced({
   const rockRef = useRef<THREE.InstancedMesh>(null);
 
   const windUniformRef = useRef<{ value: number } | null>(null);
-  const lastSyncPosRef = useRef<{ x: number; z: number; quality: GraphicsQuality } | null>(null);
+  const lastSyncPosRef = useRef<{
+    x: number;
+    z: number;
+    quality: GraphicsQuality;
+    isMobile: boolean;
+  } | null>(null);
 
   const worldProps = useMemo(() => getWorldPropsData(), []);
 
@@ -967,7 +974,7 @@ export default function FoliageInstanced({
   );
 
   const { geos, tex, mats, windUniform } = useMemo(() => {
-    const maxAniso = Math.min(8, gl.capabilities.getMaxAnisotropy());
+    const maxAniso = Math.min(isMobile ? 4 : 8, gl.capabilities.getMaxAnisotropy());
     const tSet = createFoliageTextureSet(maxAniso);
     const uniform = { value: 0 };
 
@@ -1193,7 +1200,7 @@ export default function FoliageInstanced({
       },
       windUniform: uniform,
     };
-  }, [gl]);
+  }, [gl, isMobile]);
 
   useEffect(() => {
     windUniformRef.current = windUniform;
@@ -1203,56 +1210,98 @@ export default function FoliageInstanced({
   }, [windUniform]);
 
   const syncDistanceLOD = useMemo(
-    () => (px: number, pz: number, quality: GraphicsQuality) => {
-      const nearTreeDist =
-        quality === 'low'
+    () => (px: number, pz: number, quality: GraphicsQuality, mobile: boolean) => {
+      const nearTreeDist = mobile
+        ? quality === 'low'
+          ? 145
+          : quality === 'medium'
+            ? 200
+            : quality === 'high'
+              ? 280
+              : 380
+        : quality === 'low'
           ? 320
           : quality === 'medium'
             ? 500
             : quality === 'high'
               ? 680
               : 850;
-      const farTreeDist =
-        quality === 'low'
+      const farTreeDist = mobile
+        ? quality === 'low'
+          ? 560
+          : quality === 'medium'
+            ? 780
+            : quality === 'high'
+              ? 1050
+              : 1400
+        : quality === 'low'
           ? 980
           : quality === 'medium'
             ? 1420
             : quality === 'high'
               ? 1850
               : 2300;
-      const midFloraDist =
-        quality === 'low'
+      const midFloraDist = mobile
+        ? quality === 'low'
+          ? 155
+          : quality === 'medium'
+            ? 220
+            : quality === 'high'
+              ? 300
+              : 420
+        : quality === 'low'
           ? 340
           : quality === 'medium'
             ? 520
             : quality === 'high'
               ? 740
               : 920;
-      const teaDist =
-        quality === 'low'
+      const teaDist = mobile
+        ? quality === 'low'
+          ? 140
+          : quality === 'medium'
+            ? 200
+            : quality === 'high'
+              ? 270
+              : 380
+        : quality === 'low'
           ? 280
           : quality === 'medium'
             ? 420
             : quality === 'high'
               ? 580
               : 720;
-      const shrubDist =
-        quality === 'low'
+      const shrubDist = mobile
+        ? quality === 'low'
+          ? 85
+          : quality === 'medium'
+            ? 125
+            : quality === 'high'
+              ? 175
+              : 240
+        : quality === 'low'
           ? 200
           : quality === 'medium'
             ? 320
             : quality === 'high'
               ? 460
               : 580;
-      const grassDist =
-        quality === 'low'
+      const grassDist = mobile
+        ? quality === 'low'
+          ? 60
+          : quality === 'medium'
+            ? 90
+            : quality === 'high'
+              ? 128
+              : 180
+        : quality === 'low'
           ? 145
           : quality === 'medium'
             ? 225
             : quality === 'high'
               ? 320
               : 400;
-      const treeDensity =
+      const baseTreeDensity =
         quality === 'low'
           ? 0.62
           : quality === 'medium'
@@ -1260,7 +1309,7 @@ export default function FoliageInstanced({
             : quality === 'high'
               ? 1.0
               : 1.15;
-      const detailDensity =
+      const baseDetailDensity =
         quality === 'low'
           ? 0.5
           : quality === 'medium'
@@ -1268,6 +1317,8 @@ export default function FoliageInstanced({
             : quality === 'high'
               ? 1.0
               : 1.15;
+      const treeDensity = mobile ? baseTreeDensity * 0.85 : baseTreeDensity;
+      const detailDensity = mobile ? baseDetailDensity * 0.72 : baseDetailDensity;
 
       // Near high-detail trees (trunk + multi-card canopy)
       updateInstancedRange(
@@ -1466,9 +1517,9 @@ export default function FoliageInstanced({
     const tel = telemetryRef.current;
     const px = tel ? tel.position[0] : 0;
     const pz = tel ? tel.position[2] : 0;
-    lastSyncPosRef.current = { x: px, z: pz, quality: graphicsQuality };
-    syncDistanceLOD(px, pz, graphicsQuality);
-  }, [graphicsQuality, syncDistanceLOD, telemetryRef, worldProps]);
+    lastSyncPosRef.current = { x: px, z: pz, quality: graphicsQuality, isMobile };
+    syncDistanceLOD(px, pz, graphicsQuality, isMobile);
+  }, [graphicsQuality, isMobile, syncDistanceLOD, telemetryRef, worldProps]);
 
   useFrame((_, delta) => {
     if (graphicsQuality !== 'low' && windUniformRef.current) {
@@ -1483,10 +1534,11 @@ export default function FoliageInstanced({
       if (
         !prev ||
         prev.quality !== graphicsQuality ||
+        prev.isMobile !== isMobile ||
         Math.hypot(px - prev.x, pz - prev.z) >= UPDATE_STEP_METERS
       ) {
-        lastSyncPosRef.current = { x: px, z: pz, quality: graphicsQuality };
-        syncDistanceLOD(px, pz, graphicsQuality);
+        lastSyncPosRef.current = { x: px, z: pz, quality: graphicsQuality, isMobile };
+        syncDistanceLOD(px, pz, graphicsQuality, isMobile);
       }
     }
   });
@@ -1534,7 +1586,11 @@ export default function FoliageInstanced({
     };
   }, [geos, mats, tex]);
 
-  const castTreeShadows = graphicsQuality !== 'low';
+  const castTrunkShadows = isMobile
+    ? graphicsQuality === 'high' || graphicsQuality === 'ultra'
+    : graphicsQuality !== 'low';
+  // Alpha-tested double-sided leaf cards casting into shadow map are prohibitively expensive on mobile GPUs
+  const castLeafShadows = !isMobile && graphicsQuality !== 'low';
 
   return (
     <group>
@@ -1544,13 +1600,13 @@ export default function FoliageInstanced({
           <instancedMesh
             ref={bambooStalkRef}
             args={[geos.bamboo.stalks, mats.bambooStalk, worldProps.bambooClumps.length]}
-            castShadow={castTreeShadows}
+            castShadow={castTrunkShadows}
             frustumCulled={false}
           />
           <instancedMesh
             ref={bambooLeafRef}
             args={[geos.bamboo.leaves, mats.bambooLeaf, worldProps.bambooClumps.length]}
-            castShadow={castTreeShadows}
+            castShadow={castLeafShadows}
             receiveShadow
             frustumCulled={false}
           />
@@ -1563,13 +1619,13 @@ export default function FoliageInstanced({
           <instancedMesh
             ref={betelTrunkRef}
             args={[geos.betel.trunk, mats.betelTrunk, worldProps.betelPalms.length]}
-            castShadow={castTreeShadows}
+            castShadow={castTrunkShadows}
             frustumCulled={false}
           />
           <instancedMesh
             ref={betelCrownRef}
             args={[geos.betel.crown, mats.betelCrown, worldProps.betelPalms.length]}
-            castShadow={castTreeShadows}
+            castShadow={castLeafShadows}
             receiveShadow
             frustumCulled={false}
           />
@@ -1582,13 +1638,13 @@ export default function FoliageInstanced({
           <instancedMesh
             ref={coconutTrunkRef}
             args={[geos.coconut.trunk, mats.coconutTrunk, worldProps.coconutPalms.length]}
-            castShadow={castTreeShadows}
+            castShadow={castTrunkShadows}
             frustumCulled={false}
           />
           <instancedMesh
             ref={coconutCrownRef}
             args={[geos.coconut.crown, mats.coconutCrown, worldProps.coconutPalms.length]}
-            castShadow={castTreeShadows}
+            castShadow={castLeafShadows}
             receiveShadow
             frustumCulled={false}
           />
@@ -1601,14 +1657,14 @@ export default function FoliageInstanced({
           <instancedMesh
             ref={bananaStemRef}
             args={[geos.banana.stem, mats.bananaStem, worldProps.bananaTrees.length]}
-            castShadow={castTreeShadows}
+            castShadow={castTrunkShadows}
             frustumCulled={false}
           />
           <instancedMesh
             ref={bananaLeafRef}
             args={[geos.banana.leaves, mats.bananaLeaf, worldProps.bananaTrees.length]}
-            castShadow={castTreeShadows}
-            receiveShadow
+            castShadow={castLeafShadows}
+            receiveShadow={!isMobile}
             frustumCulled={false}
           />
         </>
@@ -1619,7 +1675,7 @@ export default function FoliageInstanced({
         <instancedMesh
           ref={teaBushRef}
           args={[geos.teaBush, mats.teaBush, worldProps.teaBushes.length]}
-          castShadow={castTreeShadows}
+          castShadow={castLeafShadows}
           receiveShadow
           frustumCulled={false}
         />
@@ -1631,13 +1687,13 @@ export default function FoliageInstanced({
           <instancedMesh
             ref={albiziaTrunkRef}
             args={[geos.albizia.trunk, mats.albiziaTrunk, worldProps.albiziaShadeTrees.length]}
-            castShadow={castTreeShadows}
+            castShadow={castTrunkShadows}
             frustumCulled={false}
           />
           <instancedMesh
             ref={albiziaCanopyRef}
             args={[geos.albizia.leaves, mats.albiziaCanopy, worldProps.albiziaShadeTrees.length]}
-            castShadow={castTreeShadows}
+            castShadow={castLeafShadows}
             receiveShadow
             frustumCulled={false}
           />
@@ -1655,13 +1711,13 @@ export default function FoliageInstanced({
           <instancedMesh
             ref={broadleafTrunkRef}
             args={[geos.broadleaf.trunk, mats.broadleafTrunk, worldProps.broadleafTrees.length]}
-            castShadow={castTreeShadows}
+            castShadow={castTrunkShadows}
             frustumCulled={false}
           />
           <instancedMesh
             ref={broadleafCanopyRef}
             args={[geos.broadleaf.leaves, mats.broadleafCanopy, worldProps.broadleafTrees.length]}
-            castShadow={castTreeShadows}
+            castShadow={castLeafShadows}
             receiveShadow
             frustumCulled={false}
           />
@@ -1679,13 +1735,13 @@ export default function FoliageInstanced({
           <instancedMesh
             ref={jungleTrunkRef}
             args={[geos.jungleCanopy.trunk, mats.jungleTrunk, worldProps.jungleCanopyTrees.length]}
-            castShadow={castTreeShadows}
+            castShadow={castTrunkShadows}
             frustumCulled={false}
           />
           <instancedMesh
             ref={jungleCanopyRef}
             args={[geos.jungleCanopy.leaves, mats.jungleCanopy, worldProps.jungleCanopyTrees.length]}
-            castShadow={castTreeShadows}
+            castShadow={castLeafShadows}
             receiveShadow
             frustumCulled={false}
           />
@@ -1703,13 +1759,13 @@ export default function FoliageInstanced({
           <instancedMesh
             ref={hillTrunkRef}
             args={[geos.hillTree.trunk, mats.hillTrunk, worldProps.hillTrees.length]}
-            castShadow={castTreeShadows}
+            castShadow={castTrunkShadows}
             frustumCulled={false}
           />
           <instancedMesh
             ref={hillCanopyRef}
             args={[geos.hillTree.leaves, mats.hillCanopy, worldProps.hillTrees.length]}
-            castShadow={castTreeShadows}
+            castShadow={castLeafShadows}
             receiveShadow
             frustumCulled={false}
           />
@@ -1727,13 +1783,13 @@ export default function FoliageInstanced({
           <instancedMesh
             ref={pineTrunkRef}
             args={[geos.hillPine.trunk, mats.pineTrunk, worldProps.hillPineTrees.length]}
-            castShadow={castTreeShadows}
+            castShadow={castTrunkShadows}
             frustumCulled={false}
           />
           <instancedMesh
             ref={pineCanopyRef}
             args={[geos.hillPine.leaves, mats.pineCanopy, worldProps.hillPineTrees.length]}
-            castShadow={castTreeShadows}
+            castShadow={castLeafShadows}
             receiveShadow
             frustumCulled={false}
           />
@@ -1750,7 +1806,7 @@ export default function FoliageInstanced({
         <instancedMesh
           ref={shrubRef}
           args={[geos.shrub, mats.shrub, worldProps.roadsideShrubs.length]}
-          receiveShadow
+          receiveShadow={!isMobile}
           frustumCulled={false}
         />
       )}
@@ -1778,7 +1834,7 @@ export default function FoliageInstanced({
         <instancedMesh
           ref={rockRef}
           args={[geos.rock, mats.rock, worldProps.rocks.length]}
-          castShadow={castTreeShadows}
+          castShadow={castTrunkShadows}
           receiveShadow
         />
       )}

@@ -833,9 +833,8 @@ function MountainViewpoint({ s }: { s: StructurePlacement }) {
 
 interface IndianStructuresProps {
   telemetryRef?: React.MutableRefObject<VehicleTelemetry | null>;
+  isMobile?: boolean;
 }
-
-const STRUCTURE_SECTOR_SIZE = 800;
 
 interface StructureBucket {
   key: string;
@@ -844,8 +843,12 @@ interface StructureBucket {
   items: { s: StructurePlacement; idx: number }[];
 }
 
-export default function IndianStructures({ telemetryRef }: IndianStructuresProps) {
+export default function IndianStructures({
+  telemetryRef,
+  isMobile = false,
+}: IndianStructuresProps) {
   const { gl } = useThree();
+  const sectorSize = isMobile ? 480 : 800;
   const worldProps = useMemo(() => getWorldPropsData(), []);
   const sectorGroupRefs = useRef<Map<string, THREE.Group>>(new Map());
   const lastSectorRef = useRef<{ px: number; pz: number } | null>(null);
@@ -853,8 +856,8 @@ export default function IndianStructures({ telemetryRef }: IndianStructuresProps
   const sectorBuckets = useMemo(() => {
     const map = new Map<string, StructureBucket>();
     worldProps.structures.forEach((s, idx) => {
-      const gx = Math.floor(s.position[0] / STRUCTURE_SECTOR_SIZE);
-      const gz = Math.floor(s.position[2] / STRUCTURE_SECTOR_SIZE);
+      const gx = Math.floor(s.position[0] / sectorSize);
+      const gz = Math.floor(s.position[2] / sectorSize);
       const key = `${gx},${gz}`;
       let bucket = map.get(key);
       if (!bucket) {
@@ -864,13 +867,13 @@ export default function IndianStructures({ telemetryRef }: IndianStructuresProps
       bucket.items.push({ s, idx });
     });
     return Array.from(map.values());
-  }, [worldProps]);
+  }, [worldProps, sectorSize]);
 
   useFrame(() => {
     const pos = telemetryRef?.current?.position;
     if (!pos) return;
-    const px = Math.floor(pos[0] / STRUCTURE_SECTOR_SIZE);
-    const pz = Math.floor(pos[2] / STRUCTURE_SECTOR_SIZE);
+    const px = Math.floor(pos[0] / sectorSize);
+    const pz = Math.floor(pos[2] / sectorSize);
     const prev = lastSectorRef.current;
     if (prev && prev.px === px && prev.pz === pz) return;
 
@@ -885,7 +888,7 @@ export default function IndianStructures({ telemetryRef }: IndianStructuresProps
   });
 
   const textures = useMemo(() => {
-    const maxAniso = Math.min(8, gl.capabilities.getMaxAnisotropy());
+    const maxAniso = Math.min(isMobile ? 4 : 8, gl.capabilities.getMaxAnisotropy());
     const roofTex = createCorrugatedRoofTexture(maxAniso);
     const facadeTex = createBuildingFacadeTexture(maxAniso);
     const ikraTex = createIkraWallTexture(maxAniso);
@@ -1005,7 +1008,7 @@ export default function IndianStructures({ telemetryRef }: IndianStructuresProps
       shopSigns,
       billboards,
     };
-  }, [gl]);
+  }, [gl, isMobile]);
 
   useEffect(() => {
     return () => {

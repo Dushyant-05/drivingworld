@@ -13,6 +13,7 @@ import type { EngineAudioSystem } from '@/src/systems/audioEngine';
 import type {
   CameraMode,
   ControlInputs,
+  FrameRateLimit,
   GameMode,
   GameSettings,
   GearboxState,
@@ -30,6 +31,7 @@ import CameraRig from './Camera/CameraRig';
 
 interface PhysicsLoopProps {
   gameMode: GameMode;
+  settings: GameSettings;
   getControlInputs: () => ControlInputs;
   telemetryRef: React.MutableRefObject<VehicleTelemetry | null>;
   liveTelemetryRef?: React.MutableRefObject<VehicleTelemetry | null>;
@@ -53,6 +55,7 @@ interface HudSnapshot {
 
 function PhysicsSimulation({
   gameMode,
+  settings,
   getControlInputs,
   telemetryRef,
   liveTelemetryRef,
@@ -82,6 +85,11 @@ function PhysicsSimulation({
           env.softObstacleHandles,
           env.groundHandles,
         );
+        ctrl.setDrivingAssists({
+          steeringSensitivity: settings.steeringSensitivity,
+          stabilityControl: settings.stabilityControl,
+          tractionControl: settings.tractionControl,
+        });
         physicsEnvRef.current = env;
         controllerRef.current = ctrl;
         telemetryRef.current = ctrl.telemetry;
@@ -104,6 +112,14 @@ function PhysicsSimulation({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  useEffect(() => {
+    controllerRef.current?.setDrivingAssists({
+      steeringSensitivity: settings.steeringSensitivity,
+      stabilityControl: settings.stabilityControl,
+      tractionControl: settings.tractionControl,
+    });
+  }, [settings.steeringSensitivity, settings.stabilityControl, settings.tractionControl]);
+
   // Trigger vehicle reset when R is pressed or requested from menu
   useEffect(() => {
     if (resetSignal !== lastResetRef.current) {
@@ -114,11 +130,11 @@ function PhysicsSimulation({
         if (env) {
           const p = ctrl.chassisBody.translation();
           const nearest = roadSpline.queryXZ(p.x, p.z);
-          env.syncTerrainChunks(nearest.point.x, nearest.point.z);
+          env.syncTerrainChunks(nearest.point.x, nearest.point.z, true);
         }
         ctrl.resetToNearestRoad(false);
         if (env) {
-          env.syncTerrainChunks(ctrl.telemetry.position[0], ctrl.telemetry.position[2]);
+          env.syncTerrainChunks(ctrl.telemetry.position[0], ctrl.telemetry.position[2], true);
         }
         telemetryRef.current = ctrl.telemetry;
         if (liveTelemetryRef) liveTelemetryRef.current = ctrl.telemetry;
@@ -245,6 +261,45 @@ function ViewportResizeSync() {
   return null;
 }
 
+function RenderConfigSync({
+  targetDpr,
+  frameRateLimit,
+}: {
+  targetDpr: number;
+  frameRateLimit: FrameRateLimit;
+}) {
+  const { setDpr, invalidate } = useThree();
+
+  useEffect(() => {
+    setDpr(targetDpr);
+    invalidate();
+  }, [setDpr, invalidate, targetDpr]);
+
+  useEffect(() => {
+    if (frameRateLimit === 'native') {
+      invalidate();
+      return;
+    }
+
+    let rafId = 0;
+    let lastTick = performance.now();
+    const minInterval = 1000 / frameRateLimit - 1.5;
+
+    const tick = (now: number) => {
+      rafId = window.requestAnimationFrame(tick);
+      if (now - lastTick >= minInterval) {
+        lastTick = now;
+        invalidate();
+      }
+    };
+
+    rafId = window.requestAnimationFrame(tick);
+    return () => window.cancelAnimationFrame(rafId);
+  }, [frameRateLimit, invalidate]);
+
+  return null;
+}
+
 interface GameCanvasProps {
   gameMode: GameMode;
   cameraMode: CameraMode;
@@ -309,24 +364,45 @@ const GameCanvas = memo(function GameCanvas({
   });
 
   const renderProfile = useMemo(() => getRenderProfile(), []);
+  const isMobile = renderProfile.isCompactMobile;
   const shadowsEnabled =
     renderProfile.shadowsEnabled && settings.graphicsQuality !== 'low';
-  const shadowMapSize =
-    settings.graphicsQuality === 'ultra'
-      ? 4096
-      : settings.graphicsQuality === 'high'
-        ? Math.max(2048, renderProfile.shadowMapSize)
-        : settings.graphicsQuality === 'medium'
-          ? 1024
-          : 512;
-  const dpr: [number, number] =
-    renderProfile.isSoftwareGl || settings.graphicsQuality === 'low'
-      ? [1, 1]
-      : settings.graphicsQuality === 'ultra'
-        ? [1, Math.max(renderProfile.dpr[1], 2)]
+  const shadowMapSize = renderProfile.isSoftwareGl
+    ? 512
+    : isMobile
+      ? settings.graphicsQuality === 'ultra'
+        ? 2048
         : settings.graphicsQuality === 'high'
-          ? renderProfile.dpr
-          : [1, Math.min(renderProfile.dpr[1], 1.4)];
+          ? 1024
+          : 512
+      : settings.graphicsQuality === 'ultra'
+        ? 4096
+        : settings.graphicsQuality === 'high'
+          ? Math.max(2048, renderProfile.shadowMapSize)
+          : settings.graphicsQuality === 'medium'
+            ? 1024
+            : 512;
+  const baseMaxDpr =
+    renderProfile.isSoftwareGl || settings.graphicsQuality === 'low'
+      ? isMobile
+        ? 0.9
+        : 1
+      : isMobile
+        ? settings.graphicsQuality === 'ultra'
+          ? Math.min(2, renderProfile.dpr[1] * 1.25)
+          : settings.graphicsQuality === 'high'
+            ? Math.min(1.35, renderProfile.dpr[1])
+            : Math.min(1.15, renderProfile.dpr[1])
+        : settings.graphicsQuality === 'ultra'
+          ? Math.max(renderProfile.dpr[1], 2)
+          : settings.graphicsQuality === 'high'
+            ? renderProfile.dpr[1]
+            : Math.min(renderProfile.dpr[1], 1.4);
+  const effectiveMaxDpr = Math.max(
+    0.5,
+    Math.min(2.5, Number((baseMaxDpr * settings.resolutionScale).toFixed(2))),
+  );
+  const dpr: [number, number] = [Math.min(1, effectiveMaxDpr), effectiveMaxDpr];
 
   return (
     <div className="fixed inset-0 w-full h-full bg-[#090C12]">
@@ -338,18 +414,22 @@ const GameCanvas = memo(function GameCanvas({
       )}
 
       <Canvas
+        frameloop={settings.frameRateLimit === 'native' ? 'always' : 'demand'}
         shadows={shadowsEnabled}
         dpr={dpr}
         camera={{ fov: 50, near: 0.15, far: 3800, position: [6, 15, 7] }}
         gl={{
-          antialias: renderProfile.antialias && settings.graphicsQuality !== 'low',
+          antialias:
+            !renderProfile.isSoftwareGl &&
+            settings.graphicsQuality !== 'low' &&
+            (!isMobile || settings.graphicsQuality === 'ultra'),
           powerPreference: 'high-performance',
           toneMapping: THREE.ACESFilmicToneMapping,
           toneMappingExposure: 1.04,
         }}
         onCreated={({ gl }) => {
           gl.outputColorSpace = THREE.SRGBColorSpace;
-          gl.shadowMap.type = THREE.PCFSoftShadowMap;
+          gl.shadowMap.type = isMobile ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
           const canvas = gl.domElement;
           canvas.addEventListener('webglcontextlost', (e) => {
             e.preventDefault();
@@ -365,25 +445,37 @@ const GameCanvas = memo(function GameCanvas({
           shadowsEnabled={shadowsEnabled}
           shadowMapSize={shadowMapSize}
           graphicsQuality={settings.graphicsQuality}
+          isMobile={isMobile}
         />
 
-        <TerrainMesh telemetryRef={telemetryRef} />
-        <MountainRoad />
+        <TerrainMesh
+          telemetryRef={telemetryRef}
+          graphicsQuality={settings.graphicsQuality}
+          isMobile={isMobile}
+        />
+        <MountainRoad isMobile={isMobile} />
         <FoliageInstanced
           telemetryRef={telemetryRef}
           graphicsQuality={settings.graphicsQuality}
+          isMobile={isMobile}
         />
-        <IndianStructures telemetryRef={telemetryRef} />
-        <LivingWorldDetails telemetryRef={telemetryRef} />
+        <IndianStructures telemetryRef={telemetryRef} isMobile={isMobile} />
+        <LivingWorldDetails
+          telemetryRef={telemetryRef}
+          graphicsQuality={settings.graphicsQuality}
+          isMobile={isMobile}
+        />
         <IndianTraffic
           telemetryRef={telemetryRef}
           physicsEnvRef={physicsEnvRef}
           physicsReady={physicsReady}
+          isMobile={isMobile}
         />
 
         <SportsCar
           telemetryRef={telemetryRef}
           paintColor={settings.paintColor}
+          isMobile={isMobile}
         />
 
         <CameraRig
@@ -394,9 +486,14 @@ const GameCanvas = memo(function GameCanvas({
         />
 
         <ViewportResizeSync />
+        <RenderConfigSync
+          targetDpr={effectiveMaxDpr}
+          frameRateLimit={settings.frameRateLimit}
+        />
 
         <PhysicsSimulation
           gameMode={gameMode}
+          settings={settings}
           getControlInputs={getControlInputs}
           telemetryRef={telemetryRef}
           liveTelemetryRef={liveTelemetryRef}

@@ -445,7 +445,7 @@ function createVergeGravelTexture(maxAnisotropy = 4): THREE.CanvasTexture {
   return tex;
 }
 
-export default function MountainRoad() {
+export default function MountainRoad({ isMobile = false }: { isMobile?: boolean }) {
   const { gl } = useThree();
   const postsRef = useRef<THREE.InstancedMesh>(null);
   const delineatorRef = useRef<THREE.InstancedMesh>(null);
@@ -525,7 +525,7 @@ export default function MountainRoad() {
       return geo;
     });
 
-    const maxAniso = Math.min(16, gl.capabilities.getMaxAnisotropy());
+    const maxAniso = Math.min(isMobile ? 4 : 16, gl.capabilities.getMaxAnisotropy());
     const rTex = createRoadTextures(maxAniso);
     const vTex = createVergeGravelTexture(maxAniso);
     const cTex = createConcreteTexture(maxAniso);
@@ -734,7 +734,7 @@ export default function MountainRoad() {
       },
       cloudTimeUniform: cTimeUniform,
     };
-  }, [gl, worldProps.electricPoles, worldProps.spurRoads]);
+  }, [gl, isMobile, worldProps.electricPoles, worldProps.spurRoads]);
 
   useEffect(() => {
     const dummy = new THREE.Object3D();
@@ -1138,7 +1138,7 @@ export default function MountainRoad() {
           position={sb.position}
           quaternion={sb.quaternion}
           receiveShadow
-          castShadow
+          castShadow={!isMobile}
         >
           <boxGeometry args={[sb.width, 0.085, 1.05]} />
           <meshStandardMaterial map={breakerTex} roughness={0.76} />
@@ -1162,7 +1162,7 @@ export default function MountainRoad() {
           <instancedMesh
             ref={postsRef}
             args={[postGeo, undefined, worldProps.guardrailPosts.length]}
-            castShadow
+            castShadow={!isMobile}
             receiveShadow
           >
             <meshStandardMaterial color="#646d78" metalness={0.74} roughness={0.42} />
@@ -1201,7 +1201,7 @@ export default function MountainRoad() {
           <instancedMesh
             ref={medianCapRef}
             args={[medianCapGeo, undefined, worldProps.medianBlocks.length]}
-            castShadow
+            castShadow={!isMobile}
           >
             <meshStandardMaterial roughness={0.7} />
           </instancedMesh>
@@ -1214,14 +1214,14 @@ export default function MountainRoad() {
           <instancedMesh
             ref={milestoneBaseRef}
             args={[milestoneBaseGeo, undefined, worldProps.milestones.length]}
-            castShadow
+            castShadow={!isMobile}
           >
             <meshStandardMaterial map={concreteTex} color="#f1f5f9" roughness={0.82} />
           </instancedMesh>
           <instancedMesh
             ref={milestoneCapRef}
             args={[milestoneCapGeo, undefined, worldProps.milestones.length]}
-            castShadow
+            castShadow={!isMobile}
           >
             <meshStandardMaterial roughness={0.68} />
           </instancedMesh>
@@ -1269,7 +1269,7 @@ export default function MountainRoad() {
             <instancedMesh
               ref={transformerRef}
               args={[transformerGeo, undefined, transformerPoles.length]}
-              castShadow
+              castShadow={!isMobile}
             >
               <meshStandardMaterial color="#475569" metalness={0.45} roughness={0.58} />
             </instancedMesh>
@@ -1315,11 +1315,11 @@ export default function MountainRoad() {
             position={sign.position}
             rotation={[0, sign.rotationY, 0]}
           >
-            <mesh position={[0, 1.35, 0]} castShadow>
+            <mesh position={[0, 1.35, 0]} castShadow={!isMobile}>
               <cylinderGeometry args={[0.045, 0.045, 2.7, 8]} />
               <meshStandardMaterial color="#8c95a2" metalness={0.82} roughness={0.3} />
             </mesh>
-            <mesh position={[0, 2.45, 0.045]} castShadow>
+            <mesh position={[0, 2.45, 0.045]} castShadow={!isMobile}>
               <boxGeometry args={[0.84, 0.84, 0.035]} />
               <meshStandardMaterial
                 map={signTextures[sign.kind]}

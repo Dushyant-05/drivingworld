@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
 import { useFrame } from '@react-three/fiber';
 import { createContactShadowTexture } from '@/src/systems/proceduralTextures';
-import type { VehicleTelemetry } from '@/src/types/game';
+import type { GraphicsQuality, VehicleTelemetry } from '@/src/types/game';
 import {
   getWorldPropsData,
   type ParkedVehiclePlacement,
@@ -15,9 +15,9 @@ import {
 
 interface LivingWorldDetailsProps {
   telemetryRef: React.MutableRefObject<VehicleTelemetry | null>;
+  graphicsQuality?: GraphicsQuality;
+  isMobile?: boolean;
 }
-
-const LIVING_SECTOR_SIZE = 800;
 
 interface BirdUnit {
   flockIdx: number;
@@ -671,12 +671,18 @@ function WildlifeModel({
   );
 }
 
-export default function LivingWorldDetails({ telemetryRef }: LivingWorldDetailsProps) {
+export default function LivingWorldDetails({
+  telemetryRef,
+  graphicsQuality = 'high',
+  isMobile = false,
+}: LivingWorldDetailsProps) {
+  const sectorSize = isMobile ? 480 : 800;
   const worldProps = useMemo(() => getWorldPropsData(), []);
 
   // Sector refs for culled parked vehicles, roadside props & wildlife
   const sectorGroupRefs = useRef<Map<string, THREE.Group>>(new Map());
   const lastSectorRef = useRef<{ px: number; pz: number } | null>(null);
+  const birdUpdateTimerRef = useRef(0);
 
   const boatGroupRefs = useRef<(THREE.Group | null)[]>([]);
   const wildlifeHeadRefs = useRef<(THREE.Group | null)[]>([]);
@@ -733,7 +739,7 @@ export default function LivingWorldDetails({ telemetryRef }: LivingWorldDetailsP
     [worldProps.lotusPads],
   );
 
-  // Build 800m sector buckets for props, parked vehicles & wildlife
+  // Build sector buckets for props, parked vehicles & wildlife
   const sectorBuckets = useMemo(() => {
     const map = new Map<
       string,
@@ -747,8 +753,8 @@ export default function LivingWorldDetails({ telemetryRef }: LivingWorldDetailsP
       }
     >();
     const getBucket = (x: number, z: number) => {
-      const gx = Math.floor(x / LIVING_SECTOR_SIZE);
-      const gz = Math.floor(z / LIVING_SECTOR_SIZE);
+      const gx = Math.floor(x / sectorSize);
+      const gz = Math.floor(z / sectorSize);
       const key = `${gx},${gz}`;
       let b = map.get(key);
       if (!b) {
@@ -767,7 +773,7 @@ export default function LivingWorldDetails({ telemetryRef }: LivingWorldDetailsP
       getBucket(item.position[0], item.position[2]).wildlife.push({ item, idx });
     });
     return Array.from(map.values());
-  }, [worldProps]);
+  }, [worldProps, sectorSize]);
 
   // Shared Geometries & Materials
   const resources = useMemo(() => {
@@ -1121,8 +1127,8 @@ export default function LivingWorldDetails({ telemetryRef }: LivingWorldDetailsP
     const pz = tel ? tel.position[2] : 0;
 
     // 1. Sector culling for roadside props, parked vehicles & wildlife
-    const sx = Math.floor(px / LIVING_SECTOR_SIZE);
-    const sz = Math.floor(pz / LIVING_SECTOR_SIZE);
+    const sx = Math.floor(px / sectorSize);
+    const sz = Math.floor(pz / sectorSize);
     const prevS = lastSectorRef.current;
     if (!prevS || prevS.px !== sx || prevS.pz !== sz) {
       lastSectorRef.current = { px: sx, pz: sz };
@@ -1135,9 +1141,12 @@ export default function LivingWorldDetails({ telemetryRef }: LivingWorldDetailsP
       }
     }
 
-    // 2. Sky bird flocks circling gently overhead
+    // 2. Sky bird flocks circling gently overhead (throttled on mobile to ~25Hz)
+    birdUpdateTimerRef.current += dt;
+    const shouldUpdateBirds = !isMobile || birdUpdateTimerRef.current >= 0.04;
     const birdMesh = birdInstRef.current;
-    if (birdMesh && birdUnits.length > 0) {
+    if (shouldUpdateBirds && birdMesh && birdUnits.length > 0) {
+      birdUpdateTimerRef.current = 0;
       for (let i = 0; i < birdUnits.length; i++) {
         const bu = birdUnits[i];
         const fl = worldProps.birdFlocks[bu.flockIdx];
@@ -1165,25 +1174,27 @@ export default function LivingWorldDetails({ telemetryRef }: LivingWorldDetailsP
     }
 
     // 3. Gentle rocking for nearby moored river boats
+    const boatVisSq = isMobile ? 300 * 300 : 450 * 450;
     for (let i = 0; i < boatPosArr.length; i++) {
       const grp = boatGroupRefs.current[i];
       if (!grp) continue;
       const dx = boatPosArr[i][0] - px;
       const dz = boatPosArr[i][1] - pz;
-      if (dx * dx + dz * dz > 450 * 450) continue;
+      if (dx * dx + dz * dz > boatVisSq) continue;
       grp.position.y = worldProps.riverBoats[i].position[1] + Math.sin(t * 1.6 + i * 1.3) * 0.035;
       grp.rotation.z = Math.sin(t * 1.2 + i * 0.9) * 0.032;
       grp.rotation.x = Math.cos(t * 1.4 + i * 1.7) * 0.018;
     }
 
     // 4. Subtle wildlife head-nodding/pecking when nearby
+    const wildlifeSq = isMobile ? 180 * 180 : 260 * 260;
     for (let i = 0; i < wildlifeBaseArr.length; i++) {
       const head = wildlifeHeadRefs.current[i];
       if (!head) continue;
       const [wx, wz, phase, kind] = wildlifeBaseArr[i];
       const dx = wx - px;
       const dz = wz - pz;
-      if (dx * dx + dz * dz > 260 * 260) continue;
+      if (dx * dx + dz * dz > wildlifeSq) continue;
       if (kind === 'egret') {
         head.rotation.x = Math.max(0, Math.sin(t * 1.3 + phase)) * 0.42;
       } else if (kind === 'cattle' || kind === 'rhino') {
@@ -1197,6 +1208,7 @@ export default function LivingWorldDetails({ telemetryRef }: LivingWorldDetailsP
     const bMesh = butterflyInstRef.current;
     if (bMesh) {
       const showButterflies =
+        graphicsQuality !== 'low' &&
         !!tel &&
         tel.speedKmh < 85 &&
         (tel.regionName === 'Assam Countryside' ||
@@ -1205,7 +1217,9 @@ export default function LivingWorldDetails({ telemetryRef }: LivingWorldDetailsP
       bMesh.visible = showButterflies;
       if (showButterflies && tel) {
         const baseY = tel.position[1] + 0.9;
-        for (let i = 0; i < 24; i++) {
+        const count = isMobile ? 12 : 24;
+        bMesh.count = count;
+        for (let i = 0; i < count; i++) {
           const ang = i * 0.55 + t * (0.28 + (i % 4) * 0.05);
           const rad = 11 + (i % 6) * 5.2;
           const bx = px + Math.cos(ang) * rad + Math.sin(t * 1.7 + i) * 1.4;

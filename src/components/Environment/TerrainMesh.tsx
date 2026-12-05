@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
 import { useFrame, useThree } from '@react-three/fiber';
-import type { VehicleTelemetry } from '@/src/types/game';
+import type { GraphicsQuality, VehicleTelemetry } from '@/src/types/game';
 import {
   RIVER_WATER_Y,
   getMainRiverCenterZ,
@@ -20,9 +20,10 @@ import { createTerrainTextureSet } from '@/src/systems/proceduralTextures';
 
 interface TerrainMeshProps {
   telemetryRef: React.MutableRefObject<VehicleTelemetry | null>;
+  graphicsQuality?: GraphicsQuality;
+  isMobile?: boolean;
 }
 
-const ACTIVE_CHUNK_RADIUS = 2; // 5x5 grid = 2000m x 2000m around player
 const MAX_CACHED_CHUNKS = 30;
 
 function buildRiverRibbonGeometry(): THREE.BufferGeometry {
@@ -168,7 +169,7 @@ function getChunkCoords(x: number, z: number): [number, number] {
 }
 
 function applyWaterShader(
-  mat: THREE.MeshPhysicalMaterial,
+  mat: THREE.MeshStandardMaterial,
   waterTimeUniform: { value: number },
   isPond: boolean,
 ) {
@@ -265,14 +266,22 @@ function applyWaterShader(
   mat.needsUpdate = true;
 }
 
-export default function TerrainMesh({ telemetryRef }: TerrainMeshProps) {
+export default function TerrainMesh({
+  telemetryRef,
+  graphicsQuality = 'high',
+  isMobile = false,
+}: TerrainMeshProps) {
   const { gl } = useThree();
   const distantMatRef = useRef<THREE.MeshStandardMaterial>(null);
   const terrainTimeRef = useRef<{ value: number } | null>(null);
   const waterTimeRef = useRef<{ value: number } | null>(null);
   const chunksGroupRef = useRef<THREE.Group>(null);
   const playerChunkRef = useRef<[number, number] | null>(null);
+  const hasPendingChunksRef = useRef(false);
   const chunkCacheRef = useRef<Map<string, THREE.Mesh>>(new Map());
+
+  const activeChunkRadius = isMobile && graphicsQuality === 'low' ? 1 : 2;
+  const chunkSegs = isMobile ? 48 : 72;
 
   const {
     distantGeo,
@@ -286,7 +295,7 @@ export default function TerrainMesh({ telemetryRef }: TerrainMeshProps) {
   } = useMemo(() => {
     const dGeo = buildDistantMountainRing();
     const rGeo = buildRiverRibbonGeometry();
-    const maxAniso = Math.min(16, gl.capabilities.getMaxAnisotropy());
+    const maxAniso = Math.min(isMobile ? 4 : 16, gl.capabilities.getMaxAnisotropy());
     const tSet = createTerrainTextureSet(maxAniso);
     tSet.grassDetailMap.repeat.set(220, 220);
     tSet.terrainNormalMap.repeat.set(180, 180);
@@ -435,28 +444,46 @@ export default function TerrainMesh({ telemetryRef }: TerrainMeshProps) {
         );
     };
 
-    const rMat = new THREE.MeshPhysicalMaterial({
-      color: '#204d4a',
-      normalMap: tSet.waterNormalMap,
-      normalScale: new THREE.Vector2(0.55, 0.55),
-      roughness: 0.06,
-      metalness: 0.14,
-      clearcoat: 0.96,
-      clearcoatRoughness: 0.035,
-      envMapIntensity: 1.75,
-    });
+    const rMat = isMobile
+      ? new THREE.MeshStandardMaterial({
+          color: '#204d4a',
+          normalMap: tSet.waterNormalMap,
+          normalScale: new THREE.Vector2(0.55, 0.55),
+          roughness: 0.14,
+          metalness: 0.28,
+          envMapIntensity: 1.55,
+        })
+      : new THREE.MeshPhysicalMaterial({
+          color: '#204d4a',
+          normalMap: tSet.waterNormalMap,
+          normalScale: new THREE.Vector2(0.55, 0.55),
+          roughness: 0.06,
+          metalness: 0.14,
+          clearcoat: 0.96,
+          clearcoatRoughness: 0.035,
+          envMapIntensity: 1.75,
+        });
     applyWaterShader(rMat, wTimeUniform, false);
 
-    const pMat = new THREE.MeshPhysicalMaterial({
-      color: '#1e4842',
-      normalMap: tSet.waterNormalMap,
-      normalScale: new THREE.Vector2(0.46, 0.46),
-      roughness: 0.05,
-      metalness: 0.14,
-      clearcoat: 1.0,
-      clearcoatRoughness: 0.03,
-      envMapIntensity: 1.8,
-    });
+    const pMat = isMobile
+      ? new THREE.MeshStandardMaterial({
+          color: '#1e4842',
+          normalMap: tSet.waterNormalMap,
+          normalScale: new THREE.Vector2(0.46, 0.46),
+          roughness: 0.12,
+          metalness: 0.28,
+          envMapIntensity: 1.6,
+        })
+      : new THREE.MeshPhysicalMaterial({
+          color: '#1e4842',
+          normalMap: tSet.waterNormalMap,
+          normalScale: new THREE.Vector2(0.46, 0.46),
+          roughness: 0.05,
+          metalness: 0.14,
+          clearcoat: 1.0,
+          clearcoatRoughness: 0.03,
+          envMapIntensity: 1.8,
+        });
     applyWaterShader(pMat, wTimeUniform, true);
 
     return {
@@ -469,45 +496,65 @@ export default function TerrainMesh({ telemetryRef }: TerrainMeshProps) {
       terrainTimeUniform: tTimeUniform,
       waterTimeUniform: wTimeUniform,
     };
-  }, [gl]);
+  }, [gl, isMobile]);
 
-  // Helper to attach/evict active 5x5 terrain chunk meshes imperatively on Three.js group
+  // Helper to attach/evict active terrain chunk meshes imperatively with amortized 1-chunk/frame streaming
   const syncTerrainChunks = useMemo(
-    () => (pcx: number, pcz: number) => {
+    () => (pcx: number, pcz: number, immediateCoreOnly = false) => {
       const group = chunksGroupRef.current;
       if (!group) return;
       const cache = chunkCacheRef.current;
       const maxC = WORLD_BOUNDS.chunksPerAxis - 1;
       const activeSet = new Set<string>();
+      const missing: { cx: number; cz: number; distSq: number }[] = [];
 
-      for (let dz = -ACTIVE_CHUNK_RADIUS; dz <= ACTIVE_CHUNK_RADIUS; dz++) {
-        for (let dx = -ACTIVE_CHUNK_RADIUS; dx <= ACTIVE_CHUNK_RADIUS; dx++) {
+      for (let dz = -activeChunkRadius; dz <= activeChunkRadius; dz++) {
+        for (let dx = -activeChunkRadius; dx <= activeChunkRadius; dx++) {
           const cx = pcx + dx;
           const cz = pcz + dz;
           if (cx < 0 || cx > maxC || cz < 0 || cz > maxC) continue;
           const key = `${cx}_${cz}`;
           activeSet.add(key);
 
-          let mesh = cache.get(key);
+          const mesh = cache.get(key);
           if (mesh) {
             cache.delete(key);
             cache.set(key, mesh);
             if (mesh.material !== terrainMaterial) {
               mesh.material = terrainMaterial;
             }
+            if (mesh.parent !== group) {
+              group.add(mesh);
+            }
+            mesh.visible = true;
           } else {
-            const geo = buildTerrainChunkGeometry(cx, cz, 72);
-            mesh = new THREE.Mesh(geo, terrainMaterial);
-            mesh.receiveShadow = true;
-            mesh.name = `terrain_chunk_${key}`;
-            cache.set(key, mesh);
+            missing.push({ cx, cz, distSq: dx * dx + dz * dz });
           }
+        }
+      }
 
+      if (missing.length > 0) {
+        missing.sort((a, b) => a.distSq - b.distSq);
+        let built = 0;
+        for (let i = 0; i < missing.length; i++) {
+          const item = missing[i];
+          const shouldBuildNow = immediateCoreOnly ? item.distSq <= 2 : i === 0;
+          if (!shouldBuildNow) continue;
+          const key = `${item.cx}_${item.cz}`;
+          const geo = buildTerrainChunkGeometry(item.cx, item.cz, chunkSegs);
+          const mesh = new THREE.Mesh(geo, terrainMaterial);
+          mesh.receiveShadow = true;
+          mesh.name = `terrain_chunk_${key}`;
+          cache.set(key, mesh);
           if (mesh.parent !== group) {
             group.add(mesh);
           }
           mesh.visible = true;
+          built++;
         }
+        hasPendingChunksRef.current = built < missing.length;
+      } else {
+        hasPendingChunksRef.current = false;
       }
 
       // Hide cached off-window chunks without destroying them immediately
@@ -520,7 +567,7 @@ export default function TerrainMesh({ telemetryRef }: TerrainMeshProps) {
       // Evict LRU geometries beyond MAX_CACHED_CHUNKS
       while (cache.size > MAX_CACHED_CHUNKS) {
         const oldestKey = cache.keys().next().value;
-        if (!oldestKey) break;
+        if (!oldestKey || activeSet.has(oldestKey)) break;
         const oldMesh = cache.get(oldestKey);
         if (oldMesh) {
           group.remove(oldMesh);
@@ -529,15 +576,15 @@ export default function TerrainMesh({ telemetryRef }: TerrainMeshProps) {
         cache.delete(oldestKey);
       }
     },
-    [terrainMaterial],
+    [terrainMaterial, activeChunkRadius, chunkSegs],
   );
 
-  // Initialize initial 5x5 chunks on mount & clean up geometries on unmount
+  // Initialize core chunks immediately on mount & stream outer ring 1-per-frame
   useEffect(() => {
     const tel = telemetryRef.current;
     const [icx, icz] = tel ? getChunkCoords(tel.position[0], tel.position[2]) : getChunkCoords(0, 0);
     playerChunkRef.current = [icx, icz];
-    syncTerrainChunks(icx, icz);
+    syncTerrainChunks(icx, icz, true);
   }, [syncTerrainChunks, telemetryRef]);
 
   useEffect(() => {
@@ -611,7 +658,9 @@ export default function TerrainMesh({ telemetryRef }: TerrainMeshProps) {
           )
           .replace(
             '#include <normal_fragment_maps>',
-            `// Procedural 3D ridge normal relief so distant Himalayan ridges sculpt in afternoon sun
+            isMobile
+              ? `normal = normalize(viewMatrix * vec4(vMountNorm, 0.0)).xyz;`
+              : `// Procedural 3D ridge normal relief so distant Himalayan ridges sculpt in afternoon sun
              float eps = 9.0;
              float hC = ridgeHeight(vMountPos.xz);
              float hX = ridgeHeight(vMountPos.xz + vec2(eps, 0.0));
@@ -650,7 +699,7 @@ export default function TerrainMesh({ telemetryRef }: TerrainMeshProps) {
       };
       dMat.needsUpdate = true;
     }
-  }, []);
+  }, [isMobile]);
 
   useFrame((_, delta) => {
     const dt = Math.min(delta, 0.05);
@@ -667,9 +716,9 @@ export default function TerrainMesh({ telemetryRef }: TerrainMeshProps) {
     if (tel) {
       const [cx, cz] = getChunkCoords(tel.position[0], tel.position[2]);
       const prev = playerChunkRef.current;
-      if (!prev || cx !== prev[0] || cz !== prev[1]) {
+      if (hasPendingChunksRef.current || !prev || cx !== prev[0] || cz !== prev[1]) {
         playerChunkRef.current = [cx, cz];
-        syncTerrainChunks(cx, cz);
+        syncTerrainChunks(cx, cz, false);
       }
     }
   });
@@ -689,11 +738,11 @@ export default function TerrainMesh({ telemetryRef }: TerrainMeshProps) {
 
   return (
     <group>
-      {/* Active 5x5 Seamless Streamed Terrain Chunks */}
+      {/* Active Seamless Streamed Terrain Chunks */}
       <group ref={chunksGroupRef} />
 
       {/* Winding Assam River & Tea-Valley Tributary Water Surface */}
-      <mesh geometry={riverGeo} material={riverMaterial} receiveShadow />
+      <mesh geometry={riverGeo} material={riverMaterial} receiveShadow={!isMobile} />
 
       {/* Reflective Rippling Assamese Village Ponds (Pukhuri) */}
       {ASSAM_PONDS.map((pond, i) => (
@@ -702,7 +751,7 @@ export default function TerrainMesh({ telemetryRef }: TerrainMeshProps) {
           position={[pond.x, pond.waterY, pond.z]}
           rotation={[-Math.PI / 2, 0, 0]}
           material={pondMaterial}
-          receiveShadow
+          receiveShadow={!isMobile}
         >
           <circleGeometry args={[pond.radius + 1.4, 40]} />
         </mesh>

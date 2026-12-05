@@ -14,6 +14,7 @@ import type { VehicleTelemetry } from '@/src/types/game';
 interface SportsCarProps {
   telemetryRef: React.MutableRefObject<VehicleTelemetry | null>;
   paintColor: string;
+  isMobile?: boolean;
 }
 
 const WHEEL_MOUNT_COORDS: readonly [number, number, number][] = [
@@ -441,7 +442,11 @@ function WheelAssembly({
   );
 }
 
-export default function SportsCar({ telemetryRef, paintColor }: SportsCarProps) {
+export default function SportsCar({
+  telemetryRef,
+  paintColor,
+  isMobile = false,
+}: SportsCarProps) {
   const rootRef = useRef<THREE.Group>(null);
   const sprungBodyRef = useRef<THREE.Group>(null);
   const shadowRef = useRef<THREE.Mesh>(null);
@@ -639,7 +644,7 @@ export default function SportsCar({ telemetryRef, paintColor }: SportsCarProps) 
           key={`arch-${idx}`}
           position={[coord[0] > 0 ? coord[0] + 0.08 : coord[0] - 0.08, 0.24, coord[2]]}
           rotation={[0, Math.PI / 2, 0]}
-          castShadow
+          castShadow={!isMobile}
         >
           <torusGeometry args={[0.425, 0.048, 10, 24, Math.PI]} />
           <meshPhysicalMaterial
@@ -655,7 +660,7 @@ export default function SportsCar({ telemetryRef, paintColor }: SportsCarProps) 
 
       {/* Sculpted Side Air Intake Scoops behind Doors */}
       {[-0.91, 0.91].map((x, idx) => (
-        <mesh key={`scoop-${idx}`} position={[x, 0.36, 0.62]} rotation={[0, x > 0 ? -0.06 : 0.06, 0]} castShadow>
+        <mesh key={`scoop-${idx}`} position={[x, 0.36, 0.62]} rotation={[0, x > 0 ? -0.06 : 0.06, 0]} castShadow={!isMobile}>
           <boxGeometry args={[0.08, 0.24, 0.54]} />
           <meshStandardMaterial map={carbonTex} color="#12141a" roughness={0.5} metalness={0.25} />
         </mesh>
@@ -694,7 +699,7 @@ export default function SportsCar({ telemetryRef, paintColor }: SportsCarProps) 
       </mesh>
 
       {/* 3. Carbon Aero Front Splitter, Winglets, Side Skirts & Rear Diffuser */}
-      <mesh position={[0, 0.045, -2.14]} castShadow>
+      <mesh position={[0, 0.045, -2.14]} castShadow={!isMobile}>
         <boxGeometry args={[1.66, 0.04, 0.32]} />
         <meshStandardMaterial map={carbonTex} color="#1b1e26" roughness={0.36} metalness={0.28} />
       </mesh>
@@ -705,12 +710,12 @@ export default function SportsCar({ telemetryRef, paintColor }: SportsCarProps) 
         </mesh>
       ))}
       {[-0.88, 0.88].map((x, idx) => (
-        <mesh key={`skirt-${idx}`} position={[x, 0.06, -0.02]} castShadow>
+        <mesh key={`skirt-${idx}`} position={[x, 0.06, -0.02]} castShadow={!isMobile}>
           <boxGeometry args={[0.14, 0.055, 1.98]} />
           <meshStandardMaterial map={carbonTex} color="#1b1e26" roughness={0.38} metalness={0.25} />
         </mesh>
       ))}
-      <mesh position={[0, 0.14, 2.13]} castShadow>
+      <mesh position={[0, 0.14, 2.13]} castShadow={!isMobile}>
         <boxGeometry args={[1.64, 0.18, 0.24]} />
         <meshStandardMaterial map={carbonTex} color="#171a20" roughness={0.42} metalness={0.25} />
       </mesh>
@@ -747,7 +752,7 @@ export default function SportsCar({ telemetryRef, paintColor }: SportsCarProps) 
         <meshStandardMaterial map={carbonTex} color="#1c2028" roughness={0.3} metalness={0.38} />
       </mesh>
       {[-0.44, 0.44].map((x, idx) => (
-        <mesh key={`pylon-${idx}`} position={[x, 0.74, 2.01]} rotation={[0.25, 0, 0]} castShadow>
+        <mesh key={`pylon-${idx}`} position={[x, 0.74, 2.01]} rotation={[0.25, 0, 0]} castShadow={!isMobile}>
           <boxGeometry args={[0.04, 0.28, 0.12]} />
           <meshStandardMaterial color="#11141a" metalness={0.85} roughness={0.26} />
         </mesh>
@@ -766,7 +771,7 @@ export default function SportsCar({ telemetryRef, paintColor }: SportsCarProps) 
             <boxGeometry args={[0.12, 0.028, 0.055]} />
             <meshStandardMaterial color="#181b21" roughness={0.4} metalness={0.4} />
           </mesh>
-          <mesh geometry={mirrorGeo} castShadow>
+          <mesh geometry={mirrorGeo} castShadow={!isMobile}>
             <meshPhysicalMaterial
               color={paintColor}
               metalness={0.72}

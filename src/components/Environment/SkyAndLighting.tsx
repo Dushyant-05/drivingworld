@@ -11,6 +11,7 @@ interface SkyAndLightingProps {
   shadowsEnabled: boolean;
   shadowMapSize: number;
   graphicsQuality: GraphicsQuality;
+  isMobile?: boolean;
 }
 
 // Golden afternoon sun angle (lower on horizon for dramatic Assam valley shadows & rim highlights)
@@ -19,7 +20,8 @@ const SUN_DIR = SUN_OFFSET.clone().normalize();
 const _sunRight = new THREE.Vector3().crossVectors(new THREE.Vector3(0, 1, 0), SUN_DIR).normalize();
 const _sunUp = new THREE.Vector3().crossVectors(SUN_DIR, _sunRight).normalize();
 const _targetPos = new THREE.Vector3();
-const SHADOW_FRUSTUM_HALF = 66;
+const SHADOW_FRUSTUM_HALF_DESKTOP = 66;
+const SHADOW_FRUSTUM_HALF_MOBILE = 50;
 
 const SKY_VERT = /* glsl */ `
   varying vec3 vWorldDir;
@@ -124,7 +126,11 @@ export default function SkyAndLighting({
   shadowsEnabled,
   shadowMapSize,
   graphicsQuality,
+  isMobile = false,
 }: SkyAndLightingProps) {
+  const shadowFrustumHalf = isMobile
+    ? SHADOW_FRUSTUM_HALF_MOBILE
+    : SHADOW_FRUSTUM_HALF_DESKTOP;
   const domeRef = useRef<THREE.Mesh>(null);
   const sunRef = useRef<THREE.DirectionalLight>(null);
   const targetRef = useRef<THREE.Object3D>(null);
@@ -157,9 +163,10 @@ export default function SkyAndLighting({
   useEffect(() => {
     const mat = skyMatRef.current;
     if (mat) {
-      mat.uniforms.uCloudDetail.value = graphicsQuality === 'low' ? 0 : 1;
+      mat.uniforms.uCloudDetail.value =
+        graphicsQuality === 'low' || (isMobile && graphicsQuality !== 'ultra') ? 0 : 1;
     }
-  }, [graphicsQuality]);
+  }, [graphicsQuality, isMobile]);
 
   useEffect(() => {
     const sun = sunRef.current;
@@ -189,7 +196,7 @@ export default function SkyAndLighting({
     const targetObj = targetRef.current;
     if (sun && targetObj) {
       // Texel-snap the orthographic shadow frustum in light view space to eliminate foliage/edge shadow swimming
-      const texelSize = (SHADOW_FRUSTUM_HALF * 2) / Math.max(256, shadowMapSize);
+      const texelSize = (shadowFrustumHalf * 2) / Math.max(256, shadowMapSize);
       _targetPos.set(cx, cy, cz);
       const projR = Math.round(_targetPos.dot(_sunRight) / texelSize) * texelSize;
       const projU = Math.round(_targetPos.dot(_sunUp) / texelSize) * texelSize;
@@ -232,7 +239,17 @@ export default function SkyAndLighting({
 
       {/* Warm golden-afternoon IBL reflection dome */}
       <Environment
-        resolution={graphicsQuality === 'low' ? 128 : graphicsQuality === 'ultra' ? 512 : 256}
+        resolution={
+          isMobile
+            ? graphicsQuality === 'low' || graphicsQuality === 'medium'
+              ? 64
+              : 128
+            : graphicsQuality === 'low'
+              ? 128
+              : graphicsQuality === 'ultra'
+                ? 512
+                : 256
+        }
         frames={1}
         environmentIntensity={1.05}
       >
@@ -307,13 +324,13 @@ export default function SkyAndLighting({
         shadow-mapSize-height={shadowMapSize}
         shadow-camera-near={8}
         shadow-camera-far={260}
-        shadow-camera-left={-SHADOW_FRUSTUM_HALF}
-        shadow-camera-right={SHADOW_FRUSTUM_HALF}
-        shadow-camera-top={SHADOW_FRUSTUM_HALF}
-        shadow-camera-bottom={-SHADOW_FRUSTUM_HALF}
+        shadow-camera-left={-shadowFrustumHalf}
+        shadow-camera-right={shadowFrustumHalf}
+        shadow-camera-top={shadowFrustumHalf}
+        shadow-camera-bottom={-shadowFrustumHalf}
         shadow-bias={-0.0003}
         shadow-normalBias={0.032}
-        shadow-radius={2.4}
+        shadow-radius={isMobile ? 1.4 : 2.4}
       />
     </>
   );

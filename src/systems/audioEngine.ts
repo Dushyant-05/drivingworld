@@ -20,6 +20,8 @@ export class EngineAudioSystem {
   private initialized = false;
   private enabled = true;
   private volume = 0.35;
+  private engineVolume = 1.0;
+  private environmentVolume = 1.0;
 
   public start() {
     if (this.initialized || typeof window === 'undefined') return;
@@ -215,7 +217,7 @@ export class EngineAudioSystem {
       osc.frequency.exponentialRampToValueAtTime(endHz, now + 0.085);
 
       gain.gain.setValueAtTime(0.0001, now);
-      gain.gain.linearRampToValueAtTime(0.022, now + 0.018);
+      gain.gain.linearRampToValueAtTime(0.022 * this.environmentVolume, now + 0.018);
       gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.11);
 
       osc.connect(gain);
@@ -244,9 +246,16 @@ export class EngineAudioSystem {
     }
   }
 
-  public setConfig(enabled: boolean, volume: number) {
+  public setConfig(
+    enabled: boolean,
+    volume: number,
+    engineVolume = this.engineVolume,
+    environmentVolume = this.environmentVolume,
+  ) {
     this.enabled = enabled;
     this.volume = volume;
+    this.engineVolume = Math.max(0, Math.min(1, engineVolume));
+    this.environmentVolume = Math.max(0, Math.min(1, environmentVolume));
     if (this.masterGain && this.ctx) {
       this.masterGain.gain.setTargetAtTime(
         enabled ? Math.max(0, Math.min(1, volume)) * 0.45 : 0,
@@ -306,7 +315,7 @@ export class EngineAudioSystem {
       0.045,
     );
     this.engineGain.gain.setTargetAtTime(
-      active ? 0.14 + throttle * 0.20 + rpmNorm * 0.14 : 0.0,
+      active ? (0.14 + throttle * 0.20 + rpmNorm * 0.14) * this.engineVolume : 0.0,
       now,
       0.055,
     );
@@ -315,10 +324,11 @@ export class EngineAudioSystem {
     const screech = active
       ? Math.max(0, Math.min(1, Math.max((driftFactor - 0.18) * 1.4, brakeScrub)))
       : 0;
-    this.tireGain.gain.setTargetAtTime(screech * 0.24, now, 0.04);
+    this.tireGain.gain.setTargetAtTime(screech * 0.24 * this.environmentVolume, now, 0.04);
     this.tireFilter.frequency.setTargetAtTime(1080 + screech * 620, now, 0.05);
 
-    const windAmt = active && speedKmh > 25 ? Math.pow(speedRatio, 1.35) * 0.14 : 0;
+    const windAmt =
+      active && speedKmh > 25 ? Math.pow(speedRatio, 1.35) * 0.14 * this.environmentVolume : 0;
     this.windGain.gain.setTargetAtTime(windAmt, now, 0.08);
     this.windFilter.frequency.setTargetAtTime(280 + speedRatio * 780, now, 0.08);
 
@@ -326,25 +336,29 @@ export class EngineAudioSystem {
     const quietAtten = Math.max(0.18, 1 - speedKmh / 115);
     const breezeSwell = 0.68 + 0.32 * Math.sin(now * 0.42);
     if (this.breezeGain) {
-      const targetBreeze = active ? 0.022 * quietAtten * breezeSwell : 0;
+      const targetBreeze = active ? 0.022 * quietAtten * breezeSwell * this.environmentVolume : 0;
       this.breezeGain.gain.setTargetAtTime(targetBreeze, now, 0.25);
     }
 
     if (this.waterGain) {
       const waterProx = Math.max(0, Math.min(1, 1 - distToWater / 72));
-      const targetWater = active ? waterProx * waterProx * 0.068 * Math.max(0.25, 1 - speedKmh / 130) : 0;
+      const targetWater = active
+        ? waterProx * waterProx * 0.068 * Math.max(0.25, 1 - speedKmh / 130) * this.environmentVolume
+        : 0;
       this.waterGain.gain.setTargetAtTime(targetWater, now, 0.2);
     }
 
     if (this.townHumGain) {
       const isTown = regionName === 'Jorhat Town';
-      const targetTown = active && isTown ? 0.024 * Math.max(0, 1 - speedKmh / 75) : 0;
+      const targetTown =
+        active && isTown ? 0.024 * Math.max(0, 1 - speedKmh / 75) * this.environmentVolume : 0;
       this.townHumGain.gain.setTargetAtTime(targetTown, now, 0.25);
     }
 
     if (
       active &&
       this.enabled &&
+      this.environmentVolume > 0.02 &&
       speedKmh < 65 &&
       regionName !== 'Jorhat Town' &&
       now >= this.nextBirdTime

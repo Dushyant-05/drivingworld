@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef } from 'react';
 import { Camera, Eye, EyeOff, MapPin, RotateCcw, SlidersHorizontal } from 'lucide-react';
 import { roadSpline } from '@/src/world/roadSpline';
 import type { TouchControlAction } from '@/src/hooks/useControls';
-import type { CameraMode, SpeedUnit, VehicleTelemetry } from '@/src/types/game';
+import type { CameraMode, SpeedUnit, TouchControlScale, VehicleTelemetry } from '@/src/types/game';
 import TouchControls from './TouchControls';
 
 interface DrivingHUDProps {
@@ -14,8 +14,11 @@ interface DrivingHUDProps {
   speedUnit: SpeedUnit;
   hudHidden: boolean;
   isTouchDevice: boolean;
+  touchControlScale?: TouchControlScale;
+  touchControlOpacity?: number;
   controlsDisabled?: boolean;
   onTouchControlChange: (action: TouchControlAction, active: boolean) => void;
+  onTouchSteerChange: (steer: number | null) => void;
   onToggleCamera: () => void;
   onResetVehicle: () => void;
   onOpenMenu: () => void;
@@ -180,8 +183,11 @@ export default function DrivingHUD({
   speedUnit,
   hudHidden,
   isTouchDevice,
+  touchControlScale = 'standard',
+  touchControlOpacity = 1,
   controlsDisabled = false,
   onTouchControlChange,
+  onTouchSteerChange,
   onToggleCamera,
   onResetVehicle,
   onOpenMenu,
@@ -222,8 +228,11 @@ export default function DrivingHUD({
         {isTouchDevice && (
           <TouchControls
             onTouchControlChange={onTouchControlChange}
+            onTouchSteerChange={onTouchSteerChange}
             disabled={controlsDisabled}
             isReversing={telemetry.isReversing}
+            scale={touchControlScale}
+            opacity={touchControlOpacity}
           />
         )}
       </>
@@ -231,7 +240,7 @@ export default function DrivingHUD({
   }
 
   const actionButtonClass = isTouchDevice
-    ? 'flex items-center justify-center w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-slate-950/75 backdrop-blur-md border border-white/18 text-slate-100 active:scale-95 transition-all cursor-pointer shadow-xl'
+    ? 'touch-manipulation select-none flex items-center justify-center w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-slate-950/75 backdrop-blur-md border border-white/18 text-slate-100 active:scale-95 transition-all cursor-pointer shadow-xl'
     : 'flex items-center justify-center w-10 h-10 rounded-full bg-slate-950/75 backdrop-blur-md border border-white/18 text-slate-100 hover:bg-slate-900 hover:border-white/30 transition-all cursor-pointer shadow-xl';
 
   const actionButtons = (
@@ -376,8 +385,11 @@ export default function DrivingHUD({
 
         <TouchControls
           onTouchControlChange={onTouchControlChange}
+          onTouchSteerChange={onTouchSteerChange}
           disabled={controlsDisabled}
           isReversing={telemetry.isReversing}
+          scale={touchControlScale}
+          opacity={touchControlOpacity}
         />
       </>
     );

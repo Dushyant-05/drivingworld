@@ -17,6 +17,7 @@ interface IndianTrafficProps {
   telemetryRef: React.MutableRefObject<VehicleTelemetry | null>;
   physicsEnvRef: React.MutableRefObject<PhysicsEnvironment | null>;
   physicsReady: boolean;
+  isMobile?: boolean;
 }
 
 interface SharedTrafficResources {
@@ -567,6 +568,7 @@ export default function IndianTraffic({
   telemetryRef,
   physicsEnvRef,
   physicsReady,
+  isMobile = false,
 }: IndianTrafficProps) {
   const [trafficManager] = useState(() => new IndianTrafficManager());
   const unitCount = trafficManager.units.length;
@@ -704,18 +706,25 @@ export default function IndianTraffic({
 
     const pooledPaintMats = new Map<string, THREE.Material>();
     const getPaintMat = (color: string, glossy = false): THREE.Material => {
-      const key = `${color}_${glossy ? 'g' : 'm'}`;
+      const key = `${color}_${glossy ? (isMobile ? 'gm' : 'g') : 'm'}`;
       const existing = pooledPaintMats.get(key);
       if (existing) return existing;
       const mat = glossy
-        ? new THREE.MeshPhysicalMaterial({
-            color,
-            roughness: 0.2,
-            metalness: 0.58,
-            clearcoat: 0.85,
-            clearcoatRoughness: 0.08,
-            envMapIntensity: 1.4,
-          })
+        ? isMobile
+          ? new THREE.MeshStandardMaterial({
+              color,
+              roughness: 0.24,
+              metalness: 0.5,
+              envMapIntensity: 1.3,
+            })
+          : new THREE.MeshPhysicalMaterial({
+              color,
+              roughness: 0.2,
+              metalness: 0.58,
+              clearcoat: 0.85,
+              clearcoatRoughness: 0.08,
+              envMapIntensity: 1.4,
+            })
         : new THREE.MeshStandardMaterial({
             color,
             roughness: 0.44,
@@ -785,7 +794,7 @@ export default function IndianTraffic({
         pooledPaintMats.clear();
       },
     };
-  }, []);
+  }, [isMobile]);
 
   useEffect(() => {
     return () => {
@@ -879,6 +888,13 @@ export default function IndianTraffic({
     const units = trafficManager.units;
     const handles = rapierHandlesRef.current;
 
+    const visRadiusSq = isMobile ? 300 * 300 : 420 * 420;
+    const shadowRadiusSq = isMobile ? 75 * 75 : 120 * 120;
+    const contactShadowSq = isMobile ? 115 * 115 : 165 * 165;
+    const wheelAnimSq = isMobile ? 140 * 140 : 210 * 210;
+    const physicsRadiusSq = isMobile ? 220 * 220 : 350 * 350;
+    let shadowTogglesLeft = isMobile ? 2 : 8;
+
     for (let i = 0; i < units.length; i++) {
       const u = units[i];
       const dx = u.position.x - px;
@@ -886,7 +902,7 @@ export default function IndianTraffic({
       const distSq = dx * dx + dz * dz;
 
       const grp = groupRefs.current[i];
-      const isVisible = distSq < 420 * 420;
+      const isVisible = distSq < visRadiusSq;
       if (grp) {
         grp.visible = isVisible;
         if (isVisible) {
@@ -896,10 +912,11 @@ export default function IndianTraffic({
       }
 
       if (isVisible) {
-        // Distance-culled shadow casting
-        const wantsShadow = distSq < 120 * 120;
-        if (shadowCullStateRef.current[i] !== wantsShadow && grp) {
+        // Distance-culled shadow casting (budgeted per frame to avoid traversal spikes)
+        const wantsShadow = distSq < shadowRadiusSq;
+        if (shadowCullStateRef.current[i] !== wantsShadow && grp && shadowTogglesLeft > 0) {
           shadowCullStateRef.current[i] = wantsShadow;
+          shadowTogglesLeft--;
           grp.traverse((obj) => {
             if ('isMesh' in obj && obj.isMesh && obj !== contactShadowRefs.current[i]) {
               obj.castShadow = wantsShadow;
@@ -910,7 +927,7 @@ export default function IndianTraffic({
         // Contact shadow visibility
         const cShadow = contactShadowRefs.current[i];
         if (cShadow) {
-          cShadow.visible = distSq < 165 * 165;
+          cShadow.visible = distSq < contactShadowSq;
         }
 
         // Sprung body pitch (braking dive/squat) & roll
@@ -920,8 +937,8 @@ export default function IndianTraffic({
           bodyGrp.rotation.z = u.visualRoll;
         }
 
-        // Wheel spin & front wheel steering (skip beyond 210m)
-        if (distSq < 210 * 210) {
+        // Wheel spin & front wheel steering (skip beyond anim threshold)
+        if (distSq < wheelAnimSq) {
           const steers = wheelSteerRefs.current[i];
           if (steers) {
             for (let s = 0; s < steers.length; s++) {
@@ -945,10 +962,10 @@ export default function IndianTraffic({
         }
       }
 
-      // Distance-culled Rapier kinematic collider (350m radius ensures zero broadphase activation stutters when approaching)
+      // Distance-culled Rapier kinematic collider (eliminates distant broadphase cost)
       const handle = handles[i];
       if (handle) {
-        const shouldEnable = distSq < 350 * 350;
+        const shouldEnable = distSq < physicsRadiusSq;
 
         if (shouldEnable) {
           _upOffset

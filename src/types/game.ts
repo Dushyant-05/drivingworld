@@ -6,14 +6,29 @@ export type SpeedUnit = 'kmh' | 'mph';
 
 export type GraphicsQuality = 'low' | 'medium' | 'high' | 'ultra';
 
+export type ResolutionScale = 0.75 | 1 | 1.25 | 1.5;
+
+export type FrameRateLimit = 'native' | 60 | 30;
+
+export type TouchControlScale = 'compact' | 'standard' | 'large';
+
 export type GearboxState = 'P' | 'R' | 'N' | 'D';
 
 export interface GameSettings {
   graphicsQuality: GraphicsQuality;
+  resolutionScale: ResolutionScale;
+  frameRateLimit: FrameRateLimit;
   audioEnabled: boolean;
   audioVolume: number;
+  engineVolume: number;
+  environmentVolume: number;
   cameraSensitivity: number;
+  steeringSensitivity: number;
+  touchControlScale: TouchControlScale;
+  touchControlOpacity: number;
   speedUnit: SpeedUnit;
+  stabilityControl: boolean;
+  tractionControl: boolean;
   paintColor: string;
 }
 

@@ -1,5 +1,6 @@
 export interface RenderProfile {
   isSoftwareGl: boolean;
+  isCompactMobile: boolean;
   dpr: [number, number];
   antialias: boolean;
   shadowsEnabled: boolean;
@@ -13,6 +14,7 @@ export function getRenderProfile(): RenderProfile {
   if (typeof window === 'undefined') {
     return {
       isSoftwareGl: false,
+      isCompactMobile: false,
       dpr: [1, 1.5],
       antialias: true,
       shadowsEnabled: true,
@@ -36,20 +38,22 @@ export function getRenderProfile(): RenderProfile {
   })();
 
   const isCompactMobile =
-    typeof window !== 'undefined' &&
-    (window.matchMedia('(pointer: coarse)').matches || navigator.maxTouchPoints > 0) &&
+    (window.matchMedia('(pointer: coarse)').matches ||
+      (navigator.maxTouchPoints > 0 &&
+        !window.matchMedia('(hover: hover) and (pointer: fine)').matches)) &&
     Math.max(window.innerWidth, window.innerHeight) <= 1366;
 
   const maxDpr = isSoftwareGl
     ? 1
     : isCompactMobile
-      ? Math.min(window.devicePixelRatio || 1, 1.5)
+      ? Math.min(window.devicePixelRatio || 1, 1.35)
       : Math.min(window.devicePixelRatio || 1, 2);
 
   cachedProfile = {
     isSoftwareGl,
+    isCompactMobile,
     dpr: [1, maxDpr],
-    antialias: !isSoftwareGl,
+    antialias: !isSoftwareGl && !isCompactMobile,
     shadowsEnabled: !isSoftwareGl,
     shadowMapSize: isSoftwareGl ? 512 : isCompactMobile ? 1024 : 2048,
   };

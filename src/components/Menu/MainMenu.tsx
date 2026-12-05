@@ -61,19 +61,10 @@ export default function MainMenu({
           <h1 className="mt-2 sm:mt-3 font-[family-name:var(--font-display)] text-4xl sm:text-6xl lg:text-7xl font-bold tracking-tight text-white leading-[0.95]">
             OPENROAD
           </h1>
-          <p className="mt-2 sm:mt-3 text-xs sm:text-base font-medium tracking-[0.16em] text-slate-300">
-            AN OPEN WORLD DRIVING EXPERIENCE
-          </p>
         </div>
 
-        <p className="menu-reveal mt-3.5 sm:mt-6 max-w-md text-xs sm:text-sm leading-relaxed text-slate-300/90">
-          Drive the APEX GT-R across an interconnected Assam &amp; Northeast India
-          road network—from paddy plains, river bridges, and tea gardens to
-          mountain ghats, a four-lane NHAI expressway, and lively town bazaars.
-        </p>
-
         {/* Primary Menu Actions */}
-        <div className="menu-reveal mt-5 sm:mt-9 flex flex-col items-start gap-2.5 sm:gap-3 w-full max-w-xs">
+        <div className="menu-reveal mt-6 sm:mt-9 flex flex-col items-start gap-2.5 sm:gap-3 w-full max-w-xs">
           <button
             type="button"
             disabled={!physicsReady}

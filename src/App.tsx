@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { AnimatePresence, MotionConfig } from 'motion/react';
 import { RotateCw, Smartphone } from 'lucide-react';
 import { useControls } from '@/src/hooks/useControls';
 import { useDeviceEnvironment } from '@/src/hooks/useDeviceEnvironment';
@@ -81,6 +82,24 @@ async function requestImmersiveLandscape(lockLandscape: boolean) {
   }
 }
 
+const DEFAULT_SETTINGS: GameSettings = {
+  graphicsQuality: 'high',
+  resolutionScale: 1,
+  frameRateLimit: 'native',
+  audioEnabled: true,
+  audioVolume: 0.35,
+  engineVolume: 1.0,
+  environmentVolume: 1.0,
+  cameraSensitivity: 1.0,
+  steeringSensitivity: 1.0,
+  touchControlScale: 'standard',
+  touchControlOpacity: 0.95,
+  speedUnit: 'kmh',
+  stabilityControl: true,
+  tractionControl: true,
+  paintColor: '#b91c1c',
+};
+
 export default function App() {
   const [gameMode, setGameMode] = useState<GameMode>('menu');
   const [cameraMode, setCameraMode] = useState<CameraMode>('chase');
@@ -94,20 +113,24 @@ export default function App() {
   const { isTouchDevice, isPortrait } = useDeviceEnvironment();
   const showPortraitOverlay = gameMode === 'playing' && isTouchDevice && isPortrait;
 
-  const [settings, setSettings] = useState<GameSettings>({
-    graphicsQuality: 'high',
-    audioEnabled: true,
-    audioVolume: 0.35,
-    cameraSensitivity: 1.0,
-    speedUnit: 'kmh',
-    paintColor: '#b91c1c',
-  });
+  const [settings, setSettings] = useState<GameSettings>(DEFAULT_SETTINGS);
 
   const [audioSystem] = useState(() => new EngineAudioSystem());
 
   useEffect(() => {
-    audioSystem.setConfig(settings.audioEnabled, settings.audioVolume);
-  }, [audioSystem, settings.audioEnabled, settings.audioVolume]);
+    audioSystem.setConfig(
+      settings.audioEnabled,
+      settings.audioVolume,
+      settings.engineVolume,
+      settings.environmentVolume,
+    );
+  }, [
+    audioSystem,
+    settings.audioEnabled,
+    settings.audioVolume,
+    settings.engineVolume,
+    settings.environmentVolume,
+  ]);
 
   useEffect(() => {
     return () => {
@@ -142,15 +165,27 @@ export default function App() {
   const handleStartDriving = useCallback(() => {
     void requestImmersiveLandscape(isTouchDevice);
     audioSystem.start();
-    audioSystem.setConfig(settings.audioEnabled, settings.audioVolume);
+    audioSystem.setConfig(
+      settings.audioEnabled,
+      settings.audioVolume,
+      settings.engineVolume,
+      settings.environmentVolume,
+    );
     setActiveModal('none');
     setGameMode('playing');
-  }, [audioSystem, isTouchDevice, settings.audioEnabled, settings.audioVolume]);
+  }, [
+    audioSystem,
+    isTouchDevice,
+    settings.audioEnabled,
+    settings.audioVolume,
+    settings.engineVolume,
+    settings.environmentVolume,
+  ]);
 
   const controlsEnabled =
     gameMode === 'playing' && activeModal === 'none' && !showPortraitOverlay;
 
-  const { getControlInputs, setTouchControl } = useControls({
+  const { getControlInputs, setTouchControl, setTouchSteer } = useControls({
     enabled: controlsEnabled,
     onToggleCamera: handleToggleCamera,
     onResetVehicle: handleResetVehicle,
@@ -159,7 +194,8 @@ export default function App() {
   });
 
   return (
-    <main className="fixed inset-0 w-full h-full overflow-hidden bg-[#090C12] select-none touch-none">
+    <MotionConfig reducedMotion="user">
+      <main className="fixed inset-0 w-full h-full overflow-hidden bg-[#090C12] select-none touch-none">
       <GameCanvas
         gameMode={gameMode}
         cameraMode={cameraMode}
@@ -190,8 +226,11 @@ export default function App() {
           speedUnit={settings.speedUnit}
           hudHidden={hudHidden}
           isTouchDevice={isTouchDevice}
+          touchControlScale={settings.touchControlScale}
+          touchControlOpacity={settings.touchControlOpacity}
           controlsDisabled={!controlsEnabled}
           onTouchControlChange={setTouchControl}
+          onTouchSteerChange={setTouchSteer}
           onToggleCamera={handleToggleCamera}
           onResetVehicle={handleResetVehicle}
           onOpenMenu={() => setGameMode('menu')}
@@ -227,20 +266,29 @@ export default function App() {
         </div>
       )}
 
-      {activeModal === 'settings' && (
-        <SettingsModal
-          settings={settings}
-          onChange={setSettings}
-          onClose={() => setActiveModal('none')}
-        />
-      )}
+      <AnimatePresence>
+        {activeModal === 'settings' && (
+          <SettingsModal
+            key="settings-screen"
+            settings={settings}
+            cameraMode={cameraMode}
+            isTouchDevice={isTouchDevice}
+            onChange={setSettings}
+            onCameraModeChange={setCameraMode}
+            onResetDefaults={() => setSettings(DEFAULT_SETTINGS)}
+            onClose={() => setActiveModal('none')}
+          />
+        )}
 
-      {activeModal === 'about' && (
-        <AboutModal
-          isTouchDevice={isTouchDevice}
-          onClose={() => setActiveModal('none')}
-        />
-      )}
-    </main>
+        {activeModal === 'about' && (
+          <AboutModal
+            key="about-screen"
+            isTouchDevice={isTouchDevice}
+            onClose={() => setActiveModal('none')}
+          />
+        )}
+      </AnimatePresence>
+      </main>
+    </MotionConfig>
   );
 }

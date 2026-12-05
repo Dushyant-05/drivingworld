@@ -3,6 +3,15 @@ import type { ControlInputs } from '@/src/types/game';
 
 export type TouchControlAction = 'left' | 'right' | 'throttle' | 'brake' | 'handbrake';
 
+interface TouchInputState {
+  left: boolean;
+  right: boolean;
+  steerAnalog: number | null;
+  throttle: boolean;
+  brake: boolean;
+  handbrake: boolean;
+}
+
 interface UseControlsOptions {
   enabled: boolean;
   onToggleCamera: () => void;
@@ -18,10 +27,12 @@ export function useControls({
   onToggleMenu,
   onToggleHud,
 }: UseControlsOptions) {
+  const enabledRef = useRef(enabled);
   const keysRef = useRef<Set<string>>(new Set());
-  const touchStateRef = useRef<Record<TouchControlAction, boolean>>({
+  const touchStateRef = useRef<TouchInputState>({
     left: false,
     right: false,
+    steerAnalog: null,
     throttle: false,
     brake: false,
     handbrake: false,
@@ -46,25 +57,34 @@ export function useControls({
     const t = touchStateRef.current;
     t.left = false;
     t.right = false;
+    t.steerAnalog = null;
     t.throttle = false;
     t.brake = false;
     t.handbrake = false;
   }, []);
 
-  const setTouchControl = useCallback(
-    (action: TouchControlAction, active: boolean) => {
-      touchStateRef.current[action] = enabled ? active : false;
-    },
-    [enabled],
-  );
+  useEffect(() => {
+    enabledRef.current = enabled;
+    if (!enabled) {
+      keysRef.current.clear();
+      clearTouchControls();
+    }
+  }, [enabled, clearTouchControls]);
+
+  const setTouchControl = useCallback((action: TouchControlAction, active: boolean) => {
+    touchStateRef.current[action] = enabledRef.current ? active : false;
+  }, []);
+
+  const setTouchSteer = useCallback((steerValue: number | null) => {
+    if (!enabledRef.current || steerValue === null) {
+      touchStateRef.current.steerAnalog = null;
+      return;
+    }
+    touchStateRef.current.steerAnalog = Math.max(-1, Math.min(1, steerValue));
+  }, []);
 
   useEffect(() => {
     const keys = keysRef.current;
-
-    if (!enabled) {
-      keys.clear();
-      clearTouchControls();
-    }
 
     const handleKeyDown = (e: KeyboardEvent) => {
       const code = e.code;
@@ -78,7 +98,7 @@ export function useControls({
         return;
       }
 
-      if (!enabled) return;
+      if (!enabledRef.current) return;
 
       if (
         code === 'ArrowUp' ||
@@ -116,6 +136,7 @@ export function useControls({
     window.addEventListener('keyup', handleKeyUp);
     window.addEventListener('blur', clearAllInputs);
     window.addEventListener('contextmenu', clearAllInputs);
+    window.addEventListener('orientationchange', clearAllInputs);
     document.addEventListener('visibilitychange', handleVisibility);
 
     return () => {
@@ -123,12 +144,13 @@ export function useControls({
       window.removeEventListener('keyup', handleKeyUp);
       window.removeEventListener('blur', clearAllInputs);
       window.removeEventListener('contextmenu', clearAllInputs);
+      window.removeEventListener('orientationchange', clearAllInputs);
       document.removeEventListener('visibilitychange', handleVisibility);
     };
-  }, [enabled, clearTouchControls]);
+  }, [clearTouchControls]);
 
   const getControlInputs = useCallback((): ControlInputs => {
-    if (!enabled) {
+    if (!enabledRef.current) {
       return {
         throttle: 0,
         brake: 0,
@@ -142,15 +164,21 @@ export function useControls({
     const touch = touchStateRef.current;
     const up = keys.has('KeyW') || keys.has('ArrowUp') || touch.throttle;
     const down = keys.has('KeyS') || keys.has('ArrowDown') || touch.brake;
-    const left = keys.has('KeyA') || keys.has('ArrowLeft') || touch.left;
-    const right = keys.has('KeyD') || keys.has('ArrowRight') || touch.right;
+    const keyLeft = keys.has('KeyA') || keys.has('ArrowLeft');
+    const keyRight = keys.has('KeyD') || keys.has('ArrowRight');
     const space = keys.has('Space') || touch.handbrake;
 
     // Prevent conflicting longitudinal inputs: brake takes priority over throttle if both held
     const throttle = up && !down ? 1 : 0;
     const brake = down ? 1 : 0;
-    // Left (+1) and Right (-1) cancel cleanly to 0 if both held simultaneously
-    const steer = (left ? 1 : 0) - (right ? 1 : 0);
+
+    // Combine keyboard steering and continuous/binary touch steering smoothly
+    const keySteer = (keyLeft ? 1 : 0) - (keyRight ? 1 : 0);
+    const touchSteer =
+      touch.steerAnalog !== null
+        ? touch.steerAnalog
+        : (touch.left ? 1 : 0) - (touch.right ? 1 : 0);
+    const steer = Math.max(-1, Math.min(1, keySteer !== 0 ? keySteer : touchSteer));
 
     return {
       throttle,
@@ -159,7 +187,7 @@ export function useControls({
       handbrake: space,
       resetPressed: keys.has('KeyR'),
     };
-  }, [enabled]);
+  }, []);
 
-  return { getControlInputs, setTouchControl, clearTouchControls };
+  return { getControlInputs, setTouchControl, setTouchSteer, clearTouchControls };
 }

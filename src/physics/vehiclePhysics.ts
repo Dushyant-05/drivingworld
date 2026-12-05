@@ -132,6 +132,9 @@ export class RapierSportsCarController {
   private softHitCooldowns = new Map<number, number>();
   private preStepVel = { x: 0, y: 0, z: 0 };
   private preStepGrounded = 4;
+  private steeringSensitivity = 1.0;
+  private stabilityControl = true;
+  private tractionControl = true;
 
   public readonly telemetry: VehicleTelemetry;
 
@@ -243,6 +246,16 @@ export class RapierSportsCarController {
       impactIntensity: 0,
       wheels: [makeWheel(), makeWheel(), makeWheel(), makeWheel()],
     };
+  }
+
+  public setDrivingAssists(options: {
+    steeringSensitivity: number;
+    stabilityControl: boolean;
+    tractionControl: boolean;
+  }) {
+    this.steeringSensitivity = THREE.MathUtils.clamp(options.steeringSensitivity, 0.5, 1.8);
+    this.stabilityControl = options.stabilityControl;
+    this.tractionControl = options.tractionControl;
   }
 
   public resetToNearestRoad(toStart = false) {
@@ -560,8 +573,8 @@ export class RapierSportsCarController {
     if (isSteeringActive) {
       // Smoothly boost return-across-center authority when counter-steering, fading smoothly to 0 at center
       const counterSteerBlend = THREE.MathUtils.clamp(-steerTarget * this.smoothSteerInput, 0, 1);
-      const baseOmega = THREE.MathUtils.lerp(15.0, 9.2, speedCurve);
-      const baseMaxSpeed = THREE.MathUtils.lerp(4.4, 2.55, speedCurve);
+      const baseOmega = THREE.MathUtils.lerp(15.0, 9.2, speedCurve) * this.steeringSensitivity;
+      const baseMaxSpeed = THREE.MathUtils.lerp(4.4, 2.55, speedCurve) * this.steeringSensitivity;
       steerOmega = baseOmega * (1.0 + 0.25 * counterSteerBlend);
       maxSteerSpeed = baseMaxSpeed * (1.0 + 0.32 * counterSteerBlend);
     } else {
@@ -700,6 +713,10 @@ export class RapierSportsCarController {
       isBrakingFlag = forwardSpeed > 0.15 && (inputs.brake > 0.05 || this.smoothBrake > 0.04);
     } else if (this.gearMode === 'D') {
       if (progressiveThrottle > 0.0005) {
+        const tcsScale =
+          this.tractionControl && !inputs.handbrake && this.driftFactor > 0.16
+            ? 1.0 - THREE.MathUtils.clamp((this.driftFactor - 0.16) * 0.65, 0, 0.42)
+            : 1.0;
         const rawDrive =
           progressiveThrottle *
           8050 *
@@ -708,7 +725,8 @@ export class RapierSportsCarController {
           (FINAL_DRIVE / 3.60) *
           launchRamp *
           highSpeedTaper *
-          shiftTorqueScale;
+          shiftTorqueScale *
+          tcsScale;
         driveForceTotal = Math.min(rawDrive, 11000);
       }
       if (this.smoothBrake > 0.02 || inputs.brake > 0.05) {
@@ -1036,7 +1054,7 @@ export class RapierSportsCarController {
     const handbrakeStabFade = inputs.handbrake
       ? 0
       : THREE.MathUtils.smoothstep(this.rearGripScale, 0.55, 0.96);
-    if (speedStabBlend > 0.001 && handbrakeStabFade > 0.001) {
+    if (this.stabilityControl && speedStabBlend > 0.001 && handbrakeStabFade > 0.001) {
       const straightBlend =
         1.0 - THREE.MathUtils.smoothstep(Math.abs(this.steerAngle), 0.012, 0.048);
       const slipStabBlend = THREE.MathUtils.smoothstep(maxSlip, 0.08, 0.28);

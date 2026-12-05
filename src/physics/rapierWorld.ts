@@ -32,7 +32,7 @@ export interface PhysicsEnvironment {
   medianCollider: RAPIER.Collider;
   softObstacleHandles: Set<number>;
   groundHandles: Set<number>;
-  syncTerrainChunks: (x: number, z: number) => void;
+  syncTerrainChunks: (x: number, z: number, immediate?: boolean) => void;
   dispose: () => void;
 }
 
@@ -95,16 +95,24 @@ export async function createPhysicsWorld(): Promise<PhysicsEnvironment> {
   const MAX_CACHED_PHYS_CHUNKS = 20;
   const chunkColliders = new Map<string, RAPIER.Collider>();
   let lastPhysChunk: [number, number] | null = null;
+  let hasPendingChunks = false;
 
-  const syncTerrainChunks = (x: number, z: number) => {
+  const syncTerrainChunks = (x: number, z: number, immediate = false) => {
     const [pcx, pcz] = getTerrainChunkCoords(x, z);
-    if (lastPhysChunk && lastPhysChunk[0] === pcx && lastPhysChunk[1] === pcz) {
+    if (
+      !immediate &&
+      !hasPendingChunks &&
+      lastPhysChunk &&
+      lastPhysChunk[0] === pcx &&
+      lastPhysChunk[1] === pcz
+    ) {
       return;
     }
     lastPhysChunk = [pcx, pcz];
 
     const maxC = WORLD_BOUNDS.chunksPerAxis - 1;
     const activeKeys = new Set<string>();
+    const missingChunks: { cx: number; cz: number; distSq: number }[] = [];
     let topologyChanged = false;
 
     for (let dz = -PHYS_CHUNK_RADIUS; dz <= PHYS_CHUNK_RADIUS; dz++) {
@@ -115,7 +123,7 @@ export async function createPhysicsWorld(): Promise<PhysicsEnvironment> {
         const key = `${cx}_${cz}`;
         activeKeys.add(key);
 
-        let col = chunkColliders.get(key);
+        const col = chunkColliders.get(key);
         if (col) {
           // Refresh LRU order
           chunkColliders.delete(key);
@@ -126,16 +134,29 @@ export async function createPhysicsWorld(): Promise<PhysicsEnvironment> {
           }
           groundHandles.add(col.handle);
         } else {
-          const { vertices, indices } = buildTerrainChunkPhysicsBuffers(cx, cz, 72);
-          const desc = rapier.ColliderDesc.trimesh(vertices, indices)
-            .setFriction(0.78)
-            .setRestitution(0.0);
-          col = world.createCollider(desc);
-          chunkColliders.set(key, col);
-          groundHandles.add(col.handle);
-          topologyChanged = true;
+          missingChunks.push({ cx, cz, distSq: dx * dx + dz * dz });
         }
       }
+    }
+
+    if (missingChunks.length > 0) {
+      missingChunks.sort((a, b) => a.distSq - b.distSq);
+      const buildCount = immediate ? missingChunks.length : 1;
+      for (let i = 0; i < buildCount; i++) {
+        const { cx, cz } = missingChunks[i];
+        const key = `${cx}_${cz}`;
+        const { vertices, indices } = buildTerrainChunkPhysicsBuffers(cx, cz, 72);
+        const desc = rapier.ColliderDesc.trimesh(vertices, indices)
+          .setFriction(0.78)
+          .setRestitution(0.0);
+        const newCol = world.createCollider(desc);
+        chunkColliders.set(key, newCol);
+        groundHandles.add(newCol.handle);
+        topologyChanged = true;
+      }
+      hasPendingChunks = !immediate && missingChunks.length > 1;
+    } else {
+      hasPendingChunks = false;
     }
 
     for (const [key, col] of chunkColliders.entries()) {
@@ -168,7 +189,7 @@ export async function createPhysicsWorld(): Promise<PhysicsEnvironment> {
 
   // Pre-warm initial 3x3 terrain chunks around spawn
   const initSpawn = roadSpline.getSpawnTransform(0);
-  syncTerrainChunks(initSpawn.position[0], initSpawn.position[2]);
+  syncTerrainChunks(initSpawn.position[0], initSpawn.position[2], true);
 
   // Guardrail barrier walls (smooth deflection, zero restitution bounce)
   const railData = buildGuardrailColliderData();

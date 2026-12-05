@@ -1,117 +1,168 @@
 'use client';
 
-import { X } from 'lucide-react';
+import { motion } from 'motion/react';
+import { ArrowLeft } from 'lucide-react';
 
 interface AboutModalProps {
   isTouchDevice: boolean;
   onClose: () => void;
 }
 
+const BUILD_SPECS = [
+  { label: 'Version', value: '0.1.0' },
+  { label: 'Physics Engine', value: 'Rapier3D Multi-Body' },
+  { label: 'Graphics', value: 'Three.js · React Three Fiber' },
+  { label: 'Audio', value: 'Web Audio Procedural Synth' },
+  { label: 'Road Rules', value: 'Left-Hand Traffic' },
+];
+
+const CREDITS = [
+  {
+    role: 'Creator & Lead Developer',
+    name: 'Dushyant',
+    detail: 'Dushyant-05',
+  },
+  {
+    role: 'World & Road Network',
+    name: 'Procedural Environment Systems',
+    detail: 'Assam plains, tea estates, river bridges, mountain ghats & town streets',
+  },
+  {
+    role: 'Vehicle Dynamics',
+    name: 'Suspension & Tire Simulation',
+    detail: 'Four-wheel raycast suspension, 6-speed gearbox & Pacejka lateral grip',
+  },
+  {
+    role: 'Traffic & Atmosphere',
+    name: 'Autonomous Traffic & Lighting',
+    detail: 'Regional vehicle fleet, dynamic sky shader & Web Audio synthesis',
+  },
+];
+
 export default function AboutModal({ isTouchDevice, onClose }: AboutModalProps) {
   return (
-    <div className="fixed inset-0 z-40 flex items-center justify-center p-4 bg-black/65">
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="about-title"
-        className="w-full max-w-lg max-h-[90dvh] overflow-y-auto touch-pan-y rounded-2xl bg-[#0E131D] border border-white/12 p-5 sm:p-7 shadow-2xl text-slate-100"
-      >
-        <div className="flex items-center justify-between pb-4 border-b border-white/10">
-          <h2
-            id="about-title"
-            className="font-[family-name:var(--font-display)] text-xl font-bold tracking-wide text-white"
-          >
-            About OPENROAD
-          </h2>
+    <motion.section
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="about-heading"
+      initial={{ opacity: 0, y: 8 }}
+      animate={{ opacity: 1, y: 0 }}
+      exit={{ opacity: 0, y: 6 }}
+      transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+      className="fixed inset-0 z-40 w-screen h-dvh overflow-hidden flex flex-col bg-[#080A0F]/92 backdrop-blur-xl text-slate-100 select-none"
+      style={{
+        paddingTop: 'env(safe-area-inset-top)',
+        paddingBottom: 'env(safe-area-inset-bottom)',
+        paddingLeft: 'env(safe-area-inset-left)',
+        paddingRight: 'env(safe-area-inset-right)',
+      }}
+    >
+      {/* Top Bar */}
+      <header className="shrink-0 flex items-center justify-between gap-4 px-5 sm:px-8 lg:px-12 h-16 sm:h-20 border-b border-white/[0.08] bg-[#080A0F]/60">
+        <div className="flex items-center gap-4 sm:gap-6 min-w-0">
           <button
             type="button"
             onClick={onClose}
-            className="p-2 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
-            aria-label="Close About"
+            className="min-h-[44px] px-3 sm:px-4 -ml-2 inline-flex items-center gap-2.5 text-xs sm:text-sm font-medium tracking-wider text-slate-200 hover:text-amber-400 hover:bg-white/[0.04] transition-colors cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
           >
-            <X className="w-4 h-4" />
+            <ArrowLeft className="w-4 h-4" />
+            <span>Back</span>
           </button>
+
+          <span className="h-5 w-px bg-white/12 hidden sm:block" aria-hidden="true" />
+
+          <span className="font-[family-name:var(--font-display)] text-xl sm:text-2xl font-semibold tracking-wider text-white uppercase">
+            About
+          </span>
         </div>
 
-        <div className="mt-5 space-y-4 text-sm leading-relaxed text-slate-300">
-          <p>
-            <strong className="text-white">OPENROAD</strong> is a browser-based
-            open-world driving simulator engineered with Three.js, React Three
-            Fiber, and Rapier3D physics. Explore Assam countryside, tea gardens,
-            Northeast mountain ghats, a four-lane National Highway with toll
-            plaza and dhabas, and a lively Indian bazaar town under Left-Hand
-            Traffic rules.
-          </p>
+        {!isTouchDevice && (
+          <span className="hidden sm:inline-block text-xs font-mono text-slate-500">
+            ESC to close
+          </span>
+        )}
+      </header>
 
-          <div className="pt-3 border-t border-white/10">
-            <div className="text-xs font-medium text-slate-400 mb-2.5">
-              Driving Controls
+      {/* Full-Screen Scrollable Editorial Body */}
+      <div className="flex-1 min-h-0 overflow-y-auto touch-pan-y">
+        <div className="min-h-full max-w-6xl mx-auto px-5 sm:px-8 lg:px-14 py-8 sm:py-12 lg:py-16 flex flex-col justify-between gap-12">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-16 items-start">
+            {/* Left Column: Title, Description & Version Information */}
+            <div className="lg:col-span-6 space-y-8">
+              <div>
+                <p className="text-xs font-medium tracking-[0.24em] text-amber-400 uppercase">
+                  Open-World Highway Simulator
+                </p>
+                <h1
+                  id="about-heading"
+                  className="mt-3 font-[family-name:var(--font-display)] text-4xl sm:text-5xl lg:text-6xl font-bold tracking-tight text-white leading-none"
+                >
+                  DrivingWorld
+                </h1>
+                <p className="mt-5 text-sm sm:text-base leading-relaxed text-slate-300 max-w-xl">
+                  DrivingWorld is a real-time 3D driving simulator set across an
+                  interconnected Assam and Northeast India highway network. Navigate
+                  valley plains, river bridges, tea estates, mountain ghats, a
+                  four-lane expressway, and town roads with multi-body suspension
+                  physics and live traffic.
+                </p>
+              </div>
+
+              <div className="border-t border-white/[0.08]">
+                {BUILD_SPECS.map((spec) => (
+                  <div
+                    key={spec.label}
+                    className="py-3.5 flex items-center justify-between gap-6 border-b border-white/[0.06] text-xs sm:text-sm"
+                  >
+                    <span className="text-slate-400">{spec.label}</span>
+                    <span className="font-mono text-slate-100 text-right tabular-nums">
+                      {spec.value}
+                    </span>
+                  </div>
+                ))}
+              </div>
             </div>
-            {isTouchDevice ? (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-y-2 gap-x-4 text-xs">
-                <div className="flex justify-between">
-                  <span className="text-slate-400">Steer Left / Right</span>
-                  <span className="font-mono text-white">Bottom Left Pads</span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-slate-400">Accelerate</span>
-                  <span className="font-mono text-white">GAS Pedal</span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-slate-400">Brake / Reverse</span>
-                  <span className="font-mono text-white">BRAKE Pedal</span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-slate-400">Handbrake Drift</span>
-                  <span className="font-mono text-white">HB Button</span>
-                </div>
+
+            {/* Right Column: Developer Credits */}
+            <div className="lg:col-span-6">
+              <div className="pb-4 border-b border-white/[0.08]">
+                <h2 className="font-[family-name:var(--font-display)] text-lg sm:text-xl font-semibold tracking-wider text-white uppercase">
+                  Credits
+                </h2>
               </div>
-            ) : (
-              <div className="grid grid-cols-2 gap-y-2 gap-x-4 text-xs">
-                <div className="flex justify-between">
-                  <span className="text-slate-400">Accelerate</span>
-                  <span className="font-mono text-white">W / Up</span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-slate-400">Brake / Reverse</span>
-                  <span className="font-mono text-white">S / Down</span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-slate-400">Steer Left / Right</span>
-                  <span className="font-mono text-white">A / D</span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-slate-400">Handbrake Drift</span>
-                  <span className="font-mono text-white">Space</span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-slate-400">Switch Camera</span>
-                  <span className="font-mono text-white">C</span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-slate-400">Reset to Highway</span>
-                  <span className="font-mono text-white">R</span>
-                </div>
+
+              <div className="divide-y divide-white/[0.07]">
+                {CREDITS.map((credit) => (
+                  <div key={credit.role} className="py-5">
+                    <div className="text-[11px] font-medium tracking-[0.18em] text-amber-400/90 uppercase">
+                      {credit.role}
+                    </div>
+                    <div className="mt-1.5 text-base sm:text-lg font-semibold text-white">
+                      {credit.name}
+                    </div>
+                    <div className="mt-1 text-xs sm:text-sm text-slate-400 leading-relaxed">
+                      {credit.detail}
+                    </div>
+                  </div>
+                ))}
               </div>
-            )}
+            </div>
           </div>
 
-          <div className="pt-3 border-t border-white/10 text-xs text-slate-400 flex items-center justify-between">
-            <span>Vehicle: APEX GT-R</span>
-            <span>Mass: 1,480 kg · 6-Speed Auto</span>
+          {/* Footer Action */}
+          <div className="pt-6 border-t border-white/[0.08] flex flex-col sm:flex-row sm:items-center justify-between gap-4 text-xs text-slate-500">
+            <span>DrivingWorld · Build 0.1.0</span>
+            <button
+              type="button"
+              onClick={onClose}
+              className="min-h-[44px] px-6 inline-flex items-center justify-center gap-2 border border-white/15 bg-white/[0.04] hover:bg-white/[0.09] text-xs font-semibold tracking-wider text-white uppercase transition-colors cursor-pointer self-start sm:self-auto"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span>Return to Menu</span>
+            </button>
           </div>
-        </div>
-
-        <div className="mt-7 pt-4 border-t border-white/10 flex justify-end">
-          <button
-            type="button"
-            onClick={onClose}
-            className="px-5 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-[#090C12] text-xs font-semibold tracking-wider transition-colors cursor-pointer"
-          >
-            Close
-          </button>
         </div>
       </div>
-    </div>
+    </motion.section>
   );
 }
