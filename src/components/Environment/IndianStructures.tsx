@@ -36,6 +36,11 @@ function AssamHouse({
 
   return (
     <group position={s.position} rotation={[0, s.rotationY, 0]} scale={s.scale}>
+      {/* Ground Contact Shadow Skirt & Gravel Transition Apron */}
+      <mesh position={[0, -0.25, 0]} rotation={[-Math.PI * 0.5, 0, 0]} receiveShadow>
+        <planeGeometry args={[bodyW + 2.2, 7.2]} />
+        <meshBasicMaterial color="#1a1512" transparent opacity={0.7} />
+      </mesh>
       {isStilt ? (
         <>
           {/* Chang Ghar (Assamese Bamboo & Timber Stilt House) */}
@@ -223,6 +228,11 @@ function RoadsideStall({
 
   return (
     <group position={s.position} rotation={[0, s.rotationY, 0]} scale={s.scale}>
+      {/* Ground Contact Shadow Skirt */}
+      <mesh position={[0, -0.1, 0.28]} rotation={[-Math.PI * 0.5, 0, 0]} receiveShadow>
+        <planeGeometry args={[4.4, 3.4]} />
+        <meshBasicMaterial color="#1a1512" transparent opacity={0.65} />
+      </mesh>
       {/* Foundation Plinth Floor (anchors firmly into terrain) */}
       <mesh position={[0, -0.06, 0.28]} receiveShadow>
         <boxGeometry args={[3.65, 0.32, 2.75]} />
@@ -349,6 +359,11 @@ function TownBuilding({
 
   return (
     <group position={s.position} rotation={[0, s.rotationY, 0]} scale={s.scale}>
+      {/* Ground Contact Shadow Skirt */}
+      <mesh position={[0, -0.24, 0]} rotation={[-Math.PI * 0.5, 0, 0]} receiveShadow>
+        <planeGeometry args={[width + 1.8, depth + 1.8]} />
+        <meshBasicMaterial color="#1a1512" transparent opacity={0.75} />
+      </mesh>
       {/* Ground Foundation Skirt */}
       <mesh position={[0, -0.2, 0]} receiveShadow>
         <boxGeometry args={[width + 0.3, 0.5, depth + 0.3]} />
@@ -458,6 +473,11 @@ function TeaFactory({
 }) {
   return (
     <group position={s.position} rotation={[0, s.rotationY, 0]} scale={s.scale}>
+      {/* Ground Contact Shadow Skirt */}
+      <mesh position={[0, -0.58, 0]} rotation={[-Math.PI * 0.5, 0, 0]} receiveShadow>
+        <planeGeometry args={[19.2, 12.4]} />
+        <meshBasicMaterial color="#1a1512" transparent opacity={0.75} />
+      </mesh>
       {/* Heavy Masonry Plinth */}
       <mesh position={[0, -0.15, 0]} receiveShadow>
         <boxGeometry args={[17.2, 0.85, 10.6]} />
@@ -813,19 +833,358 @@ function MountainViewpoint({ s }: { s: StructurePlacement }) {
         <boxGeometry args={[8.5, 0.5, 5.2]} />
         <meshStandardMaterial color="#78716c" roughness={0.92} />
       </mesh>
-      <mesh position={[0, 0.85, -2.25]} castShadow>
-        <boxGeometry args={[8.5, 0.85, 0.45]} />
+      {/* Stone & Timber Safety Parapet overlooking Valley */}
+      <mesh position={[0, 0.82, -2.25]} castShadow>
+        <boxGeometry args={[8.5, 0.78, 0.45]} />
         <meshStandardMaterial color="#57534e" roughness={0.9} />
       </mesh>
-      {[-1.5, 1.5].map((px, i) => (
-        <mesh key={i} position={[px, 1.75, 0.4]} castShadow>
-          <cylinderGeometry args={[0.11, 0.13, 2.8, 8]} />
-          <meshStandardMaterial color="#78350f" roughness={0.85} />
+      <mesh position={[0, 1.24, -2.25]} castShadow>
+        <boxGeometry args={[8.7, 0.1, 0.55]} />
+        <meshStandardMaterial color="#78350f" roughness={0.85} />
+      </mesh>
+      {/* Carved Timber Pavilion Columns & Tiered Himalayan Roof */}
+      {[-1.55, 1.55].map((px, i) => (
+        <group key={i} position={[px, 0, 0.4]}>
+          <mesh position={[0, 1.75, 0]} castShadow>
+            <cylinderGeometry args={[0.12, 0.14, 2.8, 8]} />
+            <meshStandardMaterial color="#7f1d1d" roughness={0.82} />
+          </mesh>
+          <mesh position={[0, 2.95, 0]} castShadow>
+            <boxGeometry args={[0.38, 0.22, 0.38]} />
+            <meshStandardMaterial color="#eab308" roughness={0.55} />
+          </mesh>
+        </group>
+      ))}
+      <mesh position={[0, 3.28, 0.4]} castShadow>
+        <coneGeometry args={[2.75, 1.15, 4]} />
+        <meshStandardMaterial color="#991b1b" roughness={0.75} />
+      </mesh>
+      <mesh position={[0, 3.92, 0.4]} castShadow>
+        <coneGeometry args={[0.45, 0.45, 8]} />
+        <meshStandardMaterial color="#f59e0b" metalness={0.78} roughness={0.28} />
+      </mesh>
+      {/* Timber Viewing Bench & Stacked Himalayan Stone Cairn */}
+      <mesh position={[0, 0.72, -1.35]} castShadow>
+        <boxGeometry args={[2.6, 0.12, 0.52]} />
+        <meshStandardMaterial color="#78350f" roughness={0.85} />
+      </mesh>
+      <group position={[-3.3, 0.5, 1.2]}>
+        <mesh position={[0, 0.18, 0]} castShadow>
+          <dodecahedronGeometry args={[0.34, 0]} />
+          <meshStandardMaterial color="#64748b" roughness={0.94} />
+        </mesh>
+        <mesh position={[0.02, 0.52, -0.02]} castShadow>
+          <dodecahedronGeometry args={[0.24, 0]} />
+          <meshStandardMaterial color="#78716c" roughness={0.94} />
+        </mesh>
+        <mesh position={[0, 0.78, 0]} castShadow>
+          <dodecahedronGeometry args={[0.16, 0]} />
+          <meshStandardMaterial color="#94a3b8" roughness={0.92} />
+        </mesh>
+      </group>
+    </group>
+  );
+}
+
+function HimalayanMonastery({
+  s,
+  concreteTex,
+  concreteNormal,
+}: {
+  s: StructurePlacement;
+  concreteTex: THREE.CanvasTexture;
+  concreteNormal: THREE.DataTexture;
+}) {
+  return (
+    <group position={s.position} rotation={[0, s.rotationY, 0]} scale={s.scale}>
+      {/* Ground Contact Shadow Skirt */}
+      <mesh position={[0, -0.98, 0]} rotation={[-Math.PI * 0.5, 0, 0]} receiveShadow>
+        <planeGeometry args={[16.8, 13.4]} />
+        <meshBasicMaterial color="#1a1512" transparent opacity={0.75} />
+      </mesh>
+      {/* Sub-ground Stone Foundation Skirt */}
+      <mesh position={[0, -0.45, 0]} receiveShadow>
+        <boxGeometry args={[14.8, 1.1, 11.4]} />
+        <meshStandardMaterial color="#4b5563" roughness={0.95} />
+      </mesh>
+      {/* Raised Monastery Courtyard Terrace */}
+      <mesh position={[0, 0.42, 0]} castShadow receiveShadow>
+        <boxGeometry args={[14.4, 0.85, 11.0]} />
+        <meshStandardMaterial
+          map={concreteTex}
+          normalMap={concreteNormal}
+          normalScale={new THREE.Vector2(0.55, 0.55)}
+          color="#cbd5e1"
+          roughness={0.9}
+        />
+      </mesh>
+      {/* Grand Entrance Stone Stairway */}
+      {[0, 1, 2].map((st) => (
+        <mesh key={`ms-${st}`} position={[0, 0.14 + st * 0.24, 6.2 - st * 0.42]} receiveShadow>
+          <boxGeometry args={[4.2, 0.26, 0.65]} />
+          <meshStandardMaterial color="#94a3b8" roughness={0.92} />
         </mesh>
       ))}
-      <mesh position={[0, 3.25, 0.4]} castShadow>
-        <coneGeometry args={[2.6, 1.2, 4]} />
-        <meshStandardMaterial color={s.accentHex} roughness={0.8} />
+      {/* Main Whitewashed Gompa Assembly Hall */}
+      <mesh position={[0, 3.05, -0.6]} castShadow receiveShadow>
+        <boxGeometry args={[10.8, 4.4, 7.6]} />
+        <meshStandardMaterial color={s.colorHex} roughness={0.86} />
+      </mesh>
+      {/* Traditional Maroon/Crimson Upper Frieze Band */}
+      <mesh position={[0, 5.05, -0.6]} castShadow>
+        <boxGeometry args={[11.1, 0.72, 7.9]} />
+        <meshStandardMaterial color={s.accentHex} roughness={0.78} />
+      </mesh>
+      {/* Gold Trim Belt Below Roof Eaves */}
+      <mesh position={[0, 5.46, -0.6]}>
+        <boxGeometry args={[11.2, 0.14, 8.0]} />
+        <meshStandardMaterial color="#f59e0b" metalness={0.62} roughness={0.34} />
+      </mesh>
+      {/* Recessed Timber-Framed Windows on Front & Sides */}
+      {[-3.4, 3.4].map((wx, i) => (
+        <group key={`mw-${i}`} position={[wx, 3.15, 3.22]}>
+          <mesh>
+            <boxGeometry args={[1.6, 1.75, 0.1]} />
+            <meshStandardMaterial color="#7f1d1d" roughness={0.8} />
+          </mesh>
+          <mesh position={[0, -0.05, 0.04]}>
+            <boxGeometry args={[1.1, 1.25, 0.06]} />
+            <meshStandardMaterial color="#0f172a" roughness={0.25} metalness={0.5} />
+          </mesh>
+          <mesh position={[0, 0.96, 0.06]}>
+            <boxGeometry args={[1.85, 0.2, 0.16]} />
+            <meshStandardMaterial color="#eab308" roughness={0.55} />
+          </mesh>
+        </group>
+      ))}
+      {/* Red-Pillared Entrance Portico */}
+      <mesh position={[0, 1.9, 3.8]} castShadow>
+        <boxGeometry args={[4.4, 0.35, 1.9]} />
+        <meshStandardMaterial color="#7f1d1d" roughness={0.8} />
+      </mesh>
+      {[-1.7, 1.7].map((px, i) => (
+        <mesh key={`mp-${i}`} position={[px, 2.2, 4.35]} castShadow>
+          <cylinderGeometry args={[0.18, 0.22, 2.8, 10]} />
+          <meshStandardMaterial color="#b91c1c" roughness={0.72} />
+        </mesh>
+      ))}
+      {/* Ornate Carved Double Doors */}
+      <mesh position={[0, 2.15, 3.22]}>
+        <boxGeometry args={[2.1, 2.6, 0.12]} />
+        <meshStandardMaterial color="#7c2d12" roughness={0.75} />
+      </mesh>
+      <mesh position={[0, 3.85, 4.42]} castShadow>
+        <boxGeometry args={[4.8, 0.45, 2.3]} />
+        <meshStandardMaterial color="#991b1b" roughness={0.72} />
+      </mesh>
+      <mesh position={[0, 4.28, 4.42]} castShadow>
+        <coneGeometry args={[3.4, 1.1, 4]} />
+        <meshStandardMaterial color="#d97706" metalness={0.55} roughness={0.35} />
+      </mesh>
+      {/* Upper Clerestory & Tiered Golden-Copper Pagoda Roof */}
+      <mesh position={[0, 6.2, -0.6]} castShadow>
+        <boxGeometry args={[7.2, 1.4, 5.2]} />
+        <meshStandardMaterial color={s.accentHex} roughness={0.76} />
+      </mesh>
+      <mesh position={[0, 5.8, -0.6]} rotation={[0, Math.PI * 0.25, 0]} castShadow>
+        <coneGeometry args={[8.4, 1.75, 4]} />
+        <meshStandardMaterial color="#b45309" metalness={0.45} roughness={0.42} />
+      </mesh>
+      <mesh position={[0, 7.45, -0.6]} rotation={[0, Math.PI * 0.25, 0]} castShadow>
+        <coneGeometry args={[5.4, 1.85, 4]} />
+        <meshStandardMaterial color="#d97706" metalness={0.62} roughness={0.32} />
+      </mesh>
+      {/* Golden Sertog Spire & Dharma Wheel Medallion */}
+      <mesh position={[0, 8.85, -0.6]} castShadow>
+        <cylinderGeometry args={[0.14, 0.36, 1.35, 10]} />
+        <meshStandardMaterial color="#facc15" metalness={0.84} roughness={0.22} />
+      </mesh>
+      <mesh position={[0, 9.75, -0.6]}>
+        <sphereGeometry args={[0.24, 10, 10]} />
+        <meshStandardMaterial color="#fde047" metalness={0.86} roughness={0.2} />
+      </mesh>
+      <mesh position={[0, 4.82, 4.55]} rotation={[Math.PI * 0.5, 0, 0]}>
+        <torusGeometry args={[0.38, 0.07, 8, 16]} />
+        <meshStandardMaterial color="#facc15" metalness={0.82} roughness={0.24} />
+      </mesh>
+    </group>
+  );
+}
+
+function BuddhistChorten({ s }: { s: StructurePlacement }) {
+  return (
+    <group position={s.position} rotation={[0, s.rotationY, 0]} scale={s.scale}>
+      {/* Sub-ground Stone Plinth */}
+      <mesh position={[0, -0.25, 0]} receiveShadow>
+        <boxGeometry args={[4.6, 0.65, 4.6]} />
+        <meshStandardMaterial color="#64748b" roughness={0.94} />
+      </mesh>
+      {/* Stepped Whitewashed Tiers */}
+      <mesh position={[0, 0.38, 0]} castShadow receiveShadow>
+        <boxGeometry args={[4.2, 0.76, 4.2]} />
+        <meshStandardMaterial color={s.colorHex} roughness={0.86} />
+      </mesh>
+      <mesh position={[0, 1.02, 0]} castShadow receiveShadow>
+        <boxGeometry args={[3.35, 0.56, 3.35]} />
+        <meshStandardMaterial color={s.colorHex} roughness={0.86} />
+      </mesh>
+      <mesh position={[0, 1.48, 0]} castShadow>
+        <boxGeometry args={[2.75, 0.38, 2.75]} />
+        <meshStandardMaterial color="#991b1b" roughness={0.78} />
+      </mesh>
+      {/* Rounded Vase Dome (Bumpa) */}
+      <mesh position={[0, 2.28, 0]} castShadow receiveShadow>
+        <cylinderGeometry args={[1.05, 1.28, 1.28, 16]} />
+        <meshStandardMaterial color={s.colorHex} roughness={0.82} />
+      </mesh>
+      <mesh position={[0, 2.95, 0]} castShadow>
+        <sphereGeometry args={[1.06, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.5]} />
+        <meshStandardMaterial color={s.colorHex} roughness={0.82} />
+      </mesh>
+      {/* Golden Harmika Crown Box */}
+      <mesh position={[0, 3.56, 0]} castShadow>
+        <boxGeometry args={[1.08, 0.56, 1.08]} />
+        <meshStandardMaterial color={s.accentHex} metalness={0.62} roughness={0.32} />
+      </mesh>
+      {/* 13-Step Conical Golden Spire & Sun-Moon Finial */}
+      <mesh position={[0, 4.68, 0]} castShadow>
+        <coneGeometry args={[0.48, 1.72, 14]} />
+        <meshStandardMaterial color="#f59e0b" metalness={0.75} roughness={0.26} />
+      </mesh>
+      <mesh position={[0, 5.75, 0]}>
+        <sphereGeometry args={[0.16, 10, 10]} />
+        <meshStandardMaterial color="#fde047" metalness={0.85} roughness={0.2} />
+      </mesh>
+    </group>
+  );
+}
+
+function PrayerWheelShrine({ s }: { s: StructurePlacement }) {
+  return (
+    <group position={s.position} rotation={[0, s.rotationY, 0]} scale={s.scale}>
+      {/* Sub-ground Masonry Base */}
+      <mesh position={[0, -0.2, 0]} receiveShadow>
+        <boxGeometry args={[4.6, 0.52, 2.2]} />
+        <meshStandardMaterial color="#57534e" roughness={0.94} />
+      </mesh>
+      <mesh position={[0, 0.35, 0]} castShadow receiveShadow>
+        <boxGeometry args={[4.4, 0.7, 1.9]} />
+        <meshStandardMaterial color="#e7e5e4" roughness={0.88} />
+      </mesh>
+      {/* Timber Canopy Posts */}
+      {[-1.85, 1.85].map((px, i) => (
+        <mesh key={`pw-p-${i}`} position={[px, 1.48, 0]} castShadow>
+          <cylinderGeometry args={[0.11, 0.13, 2.15, 8]} />
+          <meshStandardMaterial color={s.colorHex} roughness={0.78} />
+        </mesh>
+      ))}
+      {/* Three Golden Cylindrical Mani Prayer Wheels */}
+      {[-1.1, 0, 1.1].map((wx, i) => (
+        <group key={`wheel-${i}`} position={[wx, 1.25, 0]}>
+          <mesh castShadow>
+            <cylinderGeometry args={[0.32, 0.32, 0.88, 14]} />
+            <meshStandardMaterial color="#f59e0b" metalness={0.72} roughness={0.28} />
+          </mesh>
+          <mesh position={[0, 0.45, 0]}>
+            <cylinderGeometry args={[0.35, 0.35, 0.08, 14]} />
+            <meshStandardMaterial color="#991b1b" roughness={0.6} />
+          </mesh>
+          <mesh position={[0, -0.45, 0]}>
+            <cylinderGeometry args={[0.35, 0.35, 0.08, 14]} />
+            <meshStandardMaterial color="#991b1b" roughness={0.6} />
+          </mesh>
+          <mesh>
+            <cylinderGeometry args={[0.04, 0.04, 1.38, 6]} />
+            <meshStandardMaterial color="#451a03" roughness={0.7} />
+          </mesh>
+        </group>
+      ))}
+      {/* Overhanging Himalayan Timber Gable Roof */}
+      <mesh position={[0, 2.58, 0]} castShadow>
+        <boxGeometry args={[4.9, 0.2, 2.5]} />
+        <meshStandardMaterial color="#7f1d1d" roughness={0.74} />
+      </mesh>
+      <mesh position={[0, 2.95, 0]} rotation={[0, Math.PI * 0.25, 0]} castShadow>
+        <coneGeometry args={[2.55, 0.85, 4]} />
+        <meshStandardMaterial color="#b45309" metalness={0.35} roughness={0.5} />
+      </mesh>
+    </group>
+  );
+}
+
+function HimalayanHouse({
+  s,
+  roofTex,
+  concreteTex,
+  concreteNormal,
+}: {
+  s: StructurePlacement;
+  roofTex: THREE.CanvasTexture;
+  concreteTex: THREE.CanvasTexture;
+  concreteNormal: THREE.DataTexture;
+}) {
+  const twoStorey = s.variant === 1;
+  return (
+    <group position={s.position} rotation={[0, s.rotationY, 0]} scale={s.scale}>
+      {/* Sub-ground Foundation Anchor */}
+      <mesh position={[0, -0.35, 0]} receiveShadow>
+        <boxGeometry args={[7.8, 0.85, 6.2]} />
+        <meshStandardMaterial color="#4b5563" roughness={0.95} />
+      </mesh>
+      {/* Stone Masonry Ground Storey */}
+      <mesh position={[0, 1.05, 0]} castShadow receiveShadow>
+        <boxGeometry args={[7.2, 2.1, 5.4]} />
+        <meshStandardMaterial
+          map={concreteTex}
+          normalMap={concreteNormal}
+          normalScale={new THREE.Vector2(0.6, 0.6)}
+          color="#78716c"
+          roughness={0.93}
+        />
+      </mesh>
+      {/* Whitewashed & Timber-Framed Upper Storey */}
+      <mesh position={[0, twoStorey ? 3.35 : 2.95, 0]} castShadow receiveShadow>
+        <boxGeometry args={[7.45, twoStorey ? 2.5 : 1.7, 5.65]} />
+        <meshStandardMaterial color={s.colorHex} roughness={0.86} />
+      </mesh>
+      {/* Traditional Maroon Timber Window Lintels & Frames */}
+      {[-2.1, 2.1].map((wx, i) => (
+        <group key={`hw-${i}`} position={[wx, twoStorey ? 3.35 : 2.95, 2.86]}>
+          <mesh>
+            <boxGeometry args={[1.28, 1.05, 0.08]} />
+            <meshStandardMaterial color="#7f1d1d" roughness={0.82} />
+          </mesh>
+          <mesh position={[0, 0, 0.04]}>
+            <boxGeometry args={[0.88, 0.72, 0.04]} />
+            <meshStandardMaterial color="#0f172a" roughness={0.22} metalness={0.5} />
+          </mesh>
+          <mesh position={[0, 0.62, 0.04]}>
+            <boxGeometry args={[1.44, 0.16, 0.12]} />
+            <meshStandardMaterial color="#d97706" roughness={0.62} />
+          </mesh>
+        </group>
+      ))}
+      {/* Timber Front Balcony Rail */}
+      <mesh position={[0, 2.18, 3.05]} castShadow>
+        <boxGeometry args={[7.6, 0.14, 0.68]} />
+        <meshStandardMaterial color="#5c3a21" roughness={0.88} />
+      </mesh>
+      {/* Sloped Mountain Corrugated Gable Roof */}
+      <mesh
+        position={[0, twoStorey ? 4.95 : 4.15, 1.55]}
+        rotation={[0.38, 0, 0]}
+        castShadow
+      >
+        <boxGeometry args={[8.2, 0.12, 3.6]} />
+        <meshStandardMaterial map={roofTex} color={s.accentHex} roughness={0.58} metalness={0.32} />
+      </mesh>
+      <mesh
+        position={[0, twoStorey ? 4.95 : 4.15, -1.55]}
+        rotation={[-0.38, 0, 0]}
+        castShadow
+      >
+        <boxGeometry args={[8.2, 0.12, 3.6]} />
+        <meshStandardMaterial map={roofTex} color={s.accentHex} roughness={0.58} metalness={0.32} />
       </mesh>
     </group>
   );
@@ -1261,6 +1620,33 @@ export default function IndianStructures({
             }
             if (s.kind === 'temple') {
               return <SmallTemple key={`str-${idx}`} s={s} />;
+            }
+            if (s.kind === 'monastery') {
+              return (
+                <HimalayanMonastery
+                  key={`str-${idx}`}
+                  s={s}
+                  concreteTex={textures.concreteTex}
+                  concreteNormal={textures.concreteNormal}
+                />
+              );
+            }
+            if (s.kind === 'chorten') {
+              return <BuddhistChorten key={`str-${idx}`} s={s} />;
+            }
+            if (s.kind === 'prayer-wheel-shrine') {
+              return <PrayerWheelShrine key={`str-${idx}`} s={s} />;
+            }
+            if (s.kind === 'himalayan-house') {
+              return (
+                <HimalayanHouse
+                  key={`str-${idx}`}
+                  s={s}
+                  roofTex={textures.roofTex}
+                  concreteTex={textures.concreteTex}
+                  concreteNormal={textures.concreteNormal}
+                />
+              );
             }
             if (s.kind === 'bus-stop') {
               return <BusStopShelter key={`str-${idx}`} s={s} />;

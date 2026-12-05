@@ -20,7 +20,8 @@ interface PedalPadProps {
   onChange: (action: TouchControlAction, active: boolean) => void;
   registerReset: (fn: () => void) => () => void;
   ariaLabel: string;
-  className: string;
+  outerClassName: string;
+  visualClassName: string;
   children: React.ReactNode;
 }
 
@@ -30,25 +31,31 @@ const PedalPad = memo(function PedalPad({
   onChange,
   registerReset,
   ariaLabel,
-  className,
+  outerClassName,
+  visualClassName,
   children,
 }: PedalPadProps) {
   const padRef = useRef<HTMLDivElement | null>(null);
+  const visualRef = useRef<HTMLDivElement | null>(null);
   const activePointersRef = useRef<Set<number>>(new Set());
   const disabledRef = useRef(disabled);
   disabledRef.current = disabled;
+
+  const setVisualPressed = useCallback((pressed: boolean) => {
+    if (visualRef.current) {
+      visualRef.current.dataset.pressed = pressed ? 'true' : 'false';
+    }
+  }, []);
 
   const resetPad = useCallback(() => {
     const pointers = activePointersRef.current;
     const hadPointers = pointers.size > 0;
     pointers.clear();
-    if (padRef.current) {
-      padRef.current.dataset.pressed = 'false';
-    }
+    setVisualPressed(false);
     if (hadPointers) {
       onChange(action, false);
     }
-  }, [action, onChange]);
+  }, [action, onChange, setVisualPressed]);
 
   useEffect(() => {
     return registerReset(resetPad);
@@ -60,11 +67,38 @@ const PedalPad = memo(function PedalPad({
     }
   }, [disabled, resetPad]);
 
+  // Block native touch gestures/callout/zoom on iOS/Android & provide window-level pointer release safety
   useEffect(() => {
+    const el = padRef.current;
+    if (!el) return;
+
+    const preventNativeTouch = (e: TouchEvent) => {
+      if (e.cancelable) e.preventDefault();
+    };
+
+    const handleWindowRelease = (e: PointerEvent) => {
+      const pointers = activePointersRef.current;
+      if (!pointers.has(e.pointerId)) return;
+      pointers.delete(e.pointerId);
+      if (pointers.size === 0) {
+        setVisualPressed(false);
+        onChange(action, false);
+      }
+    };
+
+    el.addEventListener('touchstart', preventNativeTouch, { passive: false });
+    el.addEventListener('touchmove', preventNativeTouch, { passive: false });
+    window.addEventListener('pointerup', handleWindowRelease);
+    window.addEventListener('pointercancel', handleWindowRelease);
+
     return () => {
+      el.removeEventListener('touchstart', preventNativeTouch);
+      el.removeEventListener('touchmove', preventNativeTouch);
+      window.removeEventListener('pointerup', handleWindowRelease);
+      window.removeEventListener('pointercancel', handleWindowRelease);
       resetPad();
     };
-  }, [resetPad]);
+  }, [action, onChange, resetPad, setVisualPressed]);
 
   const releasePointer = (pointerId: number, currentTarget: HTMLDivElement) => {
     const pointers = activePointersRef.current;
@@ -78,7 +112,7 @@ const PedalPad = memo(function PedalPad({
       // Ignore if pointer capture already released
     }
     if (pointers.size === 0) {
-      currentTarget.dataset.pressed = 'false';
+      setVisualPressed(false);
       onChange(action, false);
     }
   };
@@ -90,10 +124,16 @@ const PedalPad = memo(function PedalPad({
       tabIndex={-1}
       aria-label={ariaLabel}
       aria-disabled={disabled}
-      data-pressed="false"
+      data-touch-control="true"
       draggable={false}
-      onContextMenu={(e) => e.preventDefault()}
-      onDragStart={(e) => e.preventDefault()}
+      onContextMenu={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+      }}
+      onDragStart={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+      }}
       onPointerDown={(e) => {
         e.preventDefault();
         e.stopPropagation();
@@ -101,13 +141,13 @@ const PedalPad = memo(function PedalPad({
         try {
           e.currentTarget.setPointerCapture(e.pointerId);
         } catch {
-          // Ignore if pointer capture is unsupported
+          // Fallback window pointerup/pointercancel handles release if capture is unsupported
         }
         const pointers = activePointersRef.current;
         const wasEmpty = pointers.size === 0;
         pointers.add(e.pointerId);
         if (wasEmpty) {
-          e.currentTarget.dataset.pressed = 'true';
+          setVisualPressed(true);
           onChange(action, true);
         }
       }}
@@ -117,6 +157,7 @@ const PedalPad = memo(function PedalPad({
         releasePointer(e.pointerId, e.currentTarget);
       }}
       onPointerCancel={(e) => {
+        e.preventDefault();
         e.stopPropagation();
         releasePointer(e.pointerId, e.currentTarget);
       }}
@@ -128,9 +169,15 @@ const PedalPad = memo(function PedalPad({
         WebkitUserSelect: 'none',
         touchAction: 'none',
       }}
-      className={`relative pointer-events-auto touch-none select-none flex flex-col items-center justify-center border transition-transform duration-75 shadow-[inset_0_1px_0_rgba(255,255,255,0.12),0_10px_28px_rgba(0,0,0,0.48)] data-[pressed=true]:scale-[0.94] before:content-[''] before:absolute before:-inset-1.5 before:rounded-3xl ${className}`}
+      className={`relative pointer-events-auto touch-none select-none flex items-center justify-center p-1.5 -m-1.5 ${outerClassName}`}
     >
-      {children}
+      <div
+        ref={visualRef}
+        data-pressed="false"
+        className={`pointer-events-none w-full h-full flex flex-col items-center justify-center border transition-transform duration-75 shadow-[inset_0_1px_0_rgba(255,255,255,0.12),0_10px_28px_rgba(0,0,0,0.48)] data-[pressed=true]:scale-[0.94] ${visualClassName}`}
+      >
+        {children}
+      </div>
     </div>
   );
 });
@@ -188,10 +235,33 @@ const SteeringPadZone = memo(function SteeringPadZone({
   }, [disabled, resetSteer]);
 
   useEffect(() => {
+    const el = zoneRef.current;
+    if (!el) return;
+
+    const preventNativeTouch = (e: TouchEvent) => {
+      if (e.cancelable) e.preventDefault();
+    };
+
+    const handleWindowRelease = (e: PointerEvent) => {
+      if (activePointerRef.current !== e.pointerId) return;
+      activePointerRef.current = null;
+      applySteerVisual(null);
+      onSteerChange(null);
+    };
+
+    el.addEventListener('touchstart', preventNativeTouch, { passive: false });
+    el.addEventListener('touchmove', preventNativeTouch, { passive: false });
+    window.addEventListener('pointerup', handleWindowRelease);
+    window.addEventListener('pointercancel', handleWindowRelease);
+
     return () => {
+      el.removeEventListener('touchstart', preventNativeTouch);
+      el.removeEventListener('touchmove', preventNativeTouch);
+      window.removeEventListener('pointerup', handleWindowRelease);
+      window.removeEventListener('pointercancel', handleWindowRelease);
       resetSteer();
     };
-  }, [resetSteer]);
+  }, [applySteerVisual, onSteerChange, resetSteer]);
 
   const computeBounds = () => {
     const leftEl = leftPadRef.current;
@@ -237,9 +307,16 @@ const SteeringPadZone = memo(function SteeringPadZone({
       ref={zoneRef}
       role="group"
       aria-label="Steering Controls"
+      data-touch-control="true"
       draggable={false}
-      onContextMenu={(e) => e.preventDefault()}
-      onDragStart={(e) => e.preventDefault()}
+      onContextMenu={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+      }}
+      onDragStart={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+      }}
       onPointerDown={(e) => {
         e.preventDefault();
         e.stopPropagation();
@@ -249,7 +326,7 @@ const SteeringPadZone = memo(function SteeringPadZone({
         try {
           e.currentTarget.setPointerCapture(e.pointerId);
         } catch {
-          // Ignore if pointer capture is unsupported
+          // Fallback window pointerup/pointercancel handles release if capture is unsupported
         }
         const steer = evaluateSteerFromX(e.clientX, true);
         applySteerVisual(steer);
@@ -268,6 +345,7 @@ const SteeringPadZone = memo(function SteeringPadZone({
         releaseSteerPointer(e.pointerId, e.currentTarget);
       }}
       onPointerCancel={(e) => {
+        e.preventDefault();
         e.stopPropagation();
         releaseSteerPointer(e.pointerId, e.currentTarget);
       }}
@@ -354,7 +432,11 @@ const TouchControls = memo(function TouchControls({
 
   return (
     <div
-      onContextMenu={(e) => e.preventDefault()}
+      data-touch-control="true"
+      onContextMenu={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+      }}
       style={{
         opacity,
         paddingLeft: 'max(1rem, env(safe-area-inset-left))',
@@ -384,7 +466,8 @@ const TouchControls = memo(function TouchControls({
           onChange={onTouchControlChange}
           registerReset={registerReset}
           ariaLabel="Handbrake"
-          className="w-[54px] h-[54px] sm:w-15 sm:h-15 md:w-16 md:h-16 rounded-2xl gap-0.5 bg-slate-950/82 border-white/20 text-slate-300 data-[pressed=true]:bg-amber-500/32 data-[pressed=true]:border-amber-400 data-[pressed=true]:text-amber-200 data-[pressed=true]:shadow-[0_0_20px_rgba(245,158,11,0.38)]"
+          outerClassName="w-[66px] h-[66px] sm:w-[72px] sm:h-[72px] md:w-[76px] md:h-[76px]"
+          visualClassName="rounded-2xl gap-0.5 bg-slate-950/82 border-white/20 text-slate-300 data-[pressed=true]:bg-amber-500/32 data-[pressed=true]:border-amber-400 data-[pressed=true]:text-amber-200 data-[pressed=true]:shadow-[0_0_20px_rgba(245,158,11,0.38)]"
         >
           <Disc className="w-4 h-4 sm:w-5 sm:h-5 pointer-events-none" />
           <span className="text-[9px] sm:text-[10px] font-bold tracking-wider uppercase pointer-events-none">
@@ -398,7 +481,8 @@ const TouchControls = memo(function TouchControls({
           onChange={onTouchControlChange}
           registerReset={registerReset}
           ariaLabel="Brake or Reverse"
-          className={`w-[70px] h-[70px] sm:w-[78px] sm:h-[78px] md:w-[84px] md:h-[84px] rounded-2xl gap-0.5 ${
+          outerClassName="w-[82px] h-[82px] sm:w-[90px] sm:h-[90px] md:w-[96px] md:h-[96px]"
+          visualClassName={`rounded-2xl gap-0.5 ${
             isReversing
               ? 'bg-slate-950/84 border-sky-400/55 text-sky-300 data-[pressed=true]:bg-sky-500/32 data-[pressed=true]:border-sky-400 data-[pressed=true]:text-sky-100 data-[pressed=true]:shadow-[0_0_24px_rgba(56,189,248,0.4)]'
               : 'bg-slate-950/82 border-white/22 text-slate-100 data-[pressed=true]:bg-red-500/32 data-[pressed=true]:border-red-400 data-[pressed=true]:text-red-100 data-[pressed=true]:shadow-[0_0_24px_rgba(239,68,68,0.4)]'
@@ -416,7 +500,8 @@ const TouchControls = memo(function TouchControls({
           onChange={onTouchControlChange}
           registerReset={registerReset}
           ariaLabel="Accelerate"
-          className="w-[76px] h-[86px] sm:w-[84px] sm:h-[100px] md:w-[92px] md:h-[108px] rounded-2xl gap-1 bg-slate-950/84 border-amber-400/40 text-amber-300 data-[pressed=true]:bg-amber-500/38 data-[pressed=true]:border-amber-400 data-[pressed=true]:text-white data-[pressed=true]:shadow-[0_0_28px_rgba(245,158,11,0.48)]"
+          outerClassName="w-[88px] h-[98px] sm:w-[96px] sm:h-[112px] md:w-[104px] md:h-[120px]"
+          visualClassName="rounded-2xl gap-1 bg-slate-950/84 border-amber-400/40 text-amber-300 data-[pressed=true]:bg-amber-500/38 data-[pressed=true]:border-amber-400 data-[pressed=true]:text-white data-[pressed=true]:shadow-[0_0_28px_rgba(245,158,11,0.48)]"
         >
           <ChevronUp className="w-7 h-7 sm:w-8 sm:h-8 stroke-[2.6] pointer-events-none" />
           <span className="text-[10px] sm:text-[11px] font-bold tracking-widest uppercase pointer-events-none">

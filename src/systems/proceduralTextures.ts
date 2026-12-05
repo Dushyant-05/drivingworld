@@ -647,6 +647,9 @@ export interface FoliageTextureSet {
   broadleafCardMap: THREE.CanvasTexture;
   teaLeafCardMap: THREE.CanvasTexture;
   pineNeedleCardMap: THREE.CanvasTexture;
+  mountainFirCardMap: THREE.CanvasTexture;
+  rhododendronCardMap: THREE.CanvasTexture;
+  fernFrondMap: THREE.CanvasTexture;
   palmFrondMap: THREE.CanvasTexture;
   bambooLeafMap: THREE.CanvasTexture;
   grassTuftMap: THREE.CanvasTexture;
@@ -831,6 +834,145 @@ export function createFoliageTextureSet(maxAnisotropy = 4): FoliageTextureSet {
   pineNeedleCardMap.colorSpace = THREE.SRGBColorSpace;
   pineNeedleCardMap.anisotropy = maxAnisotropy;
 
+  // 2d. Eastern Himalayan Silver Fir / Deodar Cedar Layered Blue-Green Needle Bough Card
+  const firCanvas = document.createElement('canvas');
+  firCanvas.width = lSize;
+  firCanvas.height = lSize;
+  const firCtx = firCanvas.getContext('2d')!;
+  firCtx.clearRect(0, 0, lSize, lSize);
+  for (let b = 0; b < 68; b++) {
+    const cx = 74 + rand() * 364;
+    const cy = 74 + rand() * 364;
+    const baseAng = rand() * Math.PI * 2;
+    const isShadow = b < 28;
+    for (let n = 0; n < 18; n++) {
+      const ang = baseAng + (n - 8.5) * 0.14 + (rand() - 0.5) * 0.06;
+      const len = 30 + rand() * 38;
+      firCtx.strokeStyle = isShadow
+        ? rand() > 0.5
+          ? '#16342a'
+          : '#1e4235'
+        : rand() > 0.42
+          ? '#2c5e4b'
+          : '#437d63';
+      firCtx.lineWidth = 2.4 + rand() * 1.2;
+      firCtx.beginPath();
+      firCtx.moveTo(cx, cy);
+      firCtx.lineTo(cx + Math.cos(ang) * len, cy + Math.sin(ang) * len);
+      firCtx.stroke();
+    }
+  }
+  const mountainFirCardMap = new THREE.CanvasTexture(firCanvas);
+  mountainFirCardMap.colorSpace = THREE.SRGBColorSpace;
+  mountainFirCardMap.anisotropy = maxAnisotropy;
+
+  // 2e. Sikkim / Arunachal Flowering Rhododendron Leaf & Crimson Blossom Cluster Card
+  const rhCanvas = document.createElement('canvas');
+  rhCanvas.width = lSize;
+  rhCanvas.height = lSize;
+  const rhCtx = rhCanvas.getContext('2d')!;
+  rhCtx.clearRect(0, 0, lSize, lSize);
+  // Dark evergreen rhododendron rosettes
+  for (let pass = 0; pass < 2; pass++) {
+    const count = pass === 0 ? 155 : 135;
+    for (let i = 0; i < count; i++) {
+      const angle = rand() * Math.PI * 2;
+      const dist = pass === 0 ? Math.sqrt(rand()) * 155 : 28 + Math.sqrt(rand()) * 172;
+      const cx = lSize * 0.5 + Math.cos(angle) * dist;
+      const cy = lSize * 0.5 + Math.sin(angle) * dist;
+      const rot = angle + (rand() - 0.5) * 1.1;
+      const lw = 14 + rand() * 12;
+      const ll = 34 + rand() * 24;
+      rhCtx.save();
+      rhCtx.translate(cx, cy);
+      rhCtx.rotate(rot);
+      rhCtx.fillStyle =
+        pass === 0
+          ? rand() > 0.5
+            ? '#1f4421'
+            : '#295529'
+          : rand() > 0.5
+            ? '#386e31'
+            : '#4a853c';
+      rhCtx.beginPath();
+      rhCtx.moveTo(0, -ll * 0.5);
+      rhCtx.quadraticCurveTo(lw * 0.78, 0, 0, ll * 0.5);
+      rhCtx.quadraticCurveTo(-lw * 0.78, 0, 0, -ll * 0.5);
+      rhCtx.fill();
+      rhCtx.restore();
+    }
+  }
+  // Crimson, rose & ruby Himalayan rhododendron bell-blossom trusses
+  for (let tr = 0; tr < 18; tr++) {
+    const tAng = rand() * Math.PI * 2;
+    const tDist = 26 + Math.sqrt(rand()) * 158;
+    const tx = lSize * 0.5 + Math.cos(tAng) * tDist;
+    const ty = lSize * 0.5 + Math.sin(tAng) * tDist;
+    for (let p = 0; p < 7; p++) {
+      const pa = (p / 7) * Math.PI * 2 + rand() * 0.4;
+      const pr = 6 + rand() * 12;
+      const fx = tx + Math.cos(pa) * pr;
+      const fy = ty + Math.sin(pa) * pr;
+      const tone = rand();
+      rhCtx.fillStyle =
+        tone < 0.38 ? '#be123c' : tone < 0.74 ? '#e11d48' : '#fb7185';
+      rhCtx.beginPath();
+      rhCtx.arc(fx, fy, 7.5 + rand() * 4.5, 0, Math.PI * 2);
+      rhCtx.fill();
+    }
+    rhCtx.fillStyle = '#fef3c7';
+    rhCtx.beginPath();
+    rhCtx.arc(tx, ty, 3.2, 0, Math.PI * 2);
+    rhCtx.fill();
+  }
+  const rhododendronCardMap = new THREE.CanvasTexture(rhCanvas);
+  rhododendronCardMap.colorSpace = THREE.SRGBColorSpace;
+  rhododendronCardMap.anisotropy = maxAnisotropy;
+
+  // 2f. Himalayan Gully Fern Fronds (feathery arched divided fronds)
+  const fnCanvas = document.createElement('canvas');
+  fnCanvas.width = lSize;
+  fnCanvas.height = lSize;
+  const fnCtx = fnCanvas.getContext('2d')!;
+  fnCtx.clearRect(0, 0, lSize, lSize);
+  for (let f = 0; f < 11; f++) {
+    const baseX = 256 + (rand() - 0.5) * 44;
+    const tipAngle = -Math.PI * 0.5 + (f - 5) * 0.24 + (rand() - 0.5) * 0.08;
+    const length = 260 + rand() * 165;
+    const isDark = f < 4;
+    const stemSteps = 22;
+    for (let s = 2; s <= stemSteps; s++) {
+      const st = s / stemSteps;
+      const cx = baseX + Math.cos(tipAngle) * length * st;
+      const cy = lSize - 10 + Math.sin(tipAngle) * length * st + st * st * 36;
+      const pinnaLen = Math.sin(st * Math.PI * 0.92) * (36 - st * 14) + 6;
+      for (const side of [-1, 1]) {
+        const pAng = tipAngle + side * (Math.PI * 0.42);
+        fnCtx.fillStyle = isDark
+          ? rand() > 0.5
+            ? '#2b5922'
+            : '#376c2a'
+          : rand() > 0.45
+            ? '#4f8c33'
+            : '#74af46';
+        fnCtx.beginPath();
+        fnCtx.ellipse(
+          cx + Math.cos(pAng) * pinnaLen * 0.5,
+          cy + Math.sin(pAng) * pinnaLen * 0.5,
+          pinnaLen * 0.56,
+          4.8,
+          pAng,
+          0,
+          Math.PI * 2,
+        );
+        fnCtx.fill();
+      }
+    }
+  }
+  const fernFrondMap = new THREE.CanvasTexture(fnCanvas);
+  fernFrondMap.colorSpace = THREE.SRGBColorSpace;
+  fernFrondMap.anisotropy = maxAnisotropy;
+
   // 3. Pinnate Palm Frond (512x512 Areca & Coconut Palm Leaflets)
   const pSize = 512;
   const pCanvas = document.createElement('canvas');
@@ -987,6 +1129,9 @@ export function createFoliageTextureSet(maxAnisotropy = 4): FoliageTextureSet {
     broadleafCardMap,
     teaLeafCardMap,
     pineNeedleCardMap,
+    mountainFirCardMap,
+    rhododendronCardMap,
+    fernFrondMap,
     palmFrondMap,
     bambooLeafMap,
     grassTuftMap,
@@ -1481,6 +1626,57 @@ export function createSignTexture(kind: IndianSignKind): THREE.CanvasTexture {
       ctx.font = '700 22px sans-serif';
       ctx.fillText('NH-37 LINK  ↑', size / 2, 196);
     }
+  } else if (kind === 'pass-sikkim') {
+    ctx.fillStyle = '#065f46';
+    ctx.fillRect(0, 0, size, size);
+    ctx.strokeStyle = '#fde047';
+    ctx.lineWidth = 10;
+    ctx.strokeRect(10, 10, size - 20, size - 20);
+    ctx.fillStyle = '#fde047';
+    ctx.textAlign = 'center';
+    ctx.font = '800 30px sans-serif';
+    ctx.fillText('SELA RIDGE PASS', size / 2, 70);
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '800 36px sans-serif';
+    ctx.fillText('3,850 M', size / 2, 122);
+    ctx.fillStyle = '#dcfce7';
+    ctx.font = '700 21px sans-serif';
+    ctx.fillText('BRO · EASTERN HILLS', size / 2, 172);
+    ctx.fillText('USE LOW GEAR', size / 2, 208);
+  } else if (kind === 'monastery-sign') {
+    ctx.fillStyle = '#7f1d1d';
+    ctx.fillRect(0, 0, size, size);
+    ctx.strokeStyle = '#facc15';
+    ctx.lineWidth = 10;
+    ctx.strokeRect(10, 10, size - 20, size - 20);
+    ctx.fillStyle = '#fef3c7';
+    ctx.textAlign = 'center';
+    ctx.font = '800 32px sans-serif';
+    ctx.fillText('GOMPA', size / 2, 76);
+    ctx.fillStyle = '#facc15';
+    ctx.font = '800 30px sans-serif';
+    ctx.fillText('MONASTERY', size / 2, 124);
+    ctx.fillStyle = '#fde68a';
+    ctx.font = '700 22px sans-serif';
+    ctx.fillText('500 M AHEAD', size / 2, 174);
+    ctx.fillText('SILENCE ZONE', size / 2, 210);
+  } else if (kind === 'waterfall-warn') {
+    ctx.fillStyle = '#0f4c81';
+    ctx.fillRect(0, 0, size, size);
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 10;
+    ctx.strokeRect(10, 10, size - 20, size - 20);
+    ctx.fillStyle = '#e0f2fe';
+    ctx.textAlign = 'center';
+    ctx.font = '800 30px sans-serif';
+    ctx.fillText('SCENIC', size / 2, 74);
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '800 32px sans-serif';
+    ctx.fillText('WATERFALL', size / 2, 122);
+    ctx.fillStyle = '#fde047';
+    ctx.font = '700 21px sans-serif';
+    ctx.fillText('WET ROAD AHEAD', size / 2, 174);
+    ctx.fillText('DRIVE SLOW', size / 2, 210);
   } else {
     ctx.fillStyle = '#f59e0b';
     ctx.fillRect(0, 0, size, size);

@@ -128,6 +128,14 @@ export function useControls({
       clearTouchControls();
     };
 
+    const handleContextMenu = (e: MouseEvent) => {
+      if (enabledRef.current) {
+        e.preventDefault();
+        return;
+      }
+      clearAllInputs();
+    };
+
     const handleVisibility = () => {
       if (document.hidden) clearAllInputs();
     };
@@ -135,7 +143,7 @@ export function useControls({
     window.addEventListener('keydown', handleKeyDown);
     window.addEventListener('keyup', handleKeyUp);
     window.addEventListener('blur', clearAllInputs);
-    window.addEventListener('contextmenu', clearAllInputs);
+    window.addEventListener('contextmenu', handleContextMenu);
     window.addEventListener('orientationchange', clearAllInputs);
     document.addEventListener('visibilitychange', handleVisibility);
 
@@ -143,7 +151,7 @@ export function useControls({
       window.removeEventListener('keydown', handleKeyDown);
       window.removeEventListener('keyup', handleKeyUp);
       window.removeEventListener('blur', clearAllInputs);
-      window.removeEventListener('contextmenu', clearAllInputs);
+      window.removeEventListener('contextmenu', handleContextMenu);
       window.removeEventListener('orientationchange', clearAllInputs);
       document.removeEventListener('visibilitychange', handleVisibility);
     };

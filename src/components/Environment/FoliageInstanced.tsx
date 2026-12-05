@@ -617,6 +617,122 @@ function buildHillPineGeos() {
   };
 }
 
+function buildMountainFirGeos() {
+  const trunk = createTaperedBranch(
+    [
+      new THREE.Vector3(0, -0.1, 0),
+      new THREE.Vector3(0.03, 3.6, -0.02),
+      new THREE.Vector3(-0.02, 7.6, 0.02),
+      new THREE.Vector3(0.0, 11.4, 0.0),
+    ],
+    0.34,
+    0.04,
+    9,
+    6,
+  );
+
+  // Tall slender Sikkim/Arunachal Silver Fir & Deodar tiered spire boughs
+  const tiers = [
+    { y: 2.8, r: 1.7, size: 3.1 },
+    { y: 4.3, r: 1.48, size: 2.85 },
+    { y: 5.8, r: 1.22, size: 2.55 },
+    { y: 7.3, r: 0.94, size: 2.25 },
+    { y: 8.8, r: 0.64, size: 1.85 },
+    { y: 10.2, r: 0.34, size: 1.45 },
+  ];
+  const clusters: { x: number; y: number; z: number; size: number }[] = [];
+  for (let t = 0; t < tiers.length; t++) {
+    const tier = tiers[t];
+    clusters.push({ x: 0, y: tier.y + 0.3, z: 0, size: tier.size });
+    const count = t < 3 ? 4 : 3;
+    for (let k = 0; k < count; k++) {
+      const ang = (k / count) * Math.PI * 2 + t * 0.85;
+      clusters.push({
+        x: Math.cos(ang) * tier.r,
+        y: tier.y,
+        z: Math.sin(ang) * tier.r,
+        size: tier.size * 0.76,
+      });
+    }
+  }
+  const leaves = createLeafCardCluster(clusters, [0, 6.8, 0]);
+
+  return {
+    trunk,
+    leaves,
+    farCanopy: createFarCanopyLODGeo(6.9, 4.6, 8.6),
+  };
+}
+
+function buildRhododendronGeos() {
+  // Gnarled multi-stemmed Himalayan hill rhododendron trunk & twisting limbs
+  const trunkParts: THREE.BufferGeometry[] = [
+    createTaperedBranch(
+      [
+        new THREE.Vector3(0, -0.1, 0),
+        new THREE.Vector3(0.12, 0.95, 0.06),
+        new THREE.Vector3(-0.08, 2.0, -0.05),
+        new THREE.Vector3(0.05, 3.05, 0.02),
+      ],
+      0.30,
+      0.13,
+      7,
+      6,
+    ),
+    createTaperedBranch(
+      [
+        new THREE.Vector3(0.04, 1.8, 0.02),
+        new THREE.Vector3(-0.85, 2.65, 0.45),
+        new THREE.Vector3(-1.45, 3.45, 0.72),
+      ],
+      0.13,
+      0.045,
+      5,
+      5,
+    ),
+    createTaperedBranch(
+      [
+        new THREE.Vector3(0.04, 1.95, 0.0),
+        new THREE.Vector3(0.92, 2.75, -0.42),
+        new THREE.Vector3(1.52, 3.55, -0.68),
+      ],
+      0.13,
+      0.045,
+      5,
+      5,
+    ),
+    createTaperedBranch(
+      [
+        new THREE.Vector3(-0.02, 2.2, -0.02),
+        new THREE.Vector3(0.24, 3.05, 0.88),
+        new THREE.Vector3(0.45, 3.7, 1.38),
+      ],
+      0.11,
+      0.04,
+      5,
+      5,
+    ),
+  ];
+
+  const leaves = createLeafCardCluster(
+    [
+      { x: 0, y: 3.95, z: 0, size: 3.65 },
+      { x: -1.45, y: 3.55, z: 0.72, size: 2.95 },
+      { x: 1.5, y: 3.65, z: -0.65, size: 2.95 },
+      { x: 0.45, y: 3.75, z: 1.35, size: 2.75 },
+      { x: -0.5, y: 3.85, z: -1.25, size: 2.75 },
+      { x: 0.05, y: 4.95, z: 0.05, size: 2.65 },
+    ],
+    [0, 3.9, 0],
+  );
+
+  return {
+    trunk: mergeGeometriesWithUV(trunkParts),
+    leaves,
+    farCanopy: createFarCanopyLODGeo(3.95, 5.4, 4.1),
+  };
+}
+
 function buildBambooGeos() {
   const stalkParts: THREE.BufferGeometry[] = [];
   const leafParts: THREE.BufferGeometry[] = [];
@@ -759,6 +875,26 @@ function buildRoadsideShrubGeo(): THREE.BufferGeometry {
   );
 }
 
+function buildHillFernGeo(): THREE.BufferGeometry {
+  const p1 = new THREE.PlaneGeometry(1.75, 1.32);
+  p1.rotateX(-0.18);
+  p1.translate(0, 0.58, 0);
+  const p2 = new THREE.PlaneGeometry(1.75, 1.32);
+  p2.rotateY(Math.PI * 0.35);
+  p2.rotateX(0.16);
+  p2.translate(0, 0.58, 0);
+  const p3 = new THREE.PlaneGeometry(1.75, 1.32);
+  p3.rotateY(Math.PI * 0.7);
+  p3.rotateZ(0.14);
+  p3.translate(0, 0.56, 0);
+  const merged = mergeGeometriesWithUV([p1, p2, p3]);
+  applySphericalNormals(merged, 0, 0.28, 0);
+  p1.dispose();
+  p2.dispose();
+  p3.dispose();
+  return merged;
+}
+
 function buildReedClumpGeo(): THREE.BufferGeometry {
   const p1 = new THREE.PlaneGeometry(1.35, 1.75);
   p1.translate(0, 0.84, 0);
@@ -831,17 +967,20 @@ function applyFoliageShader(
          vCanopyHeight = clamp(position.y / ${canopyTop.toFixed(2)}, 0.0, 1.0);
          #ifdef USE_INSTANCING
            vec4 instOrigin = instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0);
-           float swayPhase = instOrigin.x * 0.042 + instOrigin.z * 0.036 + position.x * 0.35 + uWindTime * 1.65;
-           float gustWave = 0.72 + 0.42 * sin(instOrigin.x * 0.011 - instOrigin.z * 0.008 + uWindTime * 0.58);
+           float instanceSeed = fract(sin(instOrigin.x * 12.9898 + instOrigin.z * 78.233) * 43758.5453);
+           float swayPhase = instOrigin.x * 0.054 + instOrigin.z * 0.047 + position.x * 0.42 + uWindTime * (1.45 + instanceSeed * 0.55);
+           float gustWave = 0.65 + 0.55 * sin(instOrigin.x * 0.008 - instOrigin.z * 0.006 + uWindTime * 0.48 + instanceSeed * 3.14);
+           float microVortex = sin(uWindTime * 2.3 + instOrigin.x * 0.18) * cos(uWindTime * 1.7 + instOrigin.z * 0.18) * 0.18;
          #else
            float swayPhase = position.x * 0.5 + position.z * 0.5 + uWindTime * 1.65;
            float gustWave = 0.85 + 0.3 * sin(uWindTime * 0.58);
+           float microVortex = 0.0;
          #endif
          float heightWeight = clamp(position.y * ${heightScale.toFixed(3)}, 0.0, 1.0);
-         float swayAmt = heightWeight * heightWeight * ${swayScale.toFixed(3)} * gustWave;
-         float leafFlutter = sin(swayPhase * 2.4 + position.y * 1.7) * 0.22 * swayAmt;
+         float swayAmt = heightWeight * heightWeight * ${swayScale.toFixed(3)} * (gustWave + microVortex);
+         float leafFlutter = sin(swayPhase * 2.8 + position.y * 1.9) * 0.28 * swayAmt;
          transformed.x += sin(swayPhase) * swayAmt + leafFlutter;
-         transformed.z += cos(swayPhase * 0.73) * swayAmt * 0.75 + leafFlutter * 0.6;`,
+         transformed.z += cos(swayPhase * 0.78) * swayAmt * 0.78 + leafFlutter * 0.65;`,
       )
       .replace(
         '#include <project_vertex>',
@@ -939,6 +1078,13 @@ export default function FoliageInstanced({
   const pineTrunkRef = useRef<THREE.InstancedMesh>(null);
   const pineCanopyRef = useRef<THREE.InstancedMesh>(null);
   const pineFarRef = useRef<THREE.InstancedMesh>(null);
+  const firTrunkRef = useRef<THREE.InstancedMesh>(null);
+  const firCanopyRef = useRef<THREE.InstancedMesh>(null);
+  const firFarRef = useRef<THREE.InstancedMesh>(null);
+  const rhodoTrunkRef = useRef<THREE.InstancedMesh>(null);
+  const rhodoCanopyRef = useRef<THREE.InstancedMesh>(null);
+  const rhodoFarRef = useRef<THREE.InstancedMesh>(null);
+  const fernRef = useRef<THREE.InstancedMesh>(null);
   const shrubRef = useRef<THREE.InstancedMesh>(null);
   const reedRef = useRef<THREE.InstancedMesh>(null);
   const grassRef = useRef<THREE.InstancedMesh>(null);
@@ -966,6 +1112,9 @@ export default function FoliageInstanced({
       jungleCanopy: buildSpatialFloraIndex(worldProps.jungleCanopyTrees),
       hillTree: buildSpatialFloraIndex(worldProps.hillTrees),
       hillPine: buildSpatialFloraIndex(worldProps.hillPineTrees),
+      mountainFir: buildSpatialFloraIndex(worldProps.mountainFirTrees),
+      rhododendron: buildSpatialFloraIndex(worldProps.rhododendronTrees),
+      hillFern: buildSpatialFloraIndex(worldProps.hillFerns),
       shrub: buildSpatialFloraIndex(worldProps.roadsideShrubs),
       reed: buildSpatialFloraIndex(worldProps.reedClumps),
       grass: buildSpatialFloraIndex(worldProps.grassTufts),
@@ -1107,6 +1256,34 @@ export default function FoliageInstanced({
     });
     applyFoliageShader(pineCanopy, uniform, 0.2, 0.12, 9.6, 0.22);
 
+    const firTrunk = new THREE.MeshStandardMaterial({
+      map: tSet.barkMap,
+      normalMap: tSet.barkNormal,
+      color: '#45352b',
+      roughness: 0.94,
+    });
+    const firCanopy = new THREE.MeshStandardMaterial({
+      map: tSet.mountainFirCardMap,
+      alphaTest: 0.34,
+      roughness: 0.86,
+      side: THREE.DoubleSide,
+    });
+    applyFoliageShader(firCanopy, uniform, 0.18, 0.11, 11.4, 0.22);
+
+    const rhodoTrunk = new THREE.MeshStandardMaterial({
+      map: tSet.barkMap,
+      normalMap: tSet.barkNormal,
+      color: '#5a4332',
+      roughness: 0.94,
+    });
+    const rhodoCanopy = new THREE.MeshStandardMaterial({
+      map: tSet.rhododendronCardMap,
+      alphaTest: 0.34,
+      roughness: 0.82,
+      side: THREE.DoubleSide,
+    });
+    applyFoliageShader(rhodoCanopy, uniform, 0.2, 0.16, 5.2, 0.32);
+
     // Lightweight distant canopy LOD materials (no vertex wind shader, zero shadow cost)
     const farBroadleafMat = new THREE.MeshStandardMaterial({
       map: tSet.broadleafCardMap,
@@ -1120,6 +1297,26 @@ export default function FoliageInstanced({
       roughness: 0.92,
       side: THREE.DoubleSide,
     });
+    const farFirMat = new THREE.MeshStandardMaterial({
+      map: tSet.mountainFirCardMap,
+      alphaTest: 0.3,
+      roughness: 0.92,
+      side: THREE.DoubleSide,
+    });
+    const farRhodoMat = new THREE.MeshStandardMaterial({
+      map: tSet.rhododendronCardMap,
+      alphaTest: 0.3,
+      roughness: 0.88,
+      side: THREE.DoubleSide,
+    });
+
+    const hillFern = new THREE.MeshStandardMaterial({
+      map: tSet.fernFrondMap,
+      alphaTest: 0.34,
+      roughness: 0.84,
+      side: THREE.DoubleSide,
+    });
+    applyFoliageShader(hillFern, uniform, 0.16, 0.78, 1.32, 0.34);
 
     const shrub = new THREE.MeshStandardMaterial({
       map: tSet.broadleafCardMap,
@@ -1165,6 +1362,9 @@ export default function FoliageInstanced({
         jungleCanopy: buildJungleCanopyGeos(),
         hillTree: buildHillTreeGeos(),
         hillPine: buildHillPineGeos(),
+        mountainFir: buildMountainFirGeos(),
+        rhododendron: buildRhododendronGeos(),
+        hillFern: buildHillFernGeo(),
         shrub: buildRoadsideShrubGeo(),
         reed: buildReedClumpGeo(),
         grass: buildGrassTuftGeo(),
@@ -1191,8 +1391,15 @@ export default function FoliageInstanced({
         hillCanopy,
         pineTrunk,
         pineCanopy,
+        firTrunk,
+        firCanopy,
+        rhodoTrunk,
+        rhodoCanopy,
         farBroadleafMat,
         farPineMat,
+        farFirMat,
+        farRhodoMat,
+        hillFern,
         shrub,
         reed,
         grass,
@@ -1552,6 +1759,66 @@ export default function FoliageInstanced({
               null,
             );
             break;
+          case 18:
+            updateInstancedRange(
+              spatial.mountainFir,
+              px,
+              pz,
+              0,
+              nearTreeDist,
+              treeDensity,
+              firTrunkRef.current,
+              firCanopyRef.current,
+            );
+            break;
+          case 19:
+            updateInstancedRange(
+              spatial.mountainFir,
+              px,
+              pz,
+              nearTreeDist,
+              farTreeDist,
+              treeDensity,
+              firFarRef.current,
+              null,
+            );
+            break;
+          case 20:
+            updateInstancedRange(
+              spatial.rhododendron,
+              px,
+              pz,
+              0,
+              nearTreeDist,
+              treeDensity,
+              rhodoTrunkRef.current,
+              rhodoCanopyRef.current,
+            );
+            break;
+          case 21:
+            updateInstancedRange(
+              spatial.rhododendron,
+              px,
+              pz,
+              nearTreeDist,
+              farTreeDist,
+              treeDensity,
+              rhodoFarRef.current,
+              null,
+            );
+            break;
+          case 22:
+            updateInstancedRange(
+              spatial.hillFern,
+              px,
+              pz,
+              0,
+              shrubDist,
+              detailDensity,
+              fernRef.current,
+              null,
+            );
+            break;
         }
       },
     [spatial],
@@ -1559,7 +1826,7 @@ export default function FoliageInstanced({
 
   const syncDistanceLOD = useMemo(
     () => (px: number, pz: number, quality: GraphicsQuality, mobile: boolean) => {
-      for (let t = 0; t < 18; t++) {
+      for (let t = 0; t < 23; t++) {
         runLodTask(t, px, pz, quality, mobile);
       }
       pendingLodQueueRef.current = null;
@@ -1597,7 +1864,7 @@ export default function FoliageInstanced({
       } else if (Math.hypot(px - prev.x, pz - prev.z) >= UPDATE_STEP_METERS) {
         lastSyncPosRef.current = { x: px, z: pz, quality: graphicsQuality, isMobile };
         pendingLodQueueRef.current = {
-          tasks: [0, 1, 2, 3, 4, 15, 16, 17, 10, 11, 12, 13, 14, 5, 6, 7, 8, 9],
+          tasks: [0, 1, 2, 3, 4, 18, 20, 15, 22, 16, 17, 10, 11, 12, 13, 14, 5, 6, 7, 8, 9, 19, 21],
           px,
           pz,
           quality: graphicsQuality,
@@ -1645,6 +1912,13 @@ export default function FoliageInstanced({
       geos.hillPine.trunk.dispose();
       geos.hillPine.leaves.dispose();
       geos.hillPine.farCanopy.dispose();
+      geos.mountainFir.trunk.dispose();
+      geos.mountainFir.leaves.dispose();
+      geos.mountainFir.farCanopy.dispose();
+      geos.rhododendron.trunk.dispose();
+      geos.rhododendron.leaves.dispose();
+      geos.rhododendron.farCanopy.dispose();
+      geos.hillFern.dispose();
       geos.shrub.dispose();
       geos.reed.dispose();
       geos.grass.dispose();
@@ -1654,6 +1928,9 @@ export default function FoliageInstanced({
       tex.broadleafCardMap.dispose();
       tex.teaLeafCardMap.dispose();
       tex.pineNeedleCardMap.dispose();
+      tex.mountainFirCardMap.dispose();
+      tex.rhododendronCardMap.dispose();
+      tex.fernFrondMap.dispose();
       tex.palmFrondMap.dispose();
       tex.bambooLeafMap.dispose();
       tex.grassTuftMap.dispose();
@@ -1877,7 +2154,65 @@ export default function FoliageInstanced({
         </>
       )}
 
-      {/* Roadside Wild Ferns, Undergrowth & Shrubs */}
+      {/* Eastern Himalayan Silver Fir / Deodar Cedar (Near + Far LOD) */}
+      {worldProps.mountainFirTrees.length > 0 && (
+        <>
+          <instancedMesh
+            ref={firTrunkRef}
+            args={[geos.mountainFir.trunk, mats.firTrunk, worldProps.mountainFirTrees.length]}
+            castShadow={castTrunkShadows}
+            frustumCulled={false}
+          />
+          <instancedMesh
+            ref={firCanopyRef}
+            args={[geos.mountainFir.leaves, mats.firCanopy, worldProps.mountainFirTrees.length]}
+            castShadow={castLeafShadows}
+            receiveShadow
+            frustumCulled={false}
+          />
+          <instancedMesh
+            ref={firFarRef}
+            args={[geos.mountainFir.farCanopy, mats.farFirMat, worldProps.mountainFirTrees.length]}
+            frustumCulled={false}
+          />
+        </>
+      )}
+
+      {/* Sikkim & Arunachal Flowering Rhododendron Groves (Near + Far LOD) */}
+      {worldProps.rhododendronTrees.length > 0 && (
+        <>
+          <instancedMesh
+            ref={rhodoTrunkRef}
+            args={[geos.rhododendron.trunk, mats.rhodoTrunk, worldProps.rhododendronTrees.length]}
+            castShadow={castTrunkShadows}
+            frustumCulled={false}
+          />
+          <instancedMesh
+            ref={rhodoCanopyRef}
+            args={[geos.rhododendron.leaves, mats.rhodoCanopy, worldProps.rhododendronTrees.length]}
+            castShadow={castLeafShadows}
+            receiveShadow
+            frustumCulled={false}
+          />
+          <instancedMesh
+            ref={rhodoFarRef}
+            args={[geos.rhododendron.farCanopy, mats.farRhodoMat, worldProps.rhododendronTrees.length]}
+            frustumCulled={false}
+          />
+        </>
+      )}
+
+      {/* Himalayan Gully Ferns & Moisture-Loving Understory */}
+      {worldProps.hillFerns.length > 0 && (
+        <instancedMesh
+          ref={fernRef}
+          args={[geos.hillFern, mats.hillFern, worldProps.hillFerns.length]}
+          receiveShadow={!isMobile}
+          frustumCulled={false}
+        />
+      )}
+
+      {/* Roadside Wild Undergrowth & Shrubs */}
       {worldProps.roadsideShrubs.length > 0 && (
         <instancedMesh
           ref={shrubRef}

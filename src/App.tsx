@@ -139,7 +139,7 @@ export default function App() {
   }, [audioSystem]);
 
   const handleToggleCamera = useCallback(() => {
-    setCameraMode((prev) => (prev === 'chase' ? 'hood' : 'chase'));
+    setCameraMode((prev) => (prev === 'chase' ? 'driver' : 'chase'));
   }, []);
 
   const handleResetVehicle = useCallback(() => {

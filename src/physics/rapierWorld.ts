@@ -4,7 +4,9 @@ import {
   buildRoadVergeGeometry,
   getWorldPropsData,
 } from '@/src/world/worldData';
+import { createDirtTrailQueryResult, getDirtTrailNetwork } from '@/src/world/dirtTrails';
 import { createRoadQueryResult, roadSpline } from '@/src/world/roadSpline';
+import { getBaseLandscapeHeight } from '@/src/world/terrainMath';
 import {
   WORLD_BOUNDS,
   buildGuardrailColliderData,
@@ -288,7 +290,7 @@ export async function createPhysicsWorld(
     world.createCollider(desc);
   };
 
-  // 1. Tree trunks & bamboo clumps near drivable corridor (roadDist < 60m)
+  // 1. Tree trunks & bamboo clumps near paved roads, dirt trails & accessible off-road foothills
   const treeGroups: { items: { position: [number, number, number]; scale: number }[]; baseR: number }[] = [
     { items: worldProps.broadleafTrees, baseR: 0.42 },
     { items: worldProps.jungleCanopyTrees, baseR: 0.48 },
@@ -300,10 +302,14 @@ export async function createPhysicsWorld(
     { items: worldProps.bambooClumps, baseR: 0.40 },
   ];
   const rqScratch = createRoadQueryResult();
+  const dirtTrails = getDirtTrailNetwork(getBaseLandscapeHeight);
+  const tqScratch = createDirtTrailQueryResult();
+
   for (const grp of treeGroups) {
     for (const item of grp.items) {
       const rq = roadSpline.queryXZInto(item.position[0], item.position[2], rqScratch);
-      if (rq.distance > rq.halfWidth + 60) continue;
+      const tq = dirtTrails.queryXZInto(item.position[0], item.position[2], tqScratch);
+      if (rq.distance > rq.halfWidth + 135 && tq.distance > 42) continue;
       addCylinderCollider(
         item.position[0],
         item.position[1],
@@ -315,10 +321,11 @@ export async function createPhysicsWorld(
     }
   }
 
-  // 2. Granite boulders near drivable corridor (vertical-walled cylinder so car never launches up a ramp face)
+  // 2. Granite boulders near drivable roads, dirt trails & accessible mountain slopes
   for (const rock of worldProps.rocks) {
     const rq = roadSpline.queryXZInto(rock.position[0], rock.position[2], rqScratch);
-    if (rq.distance > rq.halfWidth + 85) continue;
+    const tq = dirtTrails.queryXZInto(rock.position[0], rock.position[2], tqScratch);
+    if (rq.distance > rq.halfWidth + 145 && tq.distance > 48) continue;
     const rad = Math.max(0.5, (rock.scale[0] + rock.scale[2]) * 0.42);
     const halfH = Math.max(1.2, rock.scale[1] * 0.95);
     addCylinderCollider(rock.position[0], rock.position[1], rock.position[2], halfH, rad, 0.38);
@@ -459,6 +466,16 @@ export async function createPhysicsWorld(
       addCylinderCollider(p[0], p[1] - pier.height * 0.5, p[2], pier.height * 0.5, 0.65, 0.28);
     }
   }
+
+  // 7. Outer Valley Basin Perimeter Containment Walls (prevents falling off 3.2km terrain edge)
+  const edgeInset = 24;
+  const halfWorld = WORLD_BOUNDS.size * 0.5;
+  const centerX = (WORLD_BOUNDS.minX + WORLD_BOUNDS.maxX) * 0.5;
+  const centerZ = (WORLD_BOUNDS.minZ + WORLD_BOUNDS.maxZ) * 0.5;
+  addBoxCollider(WORLD_BOUNDS.minX + edgeInset, 80, centerZ, 2, 160, halfWorld, 0, 0.12);
+  addBoxCollider(WORLD_BOUNDS.maxX - edgeInset, 80, centerZ, 2, 160, halfWorld, 0, 0.12);
+  addBoxCollider(centerX, 80, WORLD_BOUNDS.minZ + edgeInset, halfWorld, 160, 2, 0, 0.12);
+  addBoxCollider(centerX, 80, WORLD_BOUNDS.maxZ - edgeInset, halfWorld, 160, 2, 0, 0.12);
 
   // Populate Rapier query pipeline immediately so frame-0 wheel raycasts never miss
   world.step();

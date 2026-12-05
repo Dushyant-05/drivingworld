@@ -689,14 +689,14 @@ export default function SettingsModal({
               <div className="divide-y divide-white/[0.07]">
                 <SettingRow
                   title="Camera Perspective"
-                  description="Switch between third-person chase camera and front bonnet view."
+                  description="Switch between third-person chase camera and first-person driver cockpit view."
                 >
                   <SegmentedOption<CameraMode>
                     value={cameraMode}
                     onSelect={onCameraModeChange}
                     options={[
                       { value: 'chase', label: 'Chase' },
-                      { value: 'hood', label: 'Hood' },
+                      { value: 'driver', label: 'Driver' },
                     ]}
                   />
                 </SettingRow>

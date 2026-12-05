@@ -25,6 +25,12 @@ const _desiredLook = new THREE.Vector3();
 const _horizForward = new THREE.Vector3();
 const _velDir = new THREE.Vector3();
 const _chaseDir = new THREE.Vector3();
+const _driverForward = new THREE.Vector3();
+const _driverRight = new THREE.Vector3();
+const _driverUp = new THREE.Vector3();
+const _worldUp = new THREE.Vector3(0, 1, 0);
+
+const EQ_SUSP_OFFSET = -0.135;
 
 export default function CameraRig({
   telemetryRef,
@@ -39,7 +45,11 @@ export default function CameraRig({
   const currentLookRef = useRef(new THREE.Vector3(0, 12.6, 0));
   const smoothedDirRef = useRef(new THREE.Vector3(0, 0, -1));
   const smoothedCamYRef = useRef(14.6);
-  const smoothedHoodYRef = useRef(13.58);
+  const smoothedDriverQuatRef = useRef(new THREE.Quaternion());
+  const smoothedDriverHeaveRef = useRef(0);
+  const smoothedDriverSwayRef = useRef(0);
+  const smoothedDriverSurgeRef = useRef(0);
+  const smoothedDriverSteerLookRef = useRef(0);
   const smoothedCamGRef = useRef(0);
   const smoothedTurnLeadRef = useRef(0);
   const smoothedImpactRef = useRef(0);
@@ -71,7 +81,7 @@ export default function CameraRig({
 
     const perspCam = state.camera as THREE.PerspectiveCamera;
 
-    // Reset smooth chase heading cleanly when switching modes or resetting far away
+    // Reset smooth chase/driver heading cleanly when switching modes or resetting far away
     const distJump = _carPos.distanceTo(prevCarPosRef.current);
     if (
       prevGameModeRef.current !== gameMode ||
@@ -83,7 +93,11 @@ export default function CameraRig({
         smoothedDirRef.current.copy(_horizForward);
       }
       smoothedCamYRef.current = _carPos.y + 2.15;
-      smoothedHoodYRef.current = _carPos.y + 1.10;
+      smoothedDriverQuatRef.current.copy(_carQuat);
+      smoothedDriverHeaveRef.current = 0;
+      smoothedDriverSwayRef.current = 0;
+      smoothedDriverSurgeRef.current = 0;
+      smoothedDriverSteerLookRef.current = 0;
       smoothedCamGRef.current = 0;
       smoothedTurnLeadRef.current = 0;
       smoothedImpactRef.current = 0;
@@ -93,7 +107,6 @@ export default function CameraRig({
     }
 
     if (gameMode === 'menu') {
-      // Cinematic slow mountain-overlook orbit framing the car on the right side
       menuAngleRef.current += dt * 0.14;
       const orbitDist = 6.2;
       const a = menuAngleRef.current;
@@ -129,6 +142,7 @@ export default function CameraRig({
         currentLookRef.current.z = THREE.MathUtils.damp(currentLookRef.current.z, _desiredLook.z, 4.0, dt);
       }
 
+      perspCam.up.copy(_worldUp);
       perspCam.position.copy(currentPosRef.current);
       perspCam.lookAt(currentLookRef.current);
 
@@ -141,9 +155,9 @@ export default function CameraRig({
       return;
     }
 
-    const speedRatio = THREE.MathUtils.clamp(tel.speedKmh / 240, 0, 1);
+    const speedRatio = THREE.MathUtils.clamp(tel.speedKmh / 140, 0, 1);
 
-    // Restrained damped-sinusoid impact shake + collision heading composure guard
+    // Restrained damped-sinusoid impact response + collision composure guard
     if (tel.impactIntensity > 0.16) {
       impactGuardTimerRef.current = Math.max(impactGuardTimerRef.current, 0.26);
     } else {
@@ -158,38 +172,81 @@ export default function CameraRig({
     );
     impactShakePhaseRef.current += dt * 42;
 
-    if (cameraMode === 'hood') {
-      // Hood Camera: stable bonnet view with gentle vertical shock absorption & speed FOV
-      const shakeAmp = smoothedImpactRef.current * 0.025;
+    if (cameraMode === 'driver') {
+      // First-Person RHD Driver-Eye Camera (frames steering wheel, gauges, bonnet edge & road ahead)
+      // Smoothly follow chassis orientation so high-frequency suspension chatter never vibrates the horizon
+      const rotAlpha = 1 - Math.exp(-16.0 * dt);
+      smoothedDriverQuatRef.current.slerp(_carQuat, rotAlpha);
+
+      _driverForward.set(0, 0, -1).applyQuaternion(smoothedDriverQuatRef.current).normalize();
+      _driverRight.set(1, 0, 0).applyQuaternion(smoothedDriverQuatRef.current).normalize();
+      _driverUp
+        .set(0, 1, 0)
+        .applyQuaternion(smoothedDriverQuatRef.current)
+        .lerp(_worldUp, 0.16)
+        .normalize();
+
+      // Subtle damped vertical suspension compliance + gentle G-force head lean
+      let avgSuspDelta = 0;
+      for (let i = 0; i < 4; i++) {
+        avgSuspDelta += tel.wheels[i].suspensionOffset - EQ_SUSP_OFFSET;
+      }
+      avgSuspDelta *= 0.25;
+
+      const targetHeave = THREE.MathUtils.clamp(avgSuspDelta * 0.24, -0.024, 0.024);
+      const targetSway = THREE.MathUtils.clamp(-tel.lateralG * 0.016, -0.022, 0.022);
+      const targetSurge = THREE.MathUtils.clamp(tel.longitudinalG * 0.016, -0.02, 0.02);
+      const targetSteerLook = tel.steering * (0.024 + speedRatio * 0.022);
+
+      smoothedDriverHeaveRef.current = THREE.MathUtils.damp(
+        smoothedDriverHeaveRef.current,
+        targetHeave,
+        10.0,
+        dt,
+      );
+      smoothedDriverSwayRef.current = THREE.MathUtils.damp(
+        smoothedDriverSwayRef.current,
+        targetSway,
+        7.5,
+        dt,
+      );
+      smoothedDriverSurgeRef.current = THREE.MathUtils.damp(
+        smoothedDriverSurgeRef.current,
+        targetSurge,
+        8.5,
+        dt,
+      );
+      smoothedDriverSteerLookRef.current = THREE.MathUtils.damp(
+        smoothedDriverSteerLookRef.current,
+        targetSteerLook,
+        6.5 * sensitivity,
+        dt,
+      );
+
+      const shakeAmp = smoothedImpactRef.current * 0.014;
       const shakeX = Math.sin(impactShakePhaseRef.current) * shakeAmp;
       const shakeY = Math.cos(impactShakePhaseRef.current * 1.25) * shakeAmp * 0.7;
 
+      // Exact RHD driver eye coordinates in Jeep frame: x=+0.35, y=1.20, z=+0.35 (-0.35 * forward)
       _desiredPos
         .copy(_carPos)
-        .addScaledVector(_forward, 0.48)
-        .addScaledVector(_up, 1.10);
+        .addScaledVector(_right, 0.35 + smoothedDriverSwayRef.current + shakeX)
+        .addScaledVector(_up, 1.20 + smoothedDriverHeaveRef.current + shakeY)
+        .addScaledVector(_forward, -0.35 + smoothedDriverSurgeRef.current);
 
-      smoothedHoodYRef.current = THREE.MathUtils.damp(
-        smoothedHoodYRef.current,
-        _desiredPos.y,
-        18.0,
-        dt,
-      );
-      _desiredPos.y = smoothedHoodYRef.current + shakeY;
-      _desiredPos.addScaledVector(_right, shakeX);
-
+      // Look forward with -8.0 deg downward pitch so road horizon, bonnet crest, gauges & wheel align naturally
       _desiredLook
-        .copy(_carPos)
-        .addScaledVector(_forward, 20.0)
-        .addScaledVector(_up, 0.72 + shakeY * 0.5);
+        .copy(_desiredPos)
+        .addScaledVector(_driverForward, 22.0)
+        .addScaledVector(_driverUp, -3.10)
+        .addScaledVector(_driverRight, -smoothedDriverSteerLookRef.current * 18.0);
 
-      currentPosRef.current.copy(_desiredPos);
-      currentLookRef.current.lerp(_desiredLook, 1 - Math.exp(-24 * dt));
+      perspCam.up.copy(_driverUp);
+      perspCam.position.copy(_desiredPos);
+      perspCam.lookAt(_desiredLook);
 
-      perspCam.position.copy(currentPosRef.current);
-      perspCam.lookAt(currentLookRef.current);
-
-      const targetFov = 62 + speedRatio * 10 + tel.throttle * 1.4;
+      // Natural ~62 deg automotive FOV without wide-angle edge distortion
+      const targetFov = 61.5 + speedRatio * 4.5 + tel.throttle * 0.8;
       currentFovRef.current = THREE.MathUtils.damp(currentFovRef.current, targetFov, 5.5, dt);
       if (Math.abs(perspCam.fov - currentFovRef.current) > 0.04) {
         perspCam.fov = currentFovRef.current;
@@ -199,7 +256,7 @@ export default function CameraRig({
       return;
     }
 
-    // Third-person Forza-style Chase Camera:
+    // Third-person Chase Camera:
     // Blend car heading with actual physics velocity vector during drifts for zero-jitter tracking
     _horizForward.set(_forward.x, 0, _forward.z);
     if (_horizForward.lengthSq() > 0.0001) {
@@ -303,11 +360,12 @@ export default function CameraRig({
     currentLookRef.current.y = THREE.MathUtils.damp(currentLookRef.current.y, _desiredLook.y, lookLambda * 0.52, dt);
     currentLookRef.current.z = THREE.MathUtils.damp(currentLookRef.current.z, _desiredLook.z, lookLambda, dt);
 
+    perspCam.up.copy(_worldUp);
     perspCam.position.copy(currentPosRef.current);
     perspCam.lookAt(currentLookRef.current);
 
     // Speed-dependent FOV expansion
-    const targetFov = 52 + speedRatio * 13 + tel.throttle * 1.4;
+    const targetFov = 52 + speedRatio * 8 + tel.throttle * 1.2;
     currentFovRef.current = THREE.MathUtils.damp(currentFovRef.current, targetFov, 4.5, dt);
     if (Math.abs(perspCam.fov - currentFovRef.current) > 0.04) {
       perspCam.fov = currentFovRef.current;

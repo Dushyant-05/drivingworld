@@ -13,6 +13,7 @@ import {
 export type TrafficVehicleKind =
   | 'bus'
   | 'truck'
+  | 'van'
   | 'auto'
   | 'motorcycle'
   | 'scooter'
@@ -94,6 +95,7 @@ interface BranchEndpoints {
 const VEHICLE_EXTENTS: Record<TrafficVehicleKind, [number, number, number]> = {
   bus: [1.18, 1.42, 4.6],
   truck: [1.15, 1.35, 3.85],
+  van: [0.92, 1.02, 2.38],
   suv: [0.94, 0.84, 2.22],
   sedan: [0.88, 0.68, 2.15],
   hatchback: [0.82, 0.68, 1.78],
@@ -118,12 +120,14 @@ const TRAFFIC_ROSTER: Omit<TrafficUnitSpec, 'id' | 'halfExtents'>[] = [
   { kind: 'hatchback', roadId: 'main', initialT: 0.228, dir: 1, lanePreference: 'fast', baseSpeedMs: 15.8, primaryColor: '#b91c1c', secondaryColor: '#1e293b' },
   { kind: 'bus', roadId: 'main', initialT: 0.285, dir: 1, lanePreference: 'slow', baseSpeedMs: 13.6, primaryColor: '#dc2626', secondaryColor: '#fef3c7' },
   { kind: 'suv', roadId: 'main', initialT: 0.355, dir: 1, lanePreference: 'fast', baseSpeedMs: 15.2, primaryColor: '#f8fafc', secondaryColor: '#334155' },
+  { kind: 'van', roadId: 'main', initialT: 0.318, dir: 1, lanePreference: 'slow', baseSpeedMs: 14.4, primaryColor: '#f8fafc', secondaryColor: '#1d4ed8' },
   { kind: 'motorcycle', roadId: 'main', initialT: 0.425, dir: 1, lanePreference: 'slow', baseSpeedMs: 12.6, primaryColor: '#1e293b', secondaryColor: '#b91c1c' },
   { kind: 'truck', roadId: 'main', initialT: 0.485, dir: 1, lanePreference: 'slow', baseSpeedMs: 12.4, primaryColor: '#d97706', secondaryColor: '#1d4ed8' },
   { kind: 'sedan', roadId: 'main', initialT: 0.548, dir: 1, lanePreference: 'fast', baseSpeedMs: 21.0, primaryColor: '#1d4ed8', secondaryColor: '#0f172a' },
   { kind: 'suv', roadId: 'main', initialT: 0.585, dir: 1, lanePreference: 'fast', baseSpeedMs: 22.4, primaryColor: '#f8fafc', secondaryColor: '#1f2937' },
   { kind: 'truck', roadId: 'main', initialT: 0.625, dir: 1, lanePreference: 'slow', baseSpeedMs: 15.0, primaryColor: '#ea580c', secondaryColor: '#0284c7' },
   { kind: 'bus', roadId: 'main', initialT: 0.668, dir: 1, lanePreference: 'slow', baseSpeedMs: 16.0, primaryColor: '#0369a1', secondaryColor: '#f8fafc' },
+  { kind: 'van', roadId: 'main', initialT: 0.695, dir: 1, lanePreference: 'slow', baseSpeedMs: 16.2, primaryColor: '#cbd5e1', secondaryColor: '#0f172a' },
   { kind: 'sedan', roadId: 'main', initialT: 0.720, dir: 1, lanePreference: 'fast', baseSpeedMs: 20.5, primaryColor: '#64748b', secondaryColor: '#0f172a' },
   { kind: 'suv', roadId: 'main', initialT: 0.768, dir: 1, lanePreference: 'fast', baseSpeedMs: 19.5, primaryColor: '#334155', secondaryColor: '#e2e8f0' },
   { kind: 'auto', roadId: 'main', initialT: 0.822, dir: 1, lanePreference: 'slow', baseSpeedMs: 9.6, primaryColor: '#eab308', secondaryColor: '#111827' },
@@ -137,6 +141,7 @@ const TRAFFIC_ROSTER: Omit<TrafficUnitSpec, 'id' | 'halfExtents'>[] = [
   { kind: 'suv', roadId: 'main', initialT: 0.165, dir: -1, lanePreference: 'fast', baseSpeedMs: 16.8, primaryColor: '#7f1d1d', secondaryColor: '#1e293b' },
   { kind: 'motorcycle', roadId: 'main', initialT: 0.215, dir: -1, lanePreference: 'slow', baseSpeedMs: 13.0, primaryColor: '#0f172a', secondaryColor: '#dc2626' },
   { kind: 'truck', roadId: 'main', initialT: 0.288, dir: -1, lanePreference: 'slow', baseSpeedMs: 13.4, primaryColor: '#ca8a04', secondaryColor: '#b91c1c' },
+  { kind: 'van', roadId: 'main', initialT: 0.340, dir: -1, lanePreference: 'slow', baseSpeedMs: 13.8, primaryColor: '#e2e8f0', secondaryColor: '#b91c1c' },
   { kind: 'suv', roadId: 'main', initialT: 0.382, dir: -1, lanePreference: 'fast', baseSpeedMs: 15.6, primaryColor: '#334155', secondaryColor: '#e2e8f0' },
   { kind: 'hatchback', roadId: 'main', initialT: 0.465, dir: -1, lanePreference: 'fast', baseSpeedMs: 14.6, primaryColor: '#b91c1c', secondaryColor: '#1e293b' },
   { kind: 'sedan', roadId: 'main', initialT: 0.535, dir: -1, lanePreference: 'fast', baseSpeedMs: 19.2, primaryColor: '#f1f5f9', secondaryColor: '#1f2937' },
@@ -152,11 +157,13 @@ const TRAFFIC_ROSTER: Omit<TrafficUnitSpec, 'id' | 'halfExtents'>[] = [
   { kind: 'auto', roadId: 'rural-tea-link', initialT: 0.26, dir: 1, lanePreference: 'slow', baseSpeedMs: 9.8, primaryColor: '#15803d', secondaryColor: '#facc15' },
   { kind: 'hatchback', roadId: 'rural-tea-link', initialT: 0.68, dir: -1, lanePreference: 'fast', baseSpeedMs: 12.0, primaryColor: '#e2e8f0', secondaryColor: '#1e293b' },
   { kind: 'truck', roadId: 'hill-valley-connector', initialT: 0.34, dir: 1, lanePreference: 'slow', baseSpeedMs: 13.0, primaryColor: '#ea580c', secondaryColor: '#facc15' },
+  { kind: 'van', roadId: 'hill-valley-connector', initialT: 0.50, dir: 1, lanePreference: 'slow', baseSpeedMs: 13.6, primaryColor: '#f8fafc', secondaryColor: '#0369a1' },
   { kind: 'suv', roadId: 'hill-valley-connector', initialT: 0.66, dir: -1, lanePreference: 'fast', baseSpeedMs: 15.2, primaryColor: '#1e293b', secondaryColor: '#cbd5e1' },
   { kind: 'sedan', roadId: 'central-valley-road', initialT: 0.28, dir: 1, lanePreference: 'fast', baseSpeedMs: 17.0, primaryColor: '#cbd5e1', secondaryColor: '#1e293b' },
   { kind: 'bus', roadId: 'central-valley-road', initialT: 0.72, dir: -1, lanePreference: 'slow', baseSpeedMs: 14.4, primaryColor: '#dc2626', secondaryColor: '#fef3c7' },
   { kind: 'truck', roadId: 'central-valley-road', initialT: 0.51, dir: 1, lanePreference: 'slow', baseSpeedMs: 13.8, primaryColor: '#b45309', secondaryColor: '#15803d' },
   { kind: 'suv', roadId: 'riverside-boulevard', initialT: 0.32, dir: -1, lanePreference: 'fast', baseSpeedMs: 15.6, primaryColor: '#f8fafc', secondaryColor: '#0f172a' },
+  { kind: 'van', roadId: 'riverside-boulevard', initialT: 0.54, dir: 1, lanePreference: 'slow', baseSpeedMs: 13.8, primaryColor: '#0f766e', secondaryColor: '#f8fafc' },
   { kind: 'hatchback', roadId: 'riverside-boulevard', initialT: 0.76, dir: 1, lanePreference: 'fast', baseSpeedMs: 14.6, primaryColor: '#0f766e', secondaryColor: '#1e293b' },
 ];
 

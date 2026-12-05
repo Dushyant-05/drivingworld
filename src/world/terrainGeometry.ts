@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { createDirtTrailQueryResult, getDirtTrailNetwork } from './dirtTrails';
 import {
   LANDMARK_T,
   ROAD_SAMPLES_COUNT,
@@ -9,9 +10,9 @@ import {
 import {
   createTerrainSample,
   fbm2D,
+  getBaseLandscapeHeight,
   getTerrainHeight,
   sampleTerrainInto,
-  type TerrainSample,
 } from './terrainMath';
 
 export const WORLD_BOUNDS = {
@@ -30,64 +31,102 @@ export interface TerrainMeshBuffers {
   physicsIndices: Uint32Array;
 }
 
+const FLAG_RIVER_BED = 1 << 0;
+const FLAG_RIVER_BANK = 1 << 1;
+const FLAG_POND = 1 << 2;
+const FLAG_PADDY_BUND = 1 << 3;
+const FLAG_PADDY_PLOT = 1 << 4;
+const FLAG_TEA_ZONE = 1 << 5;
+const FLAG_MOUNTAIN_REGION = 1 << 6;
+const FLAG_URBAN_SHOULDER = 1 << 7;
+
 const paddyLush = new THREE.Color('#4f8f2d');
 const paddyGold = new THREE.Color('#7ca334');
 const paddyBund = new THREE.Color('#5a5337');
 const teaEmerald = new THREE.Color('#276b2d');
 const valleyGrass = new THREE.Color('#3f6b2e');
+const hillMeadowGrass = new THREE.Color('#4d7732');
 const mountainForest = new THREE.Color('#2c5228');
+const highlandShrub = new THREE.Color('#556c35');
 const lateriteShoulder = new THREE.Color('#6b5340');
+const dirtTrailBase = new THREE.Color('#7b543a');
+const dirtTrailRut = new THREE.Color('#583c29');
 const townDustShoulder = new THREE.Color('#69635a');
-const graniteRock = new THREE.Color('#5c6168');
-const alpineMistPeak = new THREE.Color('#7c848d');
+const screeTransition = new THREE.Color('#6a5b47');
+const khasiRock = new THREE.Color('#67645e');
 const pondBankMud = new THREE.Color('#4b4735');
 const riverSandColor = new THREE.Color('#8f7b5d');
 const riverSiltColor = new THREE.Color('#5b513e');
 const tmpColor = new THREE.Color();
 
-function paintTerrainVertexColor(
-  sample: TerrainSample,
+function smoothstep(edge0: number, edge1: number, x: number): number {
+  const t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0)));
+  return t * t * (3 - 2 * t);
+}
+
+function paintTerrainVertexColorFromPacked(
+  flags: number,
+  roadProx: number,
+  trailFactor: number,
+  rutFactor: number,
   x: number,
   y: number,
   z: number,
+  slopeGrad: number,
   out: THREE.Color,
 ) {
   const noiseVar = fbm2D(x * 0.022, z * 0.022, 2) * 0.5 + 0.5;
-  const roadProximity = Math.max(
-    0,
-    1 - (sample.roadDist - sample.halfWidth) / 5.5,
-  );
+  const macroPatch = fbm2D(x * 0.0065 + 3.1, z * 0.0065 - 1.7, 2) * 0.5 + 0.5;
 
-  if (sample.isRiverBed) {
+  if (flags & FLAG_RIVER_BED) {
     out.lerpColors(riverSiltColor, riverSandColor, noiseVar * 0.45);
-  } else if (sample.isRiverBank) {
+  } else if (flags & FLAG_RIVER_BANK) {
     out.lerpColors(riverSandColor, valleyGrass, noiseVar * 0.32);
-  } else if (sample.isPond) {
+  } else if (flags & FLAG_POND) {
     out.copy(pondBankMud);
-  } else if (sample.isPaddyBund) {
+  } else if (flags & FLAG_PADDY_BUND) {
     out.copy(paddyBund);
-  } else if (sample.isPaddyPlot) {
+  } else if (flags & FLAG_PADDY_PLOT) {
     out.lerpColors(paddyLush, paddyGold, noiseVar * 0.72);
-  } else if (sample.isTeaZone) {
+  } else if (flags & FLAG_TEA_ZONE) {
     out.lerpColors(teaEmerald, paddyLush, noiseVar * 0.35);
-  } else if (y > 68) {
-    const t = Math.min(1, (y - 68) / 48);
-    out.lerpColors(graniteRock, alpineMistPeak, t);
-  } else if (y > 42) {
-    const t = Math.min(1, (y - 42) / 26);
-    out.lerpColors(mountainForest, graniteRock, t);
-  } else if (sample.regionId === 'northeast-mountains') {
-    out.lerpColors(valleyGrass, mountainForest, 0.55 + noiseVar * 0.45);
+  } else if ((flags & FLAG_MOUNTAIN_REGION) !== 0 || y > 22) {
+    // Lush Khasi hill meadows & deep Assam forest green on gentle/moderate slopes
+    const meadowBlend = smoothstep(0.28, 0.76, macroPatch);
+    out.lerpColors(mountainForest, hillMeadowGrass, meadowBlend * 0.78 + noiseVar * 0.18);
+    if (y > 46) {
+      const altT = smoothstep(46, 92, y);
+      out.lerp(highlandShrub, altT * 0.45);
+    }
   } else {
     out.lerpColors(valleyGrass, paddyLush, noiseVar * 0.42);
   }
 
-  if (roadProximity > 0 && !sample.isPond && !sample.isRiverBed) {
-    const edgeCol =
-      sample.regionId === 'indian-town' || sample.regionId === 'indian-highway'
-        ? townDustShoulder
-        : lateriteShoulder;
-    out.lerp(edgeCol, Math.min(0.82, roadProximity * 0.9));
+  // Slope-driven natural erosion: scree & weathered Khasi rock on steep ridges (> ~24 deg)
+  if (
+    (flags & (FLAG_RIVER_BED | FLAG_POND | FLAG_PADDY_PLOT | FLAG_PADDY_BUND)) === 0 &&
+    slopeGrad > 0.34
+  ) {
+    const screeT = smoothstep(0.34, 0.54, slopeGrad);
+    out.lerp(screeTransition, screeT * 0.55);
+    if (slopeGrad > 0.52) {
+      const rockT = smoothstep(0.52, 0.85, slopeGrad);
+      out.lerp(khasiRock, rockT * 0.85);
+    }
+  }
+
+  // Blend red-laterite dirt track and compacted dual wheel ruts over mountain & foothill trails
+  if (trailFactor > 0.02 && (flags & (FLAG_POND | FLAG_RIVER_BED)) === 0) {
+    const trailT = Math.min(0.95, smoothstep(0.08, 0.85, trailFactor));
+    out.lerp(dirtTrailBase, trailT);
+    if (rutFactor > 0.05) {
+      out.lerp(dirtTrailRut, rutFactor * trailT * 0.65);
+    }
+  }
+
+  if (roadProx > 0 && (flags & (FLAG_POND | FLAG_RIVER_BED)) === 0) {
+    const edgeCol = (flags & FLAG_URBAN_SHOULDER) !== 0 ? townDustShoulder : lateriteShoulder;
+    out.lerp(edgeCol, Math.min(0.82, roadProx * 0.9));
   }
 }
 
@@ -195,12 +234,17 @@ export function buildTerrainChunkPhysicsBuffers(
 
 const _chunkSampleScratch = createTerrainSample();
 
-function computeChunkNormalsAndBorder(
+function computeChunkNormalsAndColors(
   cx: number,
   cz: number,
   segsPerChunk: number,
   cachedHeights: Float32Array,
   normals: Float32Array,
+  colors: Float32Array,
+  flags: Uint8Array,
+  roadProx: Float32Array,
+  trailFactor: Float32Array,
+  rutFactor: Float32Array,
   rStart: number,
   rEnd: number,
 ) {
@@ -218,12 +262,12 @@ function computeChunkNormalsAndBorder(
     const isRowEdge = r === 0 || r === segsPerChunk;
     for (let c = 0; c < cols; c++) {
       const idx = r * cols + c;
+      const x = x0 + (c / segsPerChunk) * chunkSize;
       const isEdge = isRowEdge || c === 0 || c === segsPerChunk;
       let nx: number;
       let ny: number;
       let nz: number;
       if (isEdge) {
-        const x = x0 + (c / segsPerChunk) * chunkSize;
         const hL = getTerrainHeight(x - normEps, z);
         const hR = getTerrainHeight(x + normEps, z);
         const hD = getTerrainHeight(x, z - normEps);
@@ -241,9 +285,28 @@ function computeChunkNormalsAndBorder(
         nz = hD - hU;
       }
       const invN = 1 / Math.hypot(nx, ny, nz);
-      normals[idx * 3] = nx * invN;
-      normals[idx * 3 + 1] = ny * invN;
-      normals[idx * 3 + 2] = nz * invN;
+      const nnx = nx * invN;
+      const nny = ny * invN;
+      const nnz = nz * invN;
+      normals[idx * 3] = nnx;
+      normals[idx * 3 + 1] = nny;
+      normals[idx * 3 + 2] = nnz;
+
+      const slopeGrad = Math.hypot(nnx, nnz) / Math.max(0.12, nny);
+      paintTerrainVertexColorFromPacked(
+        flags[idx],
+        roadProx[idx],
+        trailFactor[idx],
+        rutFactor[idx],
+        x,
+        cachedHeights[idx],
+        z,
+        slopeGrad,
+        tmpColor,
+      );
+      colors[idx * 3] = tmpColor.r;
+      colors[idx * 3 + 1] = tmpColor.g;
+      colors[idx * 3 + 2] = tmpColor.b;
     }
   }
 }
@@ -259,6 +322,10 @@ export interface IncrementalTerrainChunkBuilder {
   colors: Float32Array;
   uvs: Float32Array;
   cachedHeights: Float32Array;
+  flags: Uint8Array;
+  roadProx: Float32Array;
+  trailFactor: Float32Array;
+  rutFactor: Float32Array;
   sampleRow: number;
   normalRow: number;
 }
@@ -281,9 +348,38 @@ export function createIncrementalTerrainChunkBuilder(
     colors: new Float32Array(vertCount * 3),
     uvs: new Float32Array(vertCount * 2),
     cachedHeights: new Float32Array(vertCount),
+    flags: new Uint8Array(vertCount),
+    roadProx: new Float32Array(vertCount),
+    trailFactor: new Float32Array(vertCount),
+    rutFactor: new Float32Array(vertCount),
     sampleRow: 0,
     normalRow: 0,
   };
+}
+
+function packVertexSample(
+  sample: ReturnType<typeof createTerrainSample>,
+  idx: number,
+  flags: Uint8Array,
+  roadProx: Float32Array,
+  trailFactor: Float32Array,
+  rutFactor: Float32Array,
+) {
+  let f = 0;
+  if (sample.isRiverBed) f |= FLAG_RIVER_BED;
+  if (sample.isRiverBank) f |= FLAG_RIVER_BANK;
+  if (sample.isPond) f |= FLAG_POND;
+  if (sample.isPaddyBund) f |= FLAG_PADDY_BUND;
+  if (sample.isPaddyPlot) f |= FLAG_PADDY_PLOT;
+  if (sample.isTeaZone) f |= FLAG_TEA_ZONE;
+  if (sample.regionId === 'northeast-mountains') f |= FLAG_MOUNTAIN_REGION;
+  if (sample.regionId === 'indian-town' || sample.regionId === 'indian-highway') {
+    f |= FLAG_URBAN_SHOULDER;
+  }
+  flags[idx] = f;
+  roadProx[idx] = Math.max(0, 1 - (sample.roadDist - sample.halfWidth) / 5.5);
+  trailFactor[idx] = sample.trailFactor;
+  rutFactor[idx] = sample.dirtTrackRut;
 }
 
 export function stepIncrementalTerrainChunkBuilder(
@@ -316,10 +412,7 @@ export function stepIncrementalTerrainChunkBuilder(
       b.uvs[idx * 2] = u;
       b.uvs[idx * 2 + 1] = v;
 
-      paintTerrainVertexColor(sample, x, y, z, tmpColor);
-      b.colors[idx * 3] = tmpColor.r;
-      b.colors[idx * 3 + 1] = tmpColor.g;
-      b.colors[idx * 3 + 2] = tmpColor.b;
+      packVertexSample(sample, idx, b.flags, b.roadProx, b.trailFactor, b.rutFactor);
     }
     b.sampleRow++;
     if (b.sampleRow < cols && (b.sampleRow & 3) === 0 && performance.now() - tStart >= budgetMs) {
@@ -329,12 +422,17 @@ export function stepIncrementalTerrainChunkBuilder(
 
   while (b.normalRow < cols) {
     const rEnd = Math.min(cols - 1, b.normalRow + 7);
-    computeChunkNormalsAndBorder(
+    computeChunkNormalsAndColors(
       b.cx,
       b.cz,
       b.segsPerChunk,
       b.cachedHeights,
       b.normals,
+      b.colors,
+      b.flags,
+      b.roadProx,
+      b.trailFactor,
+      b.rutFactor,
       b.normalRow,
       rEnd,
     );
@@ -379,6 +477,10 @@ export function buildTerrainChunkGeometry(
   const colors = new Float32Array(vertCount * 3);
   const uvs = new Float32Array(vertCount * 2);
   const cachedHeights = new Float32Array(vertCount);
+  const flags = new Uint8Array(vertCount);
+  const roadProx = new Float32Array(vertCount);
+  const trailFactor = new Float32Array(vertCount);
+  const rutFactor = new Float32Array(vertCount);
 
   const invSpan = 1 / WORLD_BOUNDS.size;
 
@@ -401,14 +503,24 @@ export function buildTerrainChunkGeometry(
       uvs[idx * 2] = u;
       uvs[idx * 2 + 1] = v;
 
-      paintTerrainVertexColor(sample, x, y, z, tmpColor);
-      colors[idx * 3] = tmpColor.r;
-      colors[idx * 3 + 1] = tmpColor.g;
-      colors[idx * 3 + 2] = tmpColor.b;
+      packVertexSample(sample, idx, flags, roadProx, trailFactor, rutFactor);
     }
   }
 
-  computeChunkNormalsAndBorder(cx, cz, segsPerChunk, cachedHeights, normals, 0, rows - 1);
+  computeChunkNormalsAndColors(
+    cx,
+    cz,
+    segsPerChunk,
+    cachedHeights,
+    normals,
+    colors,
+    flags,
+    roadProx,
+    trailFactor,
+    rutFactor,
+    0,
+    rows - 1,
+  );
 
   chunkHeightCache.set(`${cx}_${cz}_${segsPerChunk}`, cachedHeights);
 
@@ -486,6 +598,8 @@ export function buildTerrainMeshData(): TerrainMeshBuffers {
   };
 }
 
+const _guardrailTrailScratch = createDirtTrailQueryResult();
+
 export function shouldHaveGuardrailOnRoad(
   road: RoadBranch,
   sampleIndex: number,
@@ -512,6 +626,13 @@ export function shouldHaveGuardrailOnRoad(
   // Always protect bridges on both sides (or parapet handles them visually)
   if (s.isBridge) return true;
 
+  // Open generous access openings wherever an off-road dirt trail branches off a paved road
+  const dirtTrails = getDirtTrailNetwork(getBaseLandscapeHeight);
+  const trailEntryX = s.point.x + s.right.x * side * (s.halfWidth + 4.5);
+  const trailEntryZ = s.point.z + s.right.z * side * (s.halfWidth + 4.5);
+  const trailQ = dirtTrails.queryXZInto(trailEntryX, trailEntryZ, _guardrailTrailScratch);
+  if (trailQ.distance < 15.0) return false;
+
   if (road.id === 'main') {
     if (Math.abs(nt - LANDMARK_T.TOLL_PLAZA) < 0.0045) return false;
     if (side === 1 && Math.abs(nt - LANDMARK_T.PETROL_PUMP) < 0.016) return false;
@@ -527,12 +648,24 @@ export function shouldHaveGuardrailOnRoad(
     // Open scenic paddy fields & riverside shoulders in countryside
     if (nt >= 0.01 && nt <= 0.095 && side === -1) return false;
     if (s.regionId === 'riverside' && side === 1) return false;
+
+    // On mountain & tea-hill stretches, only guard steep outer valley drop-offs so gentle hills & plateaus are accessible off-road
+    if (s.regionId === 'northeast-mountains' || s.regionId === 'tea-gardens') {
+      const outerX = s.point.x + s.right.x * side * (s.halfWidth + 22.0);
+      const outerZ = s.point.z + s.right.z * side * (s.halfWidth + 22.0);
+      const outerY = getBaseLandscapeHeight(outerX, outerZ);
+      return outerY < s.point.y - 4.8;
+    }
     return true;
   }
 
-  // Secondary roads: protect hills & steep drops + bridge approaches, keep valley rural roads open
-  if (road.id === 'hill-valley-connector') return true;
-  if (s.point.y > 14.5) return true;
+  // Secondary roads: only protect genuinely steep outer cliff drops; leave grassy hillsides & trailheads open
+  if (road.id === 'hill-valley-connector' || s.point.y > 14.5) {
+    const outerX = s.point.x + s.right.x * side * (s.halfWidth + 22.0);
+    const outerZ = s.point.z + s.right.z * side * (s.halfWidth + 22.0);
+    const outerY = getBaseLandscapeHeight(outerX, outerZ);
+    return outerY < s.point.y - 4.8;
+  }
   return false;
 }
 

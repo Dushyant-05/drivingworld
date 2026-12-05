@@ -279,8 +279,8 @@ export default function DrivingHUD({
           onToggleCamera();
         }}
         className={actionButtonClass}
-        title={`Switch Camera (${cameraMode === 'chase' ? 'Chase' : 'Hood'})`}
-        aria-label="Switch Camera"
+        title="Switch Camera (C)"
+        aria-label={`Switch Camera (Current: ${cameraMode === 'chase' ? 'Third Person' : 'Driver Perspective'})`}
       >
         <Camera className="w-4 h-4 text-amber-400" />
       </button>

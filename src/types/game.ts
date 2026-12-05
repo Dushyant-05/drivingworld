@@ -1,6 +1,6 @@
 export type GameMode = 'menu' | 'playing';
 
-export type CameraMode = 'chase' | 'hood';
+export type CameraMode = 'chase' | 'driver';
 
 export type SpeedUnit = 'kmh' | 'mph';
 

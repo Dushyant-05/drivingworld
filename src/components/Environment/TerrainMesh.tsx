@@ -18,7 +18,7 @@ import {
   createIncrementalTerrainChunkBuilder,
   stepIncrementalTerrainChunkBuilder,
 } from '@/src/world/terrainGeometry';
-import { ASSAM_PONDS } from '@/src/world/terrainMath';
+import { ASSAM_PONDS, fbm2D } from '@/src/world/terrainMath';
 import { createTerrainTextureSet } from '@/src/systems/proceduralTextures';
 
 interface TerrainMeshProps {
@@ -93,10 +93,10 @@ function buildRiverRibbonGeometry(): THREE.BufferGeometry {
 }
 
 function buildDistantMountainRing(): THREE.BufferGeometry {
-  const radialSegs = 160;
-  const ringSegs = 11;
-  const innerRadius = 1420;
-  const outerRadius = 3550;
+  const radialSegs = 180;
+  const ringSegs = 12;
+  const innerRadius = 1920;
+  const outerRadius = 4250;
   const centerX = 300;
   const centerZ = -150;
 
@@ -118,12 +118,14 @@ function buildDistantMountainRing(): THREE.BufferGeometry {
       const x = centerX + Math.cos(theta) * rad;
       const z = centerZ + Math.sin(theta) * rad;
 
-      const northBias = Math.max(0.36, 0.78 - Math.sin(theta) * 0.48);
-      const ridge1 = Math.pow(1 - Math.abs(Math.sin(theta * 5.0 + 0.6)), 1.55) * 250 * northBias;
-      const ridge2 = Math.abs(Math.cos(theta * 11.0 - 1.2)) * 128 * northBias;
-      const ridge3 = Math.sin(theta * 23.0 + r * 0.6) * 40 + Math.cos(theta * 37.0 - r * 0.9) * 18;
-      const envelope = Math.sin(Math.min(1, t * 1.12) * Math.PI * 0.88);
-      const y = 10 + (ridge1 + ridge2 + ridge3) * envelope * (0.45 + t * 0.95);
+      const northBias = Math.max(0.38, 0.78 - Math.sin(theta) * 0.45);
+      const ridgeMacro = fbm2D(x * 0.00055 + 1.8, z * 0.00055 - 2.4, 4) * 0.5 + 0.5;
+      const ridgeMid = fbm2D(x * 0.0014 - 3.1, z * 0.0014 + 4.2, 3);
+      const softCrest = Math.max(0, 1 - Math.sqrt(ridgeMid * ridgeMid + 0.08));
+      const envelope =
+        t < 0.08 ? -0.15 + (t / 0.08) * 0.35 : Math.sin(Math.min(1, t * 1.05) * Math.PI * 0.88);
+      const peakSpan = (ridgeMacro * 185 + softCrest * 135) * northBias;
+      const y = 14 + peakSpan * envelope * (0.45 + t * 0.9);
 
       verts.push(x, y, z);
 
@@ -403,21 +405,25 @@ export default function TerrainMesh({
            diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.60, 0.58, 0.53), riverDamp * 0.58);
 
            float slope = 1.0 - clamp(vWorldNorm.y, 0.0, 1.0);
-           // Talus gravel & red-brown scree bridging grass & cliffs naturally
-           float screeMask = smoothstep(0.13, 0.26, slope) * (1.0 - smoothstep(0.28, 0.42, slope));
-           vec3 screeCol = mix(vec3(0.37, 0.31, 0.24), vec3(0.29, 0.30, 0.27), nMid);
-           diffuseColor.rgb = mix(diffuseColor.rgb, screeCol, screeMask * (0.28 + nFine * 0.25));
+           // Gradual talus gravel & earth scree bridging grassy slopes & rocky outcrops (~22..33 deg)
+           float screeMask = smoothstep(0.075, 0.165, slope) * (1.0 - smoothstep(0.18, 0.30, slope));
+           vec3 screeCol = mix(vec3(0.39, 0.32, 0.24), vec3(0.31, 0.31, 0.27), nMid);
+           diffuseColor.rgb = mix(diffuseColor.rgb, screeCol, screeMask * (0.34 + nFine * 0.26));
 
-           float mossMask = smoothstep(0.08, 0.22, slope) * (1.0 - smoothstep(0.26, 0.44, slope));
-           diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.14, 0.27, 0.12), mossMask * 0.46);
+           float mossMask = smoothstep(0.055, 0.145, slope) * (1.0 - smoothstep(0.19, 0.32, slope));
+           diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.16, 0.29, 0.13), mossMask * 0.44);
 
-           float cliffMask = smoothstep(0.22, 0.46, slope);
-           float strata = 0.78 + 0.28 * sin(vWorldPos.y * 1.75 + nMid * 4.5 + vWorldPos.x * 0.055);
+           float cliffMask = smoothstep(0.155, 0.34, slope);
+           float strata = 0.80 + 0.24 * sin(vWorldPos.y * 1.55 + nMid * 4.2 + vWorldPos.x * 0.048);
            float cragGrain = 0.88 + 0.24 * nFine;
-           vec3 graniteCol = vec3(0.33, 0.32, 0.30) * strata * cragGrain;
-           vec3 lateriteCol = vec3(0.43, 0.28, 0.20) * strata * cragGrain;
-           vec3 cliffCol = mix(lateriteCol, graniteCol, smoothstep(14.0, 42.0, vWorldPos.y));
+           vec3 graniteCol = vec3(0.35, 0.34, 0.31) * strata * cragGrain;
+           vec3 lateriteCol = vec3(0.44, 0.30, 0.21) * strata * cragGrain;
+           vec3 cliffCol = mix(lateriteCol, graniteCol, smoothstep(14.0, 48.0, vWorldPos.y));
            diffuseColor.rgb = mix(diffuseColor.rgb, cliffCol, cliffMask * 0.90);
+
+           // Contact shadow ambient occlusion for terrain valleys and slopes
+           float terrainAo = clamp(0.72 + 0.28 * vWorldNorm.y - (1.0 - flatEnough) * 0.12, 0.55, 1.0);
+           diffuseColor.rgb *= terrainAo;
 
            // Synchronized drifting cloud & canopy dappled sunlight across forests, valleys, and hills
            vec2 tCloudShift = vec2(uTerrainTime * 1.4, uTerrainTime * 0.6);
@@ -719,25 +725,26 @@ export default function TerrainMesh({
              float forestCanopy = mNoise(vMountPos.xz * 0.032);
              float crag = sin(vMountPos.x * 0.042 + vMountPos.y * 0.13) * cos(vMountPos.z * 0.042);
 
-             // Deep forested lower slopes fading into exposed granite couloirs
-             vec3 foothillForest = mix(vec3(0.16, 0.28, 0.17), vec3(0.24, 0.37, 0.21), forestCanopy);
-             float forestMask = (1.0 - smoothstep(95.0, 195.0, vMountPos.y)) * smoothstep(0.32, 0.65, vMountNorm.y);
-             diffuseColor.rgb = mix(diffuseColor.rgb, foothillForest, forestMask * 0.58);
+             // Deep Arunachal-Sikkim pine & rhododendron lower slopes fading into exposed granite ridges
+             vec3 foothillForest = mix(vec3(0.14, 0.27, 0.19), vec3(0.21, 0.36, 0.24), forestCanopy);
+             float forestMask = (1.0 - smoothstep(105.0, 210.0, vMountPos.y)) * smoothstep(0.30, 0.64, vMountNorm.y);
+             diffuseColor.rgb = mix(diffuseColor.rgb, foothillForest, forestMask * 0.64);
              diffuseColor.rgb *= (0.86 + rDetail * 0.26 + 0.09 * crag);
 
-             // Directional atmospheric scattering (warm golden haze towards sun, cool Himalayan mist away)
+             // Directional atmospheric scattering (warm golden haze towards sun, cool blue Himalayan mist away)
              vec3 toCam = normalize(cameraPosition - vMountPos);
              float sunScattering = max(0.0, dot(-toCam, SUN_DIR));
-             vec3 hazeCol = mix(vec3(0.796, 0.859, 0.894), vec3(0.96, 0.87, 0.74), pow(sunScattering, 2.2) * 0.62);
+             vec3 hazeCol = mix(vec3(0.78, 0.86, 0.92), vec3(0.97, 0.89, 0.76), pow(sunScattering, 2.2) * 0.56);
 
-             // Soft horizon mist dissolving mountain foothills seamlessly into valley floor & sky dome
-             float valleyMist = clamp(1.0 - (vMountPos.y - 10.0) / 138.0, 0.0, 1.0);
-             diffuseColor.rgb = mix(diffuseColor.rgb, hazeCol, valleyMist * 0.68);
+             // Soft layered valley mist rising from Himalayan river gorges
+             float valleyMist = clamp(1.0 - (vMountPos.y - 12.0) / 132.0, 0.0, 1.0);
+             float gorgeMistBand = exp(-pow((vMountPos.y - 68.0) / 26.0, 2.0)) * 0.26;
+             diffuseColor.rgb = mix(diffuseColor.rgb, hazeCol, clamp(valleyMist * 0.62 + gorgeMistBand, 0.0, 0.78));
 
-             // Snow-dusted upper ridges catching golden afternoon sunlight
-             float snowCap = smoothstep(220.0, 295.0, vMountPos.y + crag * 18.0 + rDetail * 24.0) * smoothstep(0.40, 0.84, vMountNorm.y);
-             vec3 snowCol = mix(vec3(0.87, 0.90, 0.94), vec3(1.0, 0.94, 0.84), pow(sunScattering, 1.8) * 0.52);
-             diffuseColor.rgb = mix(diffuseColor.rgb, snowCol, snowCap * 0.82);`,
+             // Prominent snow-dusted Eastern Himalayan ridges & Kangchenjunga-inspired horizon peaks
+             float snowCap = smoothstep(182.0, 258.0, vMountPos.y + crag * 18.0 + rDetail * 26.0) * smoothstep(0.36, 0.80, vMountNorm.y);
+             vec3 snowCol = mix(vec3(0.89, 0.93, 0.97), vec3(1.0, 0.95, 0.87), pow(sunScattering, 1.8) * 0.48);
+             diffuseColor.rgb = mix(diffuseColor.rgb, snowCol, snowCap * 0.88);`,
           );
       };
       dMat.needsUpdate = true;

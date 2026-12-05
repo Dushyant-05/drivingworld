@@ -2,344 +2,65 @@
 
 import { useEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
-import { useFrame } from '@react-three/fiber';
+import { useFrame, useThree } from '@react-three/fiber';
 import {
   createBannerTexture,
   createContactShadowTexture,
-  createTireTexture,
 } from '@/src/systems/proceduralTextures';
-import type { VehicleTelemetry } from '@/src/types/game';
+import {
+  JEEP_EQ_SUSP_OFFSET,
+  JEEP_TIRE_RADIUS,
+  JEEP_TIRE_WIDTH,
+  JEEP_WHEEL_MOUNTS,
+  createAllTerrainTireTextures,
+  createCabinTrimTextures,
+  createChassisAndMechanicalsGeometry,
+  createCompoundBonnetGeometry,
+  createCowlPanelGeometry,
+  createDashboardClusterTexture,
+  createDeepDishRimGeometry,
+  createDoorPanelGeometry,
+  createFrontFenderFlareGeometry,
+  createFrontWingDeckGeometry,
+  createGearPatternTexture,
+  createHeadlampLensBump,
+  createHeadrestGeometry,
+  createJeepPaintTextures,
+  createLatheTireGeometry,
+  createRearBenchGeometry,
+  createRearFenderFlareGeometry,
+  createSculptedDashboardGeometries,
+  createSeatProfileGeometry,
+  createSevenSlotGrilleGeometry,
+  createShiftBootGeometry,
+  createSideTubGeometry,
+  createStitchedLeatherTextures,
+  createTailgateGeometry,
+  createWindshieldFrameGeometry,
+} from './jeepAssets';
+import type { CameraMode, VehicleTelemetry } from '@/src/types/game';
 
 interface MahindraJeepProps {
   telemetryRef: React.MutableRefObject<VehicleTelemetry | null>;
   paintColor?: string;
   isMobile?: boolean;
+  cameraMode?: CameraMode;
 }
-
-// Matches physics WHEEL_MOUNTS in vehiclePhysics.ts
-const WHEEL_MOUNT_COORDS: readonly [number, number, number][] = [
-  [-0.76, 0.36, -1.19], // FL
-  [0.76, 0.36, -1.19],  // FR
-  [-0.76, 0.36, 1.19],  // RL
-  [0.76, 0.36, 1.19],   // RR
-];
-
-const TIRE_RADIUS = 0.39;
-const TIRE_WIDTH = 0.25;
-const EQ_SUSP_OFFSET = -0.135;
 
 const _shadowInvQuat = new THREE.Quaternion();
 const _shadowLocalUp = new THREE.Vector3();
 const _planeNormalZ = new THREE.Vector3(0, 0, 1);
 const _shadowRotQuat = new THREE.Quaternion();
 
-function createSideTubGeometry(): THREE.BufferGeometry {
-  // Classic MM540 flat-fender side profile in (z, y), extruded along X
-  // -Z is front nose (-1.82), +Z is rear tailgate (+1.78)
-  const s = new THREE.Shape();
-  s.moveTo(-1.76, 0.56); // front nose bottom above bumper
-  s.lineTo(-1.76, 0.90); // nose top before bonnet
-  s.lineTo(-0.34, 0.93); // cowl base of windshield
-  s.lineTo(-0.18, 0.88); // subtle door threshold rise
-  // Classic Jeep low-cut door notch
-  s.lineTo(-0.10, 0.69);
-  s.lineTo(0.42, 0.69);
-  s.lineTo(0.50, 0.89); // rear quarter beltline
-  s.lineTo(1.74, 0.89); // rear corner top
-  s.lineTo(1.74, 0.36); // rear tail lower corner
-  // Rear wheel arch cutout centered at z = +1.19
-  s.lineTo(1.62, 0.36);
-  s.lineTo(1.52, 0.63);
-  s.lineTo(0.86, 0.63);
-  s.lineTo(0.76, 0.36);
-  // Rocker panel under door
-  s.lineTo(-0.74, 0.26);
-  // Front wheel well cutout centered at z = -1.19
-  s.lineTo(-0.80, 0.56);
-  s.lineTo(-1.54, 0.56);
-  s.lineTo(-1.76, 0.56);
-
-  const geo = new THREE.ExtrudeGeometry(s, {
-    depth: 0.09,
-    bevelEnabled: true,
-    bevelThickness: 0.015,
-    bevelSize: 0.014,
-    bevelSegments: 2,
-    curveSegments: 6,
-  });
-  // Extrude runs along +Z initially; rotate so profile lies in YZ and extrudes along X
-  geo.rotateY(Math.PI / 2);
-  geo.computeVertexNormals();
-  return geo;
-}
-
-function createBonnetGeometry(): THREE.BufferGeometry {
-  // Sculpted clamshell MM540 hood: narrower at front grille, flaring toward cowl
-  const zStations = [-1.78, -1.68, -1.42, -1.05, -0.68, -0.36];
-  const positions: number[] = [];
-  const indices: number[] = [];
-
-  for (let i = 0; i < zStations.length; i++) {
-    const z = zStations[i];
-    const t = (z - -1.78) / (-0.36 - -1.78); // 0 front -> 1 cowl
-    const halfW = 0.45 + t * 0.26; // 0.45m nose grille width -> 0.71m at cowl
-    const baseEdgeY = 0.88 + t * 0.05;
-    const crownY = 0.935 + t * 0.045;
-    const shoulderW = halfW * 0.68;
-
-    const ring: [number, number][] = [
-      [-halfW, baseEdgeY - 0.04],
-      [-halfW, baseEdgeY],
-      [-shoulderW, crownY - 0.008],
-      [0, crownY],
-      [shoulderW, crownY - 0.008],
-      [halfW, baseEdgeY],
-      [halfW, baseEdgeY - 0.04],
-    ];
-    for (let k = 0; k < ring.length; k++) {
-      positions.push(ring[k][0], ring[k][1], z);
-    }
-  }
-
-  const ptsPerRing = 7;
-  for (let i = 0; i < zStations.length - 1; i++) {
-    for (let k = 0; k < ptsPerRing - 1; k++) {
-      const a = i * ptsPerRing + k;
-      const b = i * ptsPerRing + k + 1;
-      const c = (i + 1) * ptsPerRing + k;
-      const d = (i + 1) * ptsPerRing + k + 1;
-      indices.push(a, c, b, b, c, d);
-    }
-  }
-
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  geo.setIndex(indices);
-  geo.computeVertexNormals();
-  return geo;
-}
-
-function createFrontFenderFlareGeometry(): THREE.BufferGeometry {
-  // Classic flat-topped Jeep front fender with outward flare and bevel lip
-  const s = new THREE.Shape();
-  s.moveTo(-1.76, 0.56);
-  s.lineTo(-1.62, 0.87);
-  s.lineTo(-0.82, 0.87);
-  s.lineTo(-0.62, 0.30);
-  s.lineTo(-0.74, 0.28);
-  s.lineTo(-0.87, 0.72);
-  s.lineTo(-1.54, 0.72);
-  s.lineTo(-1.68, 0.54);
-  s.lineTo(-1.76, 0.56);
-
-  const geo = new THREE.ExtrudeGeometry(s, {
-    depth: 0.21,
-    bevelEnabled: true,
-    bevelThickness: 0.014,
-    bevelSize: 0.012,
-    bevelSegments: 2,
-  });
-  geo.rotateY(Math.PI / 2);
-  geo.computeVertexNormals();
-  return geo;
-}
-
-function createRearFenderFlareGeometry(): THREE.BufferGeometry {
-  // Trapezoidal black ABS rear wheel-arch flare centered around z = 1.19
-  const s = new THREE.Shape();
-  s.moveTo(0.70, 0.34);
-  s.lineTo(0.84, 0.69);
-  s.lineTo(1.54, 0.69);
-  s.lineTo(1.68, 0.34);
-  s.lineTo(1.58, 0.34);
-  s.lineTo(1.48, 0.61);
-  s.lineTo(0.90, 0.61);
-  s.lineTo(0.80, 0.34);
-  s.lineTo(0.70, 0.34);
-
-  const geo = new THREE.ExtrudeGeometry(s, {
-    depth: 0.14,
-    bevelEnabled: true,
-    bevelThickness: 0.01,
-    bevelSize: 0.01,
-    bevelSegments: 1,
-  });
-  geo.rotateY(Math.PI / 2);
-  geo.computeVertexNormals();
-  return geo;
-}
-
-function createRollCageGeometry(): THREE.BufferGeometry {
-  // Continuous 4-point B-pillar + C-pillar tubular steel safety hoop & overhead rails
-  const ptsB = [
-    new THREE.Vector3(-0.68, 0.88, 0.48),
-    new THREE.Vector3(-0.66, 1.46, 0.52),
-    new THREE.Vector3(-0.56, 1.50, 0.52),
-    new THREE.Vector3(0.56, 1.50, 0.52),
-    new THREE.Vector3(0.66, 1.46, 0.52),
-    new THREE.Vector3(0.68, 0.88, 0.48),
-  ];
-  const curveB = new THREE.CatmullRomCurve3(ptsB, false, 'centripetal', 0.12);
-  return new THREE.TubeGeometry(curveB, 28, 0.026, 8, false);
-}
-
-function createRearCageGeo(): THREE.BufferGeometry {
-  const ptsC = [
-    new THREE.Vector3(-0.68, 0.89, 1.66),
-    new THREE.Vector3(-0.65, 1.44, 1.58),
-    new THREE.Vector3(-0.55, 1.47, 1.58),
-    new THREE.Vector3(0.55, 1.47, 1.58),
-    new THREE.Vector3(0.65, 1.44, 1.58),
-    new THREE.Vector3(0.68, 0.89, 1.66),
-  ];
-  const curveC = new THREE.CatmullRomCurve3(ptsC, false, 'centripetal', 0.12);
-  return new THREE.TubeGeometry(curveC, 24, 0.024, 8, false);
-}
-
-function AllTerrainWheel({
-  side,
-  isFront,
-  tireTex,
-  mountRef,
-  steerRef,
-  spinRef,
-  mountPos,
-}: {
-  side: -1 | 1;
-  isFront: boolean;
-  tireTex: { map: THREE.CanvasTexture; bump: THREE.CanvasTexture };
-  mountRef: (el: THREE.Group | null) => void;
-  steerRef: (el: THREE.Group | null) => void;
-  spinRef: (el: THREE.Group | null) => void;
-  mountPos: readonly [number, number, number];
-}) {
-  const outerFace = side; // -1 left (-X), +1 right (+X)
-  const lugAngles = [0, 1, 2, 3, 4, 5];
-
-  return (
-    <group
-      ref={mountRef}
-      position={[mountPos[0], mountPos[1] + EQ_SUSP_OFFSET, mountPos[2]]}
-    >
-      <group ref={steerRef}>
-        <group ref={spinRef}>
-          {/* Main chunky all-terrain carcass */}
-          <mesh rotation={[0, 0, Math.PI / 2]} castShadow receiveShadow>
-            <cylinderGeometry args={[TIRE_RADIUS, TIRE_RADIUS, TIRE_WIDTH, 28]} />
-            <meshStandardMaterial
-              map={tireTex.map}
-              bumpMap={tireTex.bump}
-              bumpScale={0.022}
-              color="#1b1e23"
-              roughness={0.86}
-              metalness={0.04}
-            />
-          </mesh>
-
-          {/* Rounded shoulder rings to soften cylindrical profile */}
-          <mesh position={[-TIRE_WIDTH * 0.42, 0, 0]} rotation={[0, Math.PI / 2, 0]}>
-            <torusGeometry args={[TIRE_RADIUS - 0.036, 0.036, 10, 28]} />
-            <meshStandardMaterial color="#181b20" roughness={0.84} metalness={0.04} />
-          </mesh>
-          <mesh position={[TIRE_WIDTH * 0.42, 0, 0]} rotation={[0, Math.PI / 2, 0]}>
-            <torusGeometry args={[TIRE_RADIUS - 0.036, 0.036, 10, 28]} />
-            <meshStandardMaterial color="#181b20" roughness={0.84} metalness={0.04} />
-          </mesh>
-
-          {/* Chunky AT tread blocks around circumference */}
-          {[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15].map((idx) => {
-            const ang = (idx / 16) * Math.PI * 2;
-            const rLug = TIRE_RADIUS - 0.004;
-            return (
-              <mesh
-                key={idx}
-                position={[
-                  (idx % 2 === 0 ? 1 : -1) * 0.068,
-                  Math.cos(ang) * rLug,
-                  Math.sin(ang) * rLug,
-                ]}
-                rotation={[ang, 0, 0]}
-              >
-                <boxGeometry args={[0.072, 0.022, 0.056]} />
-                <meshStandardMaterial color="#15181d" roughness={0.9} metalness={0.03} />
-              </mesh>
-            );
-          })}
-
-          {/* Deep-dish classic steel off-road rim */}
-          <mesh rotation={[0, 0, Math.PI / 2]}>
-            <cylinderGeometry args={[0.23, 0.23, TIRE_WIDTH + 0.008, 22]} />
-            <meshStandardMaterial color="#1f242c" metalness={0.55} roughness={0.38} />
-          </mesh>
-
-          {/* Outer steel rim lip */}
-          <mesh position={[outerFace * (TIRE_WIDTH * 0.46), 0, 0]} rotation={[0, Math.PI / 2, 0]}>
-            <torusGeometry args={[0.215, 0.022, 10, 24]} />
-            <meshStandardMaterial color="#d2d7df" metalness={0.78} roughness={0.28} />
-          </mesh>
-
-          {/* Recessed center dish */}
-          <mesh
-            position={[outerFace * (TIRE_WIDTH * 0.34), 0, 0]}
-            rotation={[0, 0, Math.PI / 2]}
-          >
-            <cylinderGeometry args={[0.17, 0.19, 0.045, 20]} />
-            <meshStandardMaterial color="#272c35" metalness={0.58} roughness={0.34} />
-          </mesh>
-
-          {/* 6 steel wheel lug nuts */}
-          {lugAngles.map((k) => {
-            const a = (k / 6) * Math.PI * 2;
-            return (
-              <mesh
-                key={k}
-                position={[
-                  outerFace * (TIRE_WIDTH * 0.44),
-                  Math.cos(a) * 0.115,
-                  Math.sin(a) * 0.115,
-                ]}
-                rotation={[0, 0, Math.PI / 2]}
-              >
-                <cylinderGeometry args={[0.012, 0.012, 0.026, 6]} />
-                <meshStandardMaterial color="#cbd5e1" metalness={0.88} roughness={0.22} />
-              </mesh>
-            );
-          })}
-
-          {/* Classic 4x4 locking hub (front) or heavy grease cap (rear) */}
-          <mesh
-            position={[outerFace * (TIRE_WIDTH * 0.52), 0, 0]}
-            rotation={[0, 0, Math.PI / 2]}
-          >
-            <cylinderGeometry
-              args={[isFront ? 0.052 : 0.056, isFront ? 0.058 : 0.06, isFront ? 0.068 : 0.042, 14]}
-            />
-            <meshStandardMaterial
-              color={isFront ? '#94a3b8' : '#181b21'}
-              metalness={isFront ? 0.85 : 0.45}
-              roughness={isFront ? 0.25 : 0.45}
-            />
-          </mesh>
-          {isFront && (
-            <mesh
-              position={[outerFace * (TIRE_WIDTH * 0.65), 0, 0]}
-              rotation={[0, 0, Math.PI / 2]}
-            >
-              <cylinderGeometry args={[0.036, 0.036, 0.022, 10]} />
-              <meshStandardMaterial color="#991b1b" metalness={0.5} roughness={0.35} />
-            </mesh>
-          )}
-        </group>
-      </group>
-    </group>
-  );
-}
-
 export default function MahindraJeep({
   telemetryRef,
   paintColor = '#efe8d8',
   isMobile = false,
+  cameraMode = 'chase',
 }: MahindraJeepProps) {
+  const gl = useThree((s) => s.gl);
+  const maxAnisotropy = Math.min(isMobile ? 4 : 8, gl.capabilities.getMaxAnisotropy());
+
   const rootRef = useRef<THREE.Group>(null);
   const engineVibrRef = useRef<THREE.Group>(null);
   const shadowRef = useRef<THREE.Mesh>(null);
@@ -350,57 +71,264 @@ export default function MahindraJeep({
   const frontAxleRef = useRef<THREE.Group>(null);
   const rearAxleRef = useRef<THREE.Group>(null);
   const steeringWheelRef = useRef<THREE.Group>(null);
+  const speedNeedleRef = useRef<THREE.Group>(null);
+  const rpmNeedleRef = useRef<THREE.Group>(null);
   const brakeMatRef = useRef<THREE.MeshStandardMaterial>(null);
   const reverseMatRef = useRef<THREE.MeshStandardMaterial>(null);
 
-  const {
-    sideTubGeo,
-    bonnetGeo,
-    frontFenderGeo,
-    rearFenderGeo,
-    rollCageMainGeo,
-    rollCageRearGeo,
-    shadowTex,
-    tireTex,
-    plateTex,
-  } = useMemo(() => {
-    return {
+  const showCockpitMicroDetails = cameraMode === 'driver' || !isMobile;
+
+  const assets = useMemo(() => {
+    const paintTex = createJeepPaintTextures(maxAnisotropy);
+    const tireTex = createAllTerrainTireTextures(maxAnisotropy);
+    const leatherTex = createStitchedLeatherTextures(maxAnisotropy);
+    const cabinTex = createCabinTrimTextures(maxAnisotropy);
+    const dashTex = createDashboardClusterTexture(maxAnisotropy);
+    const lensBump = createHeadlampLensBump(maxAnisotropy);
+    const gearTex = createGearPatternTexture(maxAnisotropy);
+    const shadowTex = createContactShadowTexture();
+    const plateTex = createBannerTexture(
+      'AS 01 · MM 540',
+      'CLASSIC 4X4',
+      '#f8fafc',
+      '#0f172a',
+      '#1e293b',
+    );
+
+    const { dishGeo, chromeTrimGeo, brakeDiscGeo, caliperGeo } = createDeepDishRimGeometry();
+    const { frameGeo: windshieldFrameGeo, gasketGeo: windshieldGasketGeo } =
+      createWindshieldFrameGeometry();
+    const { dashSteelGeo, dashPadVinylGeo, cabinFloorAndTunnelGeo } =
+      createSculptedDashboardGeometries();
+    const { powderSteelGeo, shockBodyGeo, chromeHardwareGeo } =
+      createChassisAndMechanicalsGeometry();
+
+    const geos = {
       sideTubGeo: createSideTubGeometry(),
-      bonnetGeo: createBonnetGeometry(),
+      doorPanelGeo: createDoorPanelGeometry(),
+      bonnetGeo: createCompoundBonnetGeometry(),
+      frontWingDeckGeo: createFrontWingDeckGeometry(),
+      cowlPanelGeo: createCowlPanelGeometry(),
+      tailgateGeo: createTailgateGeometry(),
+      grilleGeo: createSevenSlotGrilleGeometry(),
+      windshieldFrameGeo,
+      windshieldGasketGeo,
       frontFenderGeo: createFrontFenderFlareGeometry(),
       rearFenderGeo: createRearFenderFlareGeometry(),
-      rollCageMainGeo: createRollCageGeometry(),
-      rollCageRearGeo: createRearCageGeo(),
-      shadowTex: createContactShadowTexture(),
-      tireTex: createTireTexture(),
-      plateTex: createBannerTexture('AS 01 · MM 540', 'CLASSIC 4X4', '#f8fafc', '#0f172a', '#1e293b'),
+      seatGeo: createSeatProfileGeometry(),
+      headrestGeo: createHeadrestGeometry(),
+      rearBenchGeo: createRearBenchGeometry(),
+      shiftBootMainGeo: createShiftBootGeometry(0.11, 0.048),
+      shiftBootAuxGeo: createShiftBootGeometry(0.085, 0.038),
+      dashSteelGeo,
+      dashPadVinylGeo,
+      cabinFloorAndTunnelGeo,
+      powderSteelGeo,
+      shockBodyGeo,
+      chromeHardwareGeo,
+      tireCarcassGeo: createLatheTireGeometry(
+        JEEP_TIRE_RADIUS,
+        JEEP_TIRE_WIDTH,
+        isMobile ? 28 : 36,
+      ),
+      spareTireGeo: createLatheTireGeometry(0.365, 0.225, 28),
+      rimDishGeo: dishGeo,
+      rimChromeGeo: chromeTrimGeo,
+      brakeDiscGeo,
+      caliperGeo,
     };
-  }, []);
+
+    const mats = {
+      chromeMat: new THREE.MeshStandardMaterial({
+        color: '#eef2f8',
+        metalness: 0.94,
+        roughness: 0.14,
+        envMapIntensity: 1.45,
+      }),
+      brushedMetalMat: new THREE.MeshStandardMaterial({
+        color: '#9aa3b0',
+        metalness: 0.82,
+        roughness: 0.34,
+        envMapIntensity: 1.15,
+      }),
+      powderSteelMat: new THREE.MeshStandardMaterial({
+        color: '#191c22',
+        metalness: 0.58,
+        roughness: 0.44,
+        envMapIntensity: 1.05,
+      }),
+      shockYellowMat: new THREE.MeshStandardMaterial({
+        color: '#ca8a04',
+        metalness: 0.35,
+        roughness: 0.38,
+      }),
+      vinylTrimMat: new THREE.MeshStandardMaterial({
+        color: '#181b21',
+        metalness: 0.04,
+        roughness: 0.85,
+        roughnessMap: cabinTex.vinylRoughness,
+        bumpMap: cabinTex.vinylBump,
+        bumpScale: 0.004,
+      }),
+      matteRubberMat: new THREE.MeshStandardMaterial({
+        color: '#14171c',
+        metalness: 0.04,
+        roughness: 0.86,
+      }),
+      floorMat: new THREE.MeshStandardMaterial({
+        map: cabinTex.floorMatMap,
+        bumpMap: cabinTex.floorMatBump,
+        bumpScale: 0.012,
+        color: '#ffffff',
+        roughness: 0.92,
+        metalness: 0.04,
+      }),
+      tireMat: new THREE.MeshStandardMaterial({
+        map: tireTex.map,
+        bumpMap: tireTex.bump,
+        bumpScale: 0.025,
+        roughnessMap: tireTex.roughnessMap,
+        color: '#ffffff',
+        roughness: 0.92,
+        metalness: 0.03,
+      }),
+      rimDishMat: new THREE.MeshStandardMaterial({
+        color: '#2d333d',
+        metalness: 0.72,
+        roughness: 0.32,
+        envMapIntensity: 1.2,
+      }),
+      brakeDiscMat: new THREE.MeshStandardMaterial({
+        color: '#6e7681',
+        metalness: 0.86,
+        roughness: 0.36,
+      }),
+      caliperMat: new THREE.MeshStandardMaterial({
+        color: '#7f1d1d',
+        metalness: 0.45,
+        roughness: 0.42,
+      }),
+      leatherMat: new THREE.MeshStandardMaterial({
+        map: leatherTex.map,
+        bumpMap: leatherTex.bumpMap,
+        bumpScale: 0.0085,
+        roughnessMap: leatherTex.roughnessMap,
+        color: '#ffffff',
+        roughness: 0.78,
+        metalness: 0.03,
+      }),
+      glassMat: new THREE.MeshPhysicalMaterial({
+        color: '#bdd4e3',
+        transparent: true,
+        opacity: 0.2,
+        roughness: 0.04,
+        metalness: 0.12,
+        reflectivity: 0.92,
+        envMapIntensity: 1.65,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      }),
+      sunBandMat: new THREE.MeshBasicMaterial({
+        color: '#0f172a',
+        transparent: true,
+        opacity: 0.34,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      }),
+      headlampGlassMat: new THREE.MeshPhysicalMaterial({
+        color: '#f8fafc',
+        transparent: true,
+        opacity: 0.34,
+        roughness: 0.08,
+        metalness: 0.08,
+        bumpMap: lensBump,
+        bumpScale: 0.009,
+        reflectivity: 0.95,
+        envMapIntensity: 1.7,
+        depthWrite: false,
+      }),
+      mirrorGlassMat: new THREE.MeshStandardMaterial({
+        color: '#dce6ef',
+        metalness: 0.98,
+        roughness: 0.03,
+        envMapIntensity: 1.8,
+      }),
+      dashClusterMat: new THREE.MeshStandardMaterial({
+        map: dashTex.map,
+        emissiveMap: dashTex.emissiveMap,
+        emissive: new THREE.Color('#fff2d6'),
+        emissiveIntensity: 0.48,
+        roughness: 0.34,
+        metalness: 0.1,
+      }),
+      gearKnobMat: new THREE.MeshStandardMaterial({
+        map: gearTex,
+        roughness: 0.35,
+        metalness: 0.12,
+      }),
+    };
+
+    return {
+      paintTex,
+      tireTex,
+      leatherTex,
+      cabinTex,
+      dashTex,
+      lensBump,
+      gearTex,
+      shadowTex,
+      plateTex,
+      geos,
+      mats,
+    };
+  }, [isMobile, maxAnisotropy]);
+
+  const paintMat = useMemo(
+    () =>
+      new THREE.MeshPhysicalMaterial({
+        color: paintColor,
+        metalness: 0.08,
+        roughness: 0.26,
+        roughnessMap: assets.paintTex.roughnessMap,
+        bumpMap: assets.paintTex.bumpMap,
+        bumpScale: 0.0016,
+        clearcoat: isMobile ? 0.58 : 0.92,
+        clearcoatRoughness: 0.08,
+        envMapIntensity: 1.35,
+      }),
+    [paintColor, isMobile, assets],
+  );
 
   useEffect(() => {
     return () => {
-      sideTubGeo.dispose();
-      bonnetGeo.dispose();
-      frontFenderGeo.dispose();
-      rearFenderGeo.dispose();
-      rollCageMainGeo.dispose();
-      rollCageRearGeo.dispose();
-      shadowTex.dispose();
-      tireTex.map.dispose();
-      tireTex.bump.dispose();
-      plateTex.dispose();
+      paintMat.dispose();
     };
-  }, [
-    sideTubGeo,
-    bonnetGeo,
-    frontFenderGeo,
-    rearFenderGeo,
-    rollCageMainGeo,
-    rollCageRearGeo,
-    shadowTex,
-    tireTex,
-    plateTex,
-  ]);
+  }, [paintMat]);
+
+  useEffect(() => {
+    return () => {
+      assets.paintTex.bumpMap.dispose();
+      assets.paintTex.roughnessMap.dispose();
+      assets.tireTex.map.dispose();
+      assets.tireTex.bump.dispose();
+      assets.tireTex.roughnessMap.dispose();
+      assets.leatherTex.map.dispose();
+      assets.leatherTex.bumpMap.dispose();
+      assets.leatherTex.roughnessMap.dispose();
+      assets.cabinTex.vinylBump.dispose();
+      assets.cabinTex.vinylRoughness.dispose();
+      assets.cabinTex.floorMatMap.dispose();
+      assets.cabinTex.floorMatBump.dispose();
+      assets.dashTex.map.dispose();
+      assets.dashTex.emissiveMap.dispose();
+      assets.lensBump.dispose();
+      assets.gearTex.dispose();
+      assets.shadowTex.dispose();
+      assets.plateTex.dispose();
+      Object.values(assets.geos).forEach((g) => g.dispose());
+      Object.values(assets.mats).forEach((m) => m.dispose());
+    };
+  }, [assets]);
 
   useFrame((state) => {
     const tel = telemetryRef.current;
@@ -415,14 +343,11 @@ export default function MahindraJeep({
       tel.quaternion[3],
     );
 
-    // Subtle diesel idle pulse on bonnet/windshield group only at near-standstill (< 2e-4 m amplitude)
     if (engineVibrRef.current) {
-      const idleFactor = Math.max(0, 1 - tel.speedKmh / 18) * 0.00055;
-      const t = state.clock.elapsedTime;
-      engineVibrRef.current.position.y = Math.sin(t * 28) * idleFactor;
+      const idleFactor = Math.max(0, 1 - tel.speedKmh / 18) * 0.00042;
+      engineVibrRef.current.position.y = Math.sin(state.clock.elapsedTime * 28) * idleFactor;
     }
 
-    // Keep contact shadow flat on road beneath chassis
     if (shadowRef.current && shadowMatRef.current) {
       _shadowInvQuat.copy(root.quaternion).invert();
       _shadowLocalUp.set(0, 1, 0).applyQuaternion(_shadowInvQuat).normalize();
@@ -436,18 +361,17 @@ export default function MahindraJeep({
       shadowMatRef.current.opacity = 0.28 + (groundedCount / 4) * 0.42;
     }
 
-    // Articulate all 4 wheels cleanly from Rapier suspension & steering telemetry
-    let flY = WHEEL_MOUNT_COORDS[0][1] + EQ_SUSP_OFFSET;
-    let frY = WHEEL_MOUNT_COORDS[1][1] + EQ_SUSP_OFFSET;
-    let rlY = WHEEL_MOUNT_COORDS[2][1] + EQ_SUSP_OFFSET;
-    let rrY = WHEEL_MOUNT_COORDS[3][1] + EQ_SUSP_OFFSET;
+    let flY = JEEP_WHEEL_MOUNTS[0][1] + JEEP_EQ_SUSP_OFFSET;
+    let frY = JEEP_WHEEL_MOUNTS[1][1] + JEEP_EQ_SUSP_OFFSET;
+    let rlY = JEEP_WHEEL_MOUNTS[2][1] + JEEP_EQ_SUSP_OFFSET;
+    let rrY = JEEP_WHEEL_MOUNTS[3][1] + JEEP_EQ_SUSP_OFFSET;
 
     for (let i = 0; i < 4; i++) {
       const w = tel.wheels[i];
       const mount = wheelMountRefs.current[i];
       const steer = wheelSteerRefs.current[i];
       const spin = wheelSpinRefs.current[i];
-      const hubY = WHEEL_MOUNT_COORDS[i][1] + w.suspensionOffset;
+      const hubY = JEEP_WHEEL_MOUNTS[i][1] + w.suspensionOffset;
 
       if (i === 0) flY = hubY;
       else if (i === 1) frY = hubY;
@@ -459,7 +383,6 @@ export default function MahindraJeep({
       if (spin) spin.rotation.x = -w.spinAngle;
     }
 
-    // Live solid axles articulate directly between left/right hubs
     if (frontAxleRef.current) {
       frontAxleRef.current.position.y = (flY + frY) * 0.5;
       frontAxleRef.current.rotation.z = Math.atan2(frY - flY, 1.52);
@@ -469,12 +392,23 @@ export default function MahindraJeep({
       rearAxleRef.current.rotation.z = Math.atan2(rrY - rlY, 1.52);
     }
 
-    // Steering wheel rotates in driver cockpit
+    // Articulating steering wheel (RHD driver side)
     if (steeringWheelRef.current) {
       steeringWheelRef.current.rotation.z = tel.steerAngle * 2.1;
     }
 
-    // Tail lamps & reverse lamp glow
+    // Live analog speedometer needle (0..140 km/h mapped from +135° to -135°)
+    if (speedNeedleRef.current) {
+      const speedFrac = Math.max(0, Math.min(1, tel.speedKmh / 140));
+      speedNeedleRef.current.rotation.z = 2.356 - speedFrac * 4.712;
+    }
+
+    // Live analog tachometer needle (0..6000 RPM mapped from +135° to -135°)
+    if (rpmNeedleRef.current) {
+      const rpmFrac = Math.max(0, Math.min(1, tel.rpm / 6000));
+      rpmNeedleRef.current.rotation.z = 2.356 - rpmFrac * 4.712;
+    }
+
     if (brakeMatRef.current) {
       brakeMatRef.current.emissiveIntensity = tel.isBraking || tel.handbrake ? 3.2 : 0.72;
     }
@@ -483,17 +417,11 @@ export default function MahindraJeep({
     }
   });
 
-  const bodyFinishProps = isMobile
-    ? { color: paintColor, metalness: 0.16, roughness: 0.36 }
-    : { color: paintColor, metalness: 0.20, roughness: 0.32, clearcoat: 0.38, clearcoatRoughness: 0.24 };
-
-  const darkSteel = '#17191e';
-  const slateTrim = '#252932';
-  const leatherTan = '#6b472b';
+  const { geos, mats, shadowTex, plateTex } = assets;
 
   return (
     <group ref={rootRef}>
-      {/* Grounded contact shadow */}
+      {/* Contact shadow grounded cleanly beneath tires */}
       <mesh ref={shadowRef} position={[0, -0.14, 0.02]} rotation={[-Math.PI / 2, 0, 0]}>
         <planeGeometry args={[2.38, 4.35]} />
         <meshBasicMaterial
@@ -507,470 +435,649 @@ export default function MahindraJeep({
         />
       </mesh>
 
-      {/* Main Chassis & Body */}
       <group ref={engineVibrRef}>
-        {/* Steel ladder chassis rails & crossmembers */}
-        <mesh position={[-0.42, 0.23, 0]} castShadow>
-          <boxGeometry args={[0.075, 0.10, 3.55]} />
-          <meshStandardMaterial color={darkSteel} metalness={0.5} roughness={0.62} />
-        </mesh>
-        <mesh position={[0.42, 0.23, 0]} castShadow>
-          <boxGeometry args={[0.075, 0.10, 3.55]} />
-          <meshStandardMaterial color={darkSteel} metalness={0.5} roughness={0.62} />
-        </mesh>
-        {/* Front & rear skid/diff guard crossmembers */}
-        <mesh position={[0, 0.22, -1.35]}>
-          <boxGeometry args={[0.92, 0.08, 0.12]} />
-          <meshStandardMaterial color={darkSteel} metalness={0.48} roughness={0.65} />
-        </mesh>
-        <mesh position={[0, 0.24, 1.32]}>
-          <boxGeometry args={[0.92, 0.08, 0.12]} />
-          <meshStandardMaterial color={darkSteel} metalness={0.48} roughness={0.65} />
-        </mesh>
+        {/* Merged Steel Chassis Frame, Beveled Bumpers, A-Bar, Roll Cage, Coil Springs, Exhaust & Hinges */}
+        <mesh geometry={geos.powderSteelGeo} material={mats.powderSteelMat} castShadow receiveShadow />
+        <mesh geometry={geos.shockBodyGeo} material={mats.shockYellowMat} />
+        <mesh geometry={geos.chromeHardwareGeo} material={mats.chromeMat} />
 
-        {/* Underbody tub floor & rear cargo deck */}
-        <mesh position={[0, 0.33, 0.16]} castShadow receiveShadow>
-          <boxGeometry args={[1.42, 0.07, 2.75]} />
-          <meshStandardMaterial color="#1d2026" metalness={0.35} roughness={0.72} />
-        </mesh>
-        {/* Transmission tunnel */}
-        <mesh position={[0, 0.42, -0.22]}>
-          <boxGeometry args={[0.28, 0.14, 0.92]} />
-          <meshStandardMaterial color="#1f232a" metalness={0.28} roughness={0.76} />
-        </mesh>
+        {/* Ribbed Cabin Floor, Rounded Transmission Tunnel & Firewall */}
+        <mesh
+          geometry={geos.cabinFloorAndTunnelGeo}
+          material={mats.floorMat}
+          castShadow
+          receiveShadow
+        />
 
-        {/* Left & Right extruded classic MM540 flat-fender body tub walls */}
-        <mesh position={[-0.73, 0, 0]} geometry={sideTubGeo} castShadow receiveShadow>
-          <meshPhysicalMaterial {...bodyFinishProps} />
-        </mesh>
-        <mesh position={[0.64, 0, 0]} geometry={sideTubGeo} castShadow receiveShadow>
-          <meshPhysicalMaterial {...bodyFinishProps} />
-        </mesh>
+        {/* Left & Right Beveled Body Tub Panels + Flush-Set Stamped Door Skins */}
+        <mesh
+          position={[-0.645, 0, 0]}
+          geometry={geos.sideTubGeo}
+          material={paintMat}
+          castShadow
+          receiveShadow
+        />
+        <mesh
+          position={[0.73, 0, 0]}
+          geometry={geos.sideTubGeo}
+          material={paintMat}
+          castShadow
+          receiveShadow
+        />
+        <mesh
+          position={[-0.728, 0, 0]}
+          geometry={geos.doorPanelGeo}
+          material={paintMat}
+          castShadow
+          receiveShadow
+        />
+        <mesh
+          position={[0.744, 0, 0]}
+          geometry={geos.doorPanelGeo}
+          material={paintMat}
+          castShadow
+          receiveShadow
+        />
 
-        {/* Sculpted Clamshell Bonnet */}
-        <mesh geometry={bonnetGeo} castShadow receiveShadow>
-          <meshPhysicalMaterial {...bodyFinishProps} />
-        </mesh>
+        {/* Compound-Curved Clamshell Bonnet & Sculpted Cowl */}
+        <mesh geometry={geos.bonnetGeo} material={paintMat} castShadow receiveShadow />
+        <mesh geometry={geos.cowlPanelGeo} material={paintMat} castShadow receiveShadow />
 
-        {/* Bonnet Cooling Louver Strips & Rubber Latches */}
+        {/* Stamped Cowl Fresh-Air Vent Grille & Rubber Gasket */}
+        <mesh position={[0, 0.96, -0.355]} material={mats.matteRubberMat}>
+          <boxGeometry args={[0.46, 0.014, 0.072]} />
+        </mesh>
+        {[-0.18, -0.09, 0, 0.09, 0.18].map((vx, i) => (
+          <mesh key={`cv-${i}`} position={[vx, 0.967, -0.355]} material={mats.powderSteelMat}>
+            <boxGeometry args={[0.042, 0.005, 0.056]} />
+          </mesh>
+        ))}
+
+        {/* Windshield Fold-Down Bonnet Rubber Buffers */}
+        {[-0.36, 0.36].map((bx, i) => (
+          <mesh key={`bb-${i}`} position={[bx, 0.955, -0.78]} material={mats.matteRubberMat}>
+            <boxGeometry args={[0.036, 0.018, 0.085]} />
+          </mesh>
+        ))}
+
+        {/* Curved Front Fender Wing Decks, Louvers, Latches, Door Shut Lines, Arch Flares & Mudflaps */}
         {[-1, 1].map((side) => (
           <group key={side}>
-            {/* Side fender cowl step */}
-            <mesh position={[side * 0.56, 0.87, -1.06]} castShadow>
-              <boxGeometry args={[0.26, 0.045, 1.25]} />
-              <meshPhysicalMaterial {...bodyFinishProps} />
+            {/* Curved sculpted front wing deck */}
+            <mesh
+              position={[side === -1 ? -0.46 : 0.685, 0, 0]}
+              geometry={geos.frontWingDeckGeo}
+              material={paintMat}
+              castShadow
+              receiveShadow
+            />
+            {/* Rubber hood hold-down T-latches */}
+            <mesh position={[side * 0.455, 0.88, -1.56]} material={mats.matteRubberMat}>
+              <boxGeometry args={[0.028, 0.095, 0.038]} />
             </mesh>
-            {/* Rubber bonnet hold-down latch */}
-            <mesh position={[side * 0.46, 0.87, -1.56]}>
-              <boxGeometry args={[0.032, 0.11, 0.048]} />
-              <meshStandardMaterial color="#121418" roughness={0.85} metalness={0.05} />
-            </mesh>
-            {/* Side bonnet louvers */}
-            {[-1.32, -1.24, -1.16, -1.08, -1.00].map((lz) => (
-              <mesh key={lz} position={[side * 0.47, 0.875, lz]} rotation={[0, 0, side * 0.25]}>
-                <boxGeometry args={[0.025, 0.055, 0.028]} />
-                <meshStandardMaterial color={darkSteel} roughness={0.7} />
+            {/* Flushed cooling louvers along bonnet flank */}
+            {[-1.30, -1.23, -1.16, -1.09, -1.02].map((lz) => (
+              <mesh
+                key={lz}
+                position={[side * 0.47, 0.878, lz]}
+                rotation={[0, 0, side * 0.25]}
+                material={mats.powderSteelMat}
+              >
+                <boxGeometry args={[0.02, 0.048, 0.022]} />
               </mesh>
             ))}
-            {/* Front & Rear Flared Wheel Arches (black matte trim) */}
+            {/* Front & Rear Sculpted Wheel Arch Flares (aligned to front & rear axles) */}
             <mesh
-              position={[side === -1 ? -0.92 : 0.71, 0, 0]}
-              geometry={frontFenderGeo}
+              position={[side === -1 ? -0.71 : 0.92, 0, 0]}
+              geometry={geos.frontFenderGeo}
+              material={mats.matteRubberMat}
               castShadow
               receiveShadow
-            >
-              <meshStandardMaterial color={darkSteel} roughness={0.62} metalness={0.14} />
-            </mesh>
+            />
             <mesh
-              position={[side === -1 ? -0.84 : 0.70, 0, 0]}
-              geometry={rearFenderGeo}
+              position={[side === -1 ? -0.705 : 0.84, 0, 0]}
+              geometry={geos.rearFenderGeo}
+              material={mats.matteRubberMat}
               castShadow
               receiveShadow
+            />
+            {/* Rear mudflaps with brushed steel retention bracket */}
+            <mesh
+              position={[side * 0.76, 0.21, 1.66]}
+              rotation={[0.08, 0, 0]}
+              material={mats.matteRubberMat}
             >
-              <meshStandardMaterial color={darkSteel} roughness={0.62} metalness={0.14} />
+              <boxGeometry args={[0.23, 0.24, 0.016]} />
             </mesh>
-
-            {/* Steel side step / rock slider */}
-            <mesh position={[side * 0.78, 0.29, -0.02]} castShadow>
-              <boxGeometry args={[0.17, 0.04, 1.18]} />
-              <meshStandardMaterial color={darkSteel} metalness={0.48} roughness={0.68} />
+            <mesh
+              position={[side * 0.76, 0.31, 1.652]}
+              rotation={[0.08, 0, 0]}
+              material={mats.brushedMetalMat}
+            >
+              <boxGeometry args={[0.21, 0.022, 0.022]} />
             </mesh>
-            {/* Outer door hinge blocks & handle */}
-            <mesh position={[side * 0.755, 0.66, -0.32]}>
-              <boxGeometry args={[0.03, 0.04, 0.06]} />
-              <meshStandardMaterial color={darkSteel} metalness={0.6} roughness={0.45} />
+            {/* Subtle door shut-line seam & chrome key lock cylinder */}
+            <mesh position={[side * 0.746, 0.505, 0.402]} material={mats.matteRubberMat}>
+              <boxGeometry args={[0.008, 0.38, 0.01]} />
             </mesh>
-            <mesh position={[side * 0.755, 0.50, -0.32]}>
-              <boxGeometry args={[0.03, 0.04, 0.06]} />
-              <meshStandardMaterial color={darkSteel} metalness={0.6} roughness={0.45} />
+            <mesh position={[side * 0.746, 0.585, -0.302]} material={mats.matteRubberMat}>
+              <boxGeometry args={[0.008, 0.54, 0.01]} />
             </mesh>
-            <mesh position={[side * 0.76, 0.65, 0.34]}>
-              <boxGeometry args={[0.035, 0.028, 0.095]} />
-              <meshStandardMaterial color={darkSteel} metalness={0.65} roughness={0.4} />
+            <mesh
+              position={[side * 0.75, 0.58, 0.32]}
+              rotation={[0, 0, Math.PI / 2]}
+              material={mats.chromeMat}
+            >
+              <cylinderGeometry args={[0.011, 0.011, 0.014, 12]} />
             </mesh>
           </group>
         ))}
 
-        {/* Cowl panel between bonnet and windshield */}
-        <mesh position={[0, 0.92, -0.36]} castShadow receiveShadow>
-          <boxGeometry args={[1.44, 0.08, 0.14]} />
-          <meshPhysicalMaterial {...bodyFinishProps} />
-        </mesh>
-        {/* Fresh air intake vent on cowl */}
-        <mesh position={[0, 0.962, -0.37]}>
-          <boxGeometry args={[0.42, 0.015, 0.065]} />
-          <meshStandardMaterial color={darkSteel} roughness={0.7} />
+        {/* Left-quarter recessed locking fuel cap */}
+        <mesh
+          position={[-0.748, 0.74, 1.56]}
+          rotation={[0, 0, Math.PI / 2]}
+          material={mats.chromeMat}
+        >
+          <cylinderGeometry args={[0.038, 0.044, 0.024, 16]} />
         </mesh>
 
-        {/* CLASSIC 7-SLOT VERTICAL FRONT GRILLE & ROUND HEADLAMPS */}
-        <group position={[0, 0.71, -1.78]}>
-          {/* Painted grille surround fascia */}
-          <mesh castShadow receiveShadow>
-            <boxGeometry args={[1.22, 0.41, 0.07]} />
-            <meshPhysicalMaterial {...bodyFinishProps} />
+        {/* ICONIC 7-SLOT STAMPED FRONT GRILLE, RADIATOR CORE, PARABOLIC HEADLAMPS & FOG LAMPS */}
+        <group position={[0, 0.70, -1.78]}>
+          <mesh geometry={geos.grilleGeo} material={paintMat} castShadow receiveShadow />
+
+          {/* Dark radiator fin core + vertical cooling slats visible behind 7 slots */}
+          <mesh position={[0, -0.01, 0.036]}>
+            <boxGeometry args={[0.64, 0.26, 0.022]} />
+            <meshStandardMaterial color="#0b0d11" roughness={0.88} metalness={0.3} />
           </mesh>
-          {/* Matte black radiator backing behind vertical slots */}
-          <mesh position={[0, -0.01, 0.015]}>
-            <boxGeometry args={[0.64, 0.28, 0.03]} />
-            <meshStandardMaterial color="#0b0d11" roughness={0.9} />
-          </mesh>
-          {/* 7 classic vertical grille slots */}
-          {[-0.255, -0.17, -0.085, 0, 0.085, 0.17, 0.255].map((gx, idx) => (
-            <mesh key={idx} position={[gx, -0.01, -0.025]}>
-              <boxGeometry args={[0.044, 0.255, 0.03]} />
-              <meshStandardMaterial color="#0d0f14" roughness={0.85} />
+          {[-0.24, -0.16, -0.08, 0, 0.08, 0.16, 0.24].map((sx, idx) => (
+            <mesh key={`rs-${idx}`} position={[sx, -0.01, 0.022]} material={mats.powderSteelMat}>
+              <boxGeometry args={[0.01, 0.24, 0.01]} />
             </mesh>
           ))}
-          {/* Chrome Mahindra vintage nose badge */}
-          <mesh position={[0, 0.155, -0.038]}>
-            <boxGeometry args={[0.14, 0.028, 0.014]} />
-            <meshStandardMaterial color="#d9dfe8" metalness={0.88} roughness={0.2} />
+
+          {/* Chrome vintage nose badge */}
+          <mesh position={[0, 0.17, -0.034]} material={mats.chromeMat}>
+            <boxGeometry args={[0.165, 0.024, 0.012]} />
           </mesh>
 
-          {/* Left & Right Round Chrome-Bezel Headlamps + Amber Turn Indicators */}
-          {[-0.44, 0.44].map((hx, idx) => (
-            <group key={idx} position={[hx, 0.03, -0.03]}>
-              {/* Chrome outer ring */}
-              <mesh rotation={[0, Math.PI, 0]}>
-                <torusGeometry args={[0.105, 0.016, 10, 24]} />
-                <meshStandardMaterial color="#e2e8f0" metalness={0.94} roughness={0.14} />
+          {/* Left & Right Parabolic Chrome Headlamps with H4 Bulb Core + Fluted Glass Lens */}
+          {[-0.45, 0.45].map((hx, idx) => (
+            <group key={idx} position={[hx, 0.035, -0.015]}>
+              {/* Chrome retaining bezel */}
+              <mesh position={[0, 0, -0.015]} material={mats.chromeMat}>
+                <torusGeometry args={[0.098, 0.013, 14, 30]} />
               </mesh>
-              {/* Warm halogen reflector */}
-              <mesh position={[0, 0, 0.008]} rotation={[Math.PI / 2, 0, 0]}>
-                <cylinderGeometry args={[0.095, 0.095, 0.02, 20]} />
+              {/* Parabolic reflector dish */}
+              <mesh position={[0, 0, 0.006]} rotation={[-Math.PI / 2, 0, 0]}>
+                <cylinderGeometry args={[0.094, 0.052, 0.042, 26]} />
+                <meshStandardMaterial
+                  color="#eef2f6"
+                  metalness={0.94}
+                  roughness={0.08}
+                  envMapIntensity={1.6}
+                  side={THREE.DoubleSide}
+                />
+              </mesh>
+              {/* Warm H4 halogen bulb & diffuser cap */}
+              <mesh position={[0, 0, -0.008]}>
+                <sphereGeometry args={[0.022, 12, 10]} />
                 <meshStandardMaterial
                   color="#fffbeb"
                   emissive="#fef08a"
-                  emissiveIntensity={2.6}
-                  roughness={0.15}
+                  emissiveIntensity={2.8}
+                  roughness={0.12}
                 />
               </mesh>
-              {/* Clear headlamp glass cover */}
-              <mesh position={[0, 0, -0.01]} rotation={[Math.PI / 2, 0, 0]}>
-                <cylinderGeometry args={[0.098, 0.098, 0.008, 20]} />
-                <meshPhysicalMaterial
-                  color="#ffffff"
-                  transparent
-                  opacity={0.28}
-                  roughness={0.05}
-                  metalness={0.1}
-                />
+              {/* Convex fluted Fresnel glass lens */}
+              <mesh
+                position={[0, 0, 0.02]}
+                rotation={[-Math.PI / 2, 0, 0]}
+                material={mats.headlampGlassMat}
+                renderOrder={4}
+              >
+                <sphereGeometry args={[0.092, 22, 12, 0, Math.PI * 2, 0, Math.PI * 0.4]} />
               </mesh>
-              {/* Amber indicator lamp below headlight */}
-              <mesh position={[hx > 0 ? 0.06 : -0.06, -0.145, 0.0]} rotation={[Math.PI / 2, 0, 0]}>
-                <cylinderGeometry args={[0.034, 0.034, 0.028, 12]} />
-                <meshStandardMaterial
-                  color="#f59e0b"
-                  emissive="#d97706"
-                  emissiveIntensity={0.6}
-                  roughness={0.25}
-                />
-              </mesh>
+              {/* Round amber indicator with chrome trim ring */}
+              <group position={[hx > 0 ? 0.05 : -0.05, -0.145, -0.016]}>
+                <mesh rotation={[Math.PI / 2, 0, 0]}>
+                  <cylinderGeometry args={[0.031, 0.033, 0.024, 16]} />
+                  <meshStandardMaterial
+                    color="#f59e0b"
+                    emissive="#d97706"
+                    emissiveIntensity={0.68}
+                    roughness={0.2}
+                  />
+                </mesh>
+                <mesh position={[0, 0, -0.01]} material={mats.chromeMat}>
+                  <torusGeometry args={[0.032, 0.004, 8, 18]} />
+                </mesh>
+              </group>
             </group>
           ))}
         </group>
 
-        {/* HEAVY STEEL FRONT BUMPER WITH TOW SHACKLES & BRUSH BAR */}
-        <group position={[0, 0.40, -1.91]}>
-          <mesh castShadow receiveShadow>
-            <boxGeometry args={[1.64, 0.11, 0.13]} />
-            <meshStandardMaterial color={darkSteel} metalness={0.55} roughness={0.48} />
-          </mesh>
-          {/* Tapered bumper end-caps */}
-          {[-0.84, 0.84].map((bx, idx) => (
-            <mesh key={idx} position={[bx, 0, 0.035]} rotation={[0, bx > 0 ? -0.35 : 0.35, 0]}>
-              <boxGeometry args={[0.10, 0.105, 0.11]} />
-              <meshStandardMaterial color={darkSteel} metalness={0.55} roughness={0.48} />
+        {/* Auxiliary Round Off-Road Fog Lamps on Bumper */}
+        {[-0.21, 0.21].map((fx, idx) => (
+          <group key={`fog-${idx}`} position={[fx, 0.495, -1.915]}>
+            <mesh rotation={[Math.PI / 2, 0, 0]} material={mats.powderSteelMat}>
+              <cylinderGeometry args={[0.056, 0.052, 0.044, 18]} />
             </mesh>
-          ))}
-          {/* Center A-frame nudge bar */}
-          <mesh position={[-0.30, 0.17, 0.01]} rotation={[0, 0, -0.22]}>
-            <cylinderGeometry args={[0.022, 0.022, 0.28, 10]} />
-            <meshStandardMaterial color={darkSteel} metalness={0.6} roughness={0.42} />
-          </mesh>
-          <mesh position={[0.30, 0.17, 0.01]} rotation={[0, 0, 0.22]}>
-            <cylinderGeometry args={[0.022, 0.022, 0.28, 10]} />
-            <meshStandardMaterial color={darkSteel} metalness={0.6} roughness={0.42} />
-          </mesh>
-          <mesh position={[0, 0.29, 0.01]} rotation={[0, 0, Math.PI / 2]}>
-            <cylinderGeometry args={[0.022, 0.022, 0.56, 10]} />
-            <meshStandardMaterial color={darkSteel} metalness={0.6} roughness={0.42} />
-          </mesh>
-          {/* Red forged recovery D-shackles */}
-          {[-0.42, 0.42].map((sx, idx) => (
-            <mesh key={idx} position={[sx, -0.02, -0.08]} rotation={[Math.PI / 2, 0, 0]}>
-              <torusGeometry args={[0.032, 0.009, 8, 14]} />
-              <meshStandardMaterial color="#b91c1c" metalness={0.42} roughness={0.42} />
+            <mesh position={[0, 0, -0.022]} rotation={[Math.PI / 2, 0, 0]}>
+              <cylinderGeometry args={[0.048, 0.048, 0.008, 18]} />
+              <meshStandardMaterial
+                color="#fef08a"
+                emissive="#f59e0b"
+                emissiveIntensity={0.85}
+                roughness={0.18}
+              />
             </mesh>
-          ))}
-          {/* Front number plate */}
-          <mesh position={[0, -0.01, -0.068]} rotation={[0, Math.PI, 0]}>
-            <planeGeometry args={[0.38, 0.085]} />
-            <meshStandardMaterial map={plateTex} roughness={0.35} />
-          </mesh>
-        </group>
-
-        {/* UPRIGHT FRAMED WINDSHIELD + WIPERS + VINTAGE MIRRORS */}
-        <group position={[0, 1.22, -0.33]} rotation={[-0.14, 0, 0]}>
-          {/* Outer steel windshield frame */}
-          <mesh position={[0, 0.25, 0]} castShadow>
-            <boxGeometry args={[1.40, 0.055, 0.048]} />
-            <meshStandardMaterial color={darkSteel} metalness={0.45} roughness={0.48} />
-          </mesh>
-          <mesh position={[0, -0.25, 0]} castShadow>
-            <boxGeometry args={[1.42, 0.065, 0.052]} />
-            <meshStandardMaterial color={darkSteel} metalness={0.45} roughness={0.48} />
-          </mesh>
-          <mesh position={[-0.68, 0, 0]} castShadow>
-            <boxGeometry args={[0.055, 0.54, 0.05]} />
-            <meshStandardMaterial color={darkSteel} metalness={0.45} roughness={0.48} />
-          </mesh>
-          <mesh position={[0.68, 0, 0]} castShadow>
-            <boxGeometry args={[0.055, 0.54, 0.05]} />
-            <meshStandardMaterial color={darkSteel} metalness={0.45} roughness={0.48} />
-          </mesh>
-          {/* Windshield tinted laminated glass */}
-          <mesh position={[0, 0, 0.004]}>
-            <planeGeometry args={[1.30, 0.45]} />
-            <meshPhysicalMaterial
-              color="#9fb8c9"
-              transparent
-              opacity={0.28}
-              roughness={0.08}
-              metalness={0.12}
-              side={THREE.DoubleSide}
-            />
-          </mesh>
-          {/* Interior rearview mirror */}
-          <mesh position={[0, 0.17, 0.06]}>
-            <boxGeometry args={[0.16, 0.045, 0.025]} />
-            <meshStandardMaterial color="#111318" roughness={0.5} />
-          </mesh>
-          {/* Dual windshield wipers */}
-          {[-0.28, 0.24].map((wx, idx) => (
-            <mesh key={idx} position={[wx, -0.14, -0.028]} rotation={[0, 0, 0.35]}>
-              <boxGeometry args={[0.015, 0.24, 0.012]} />
-              <meshStandardMaterial color="#0d0f14" roughness={0.7} />
-            </mesh>
-          ))}
-          {/* Vintage round hinge-mounted side mirrors */}
-          {[-1, 1].map((side) => (
-            <group key={side} position={[side * 0.72, -0.10, -0.01]}>
-              <mesh position={[side * 0.08, 0.04, 0]} rotation={[0, 0, side * -0.45]}>
-                <cylinderGeometry args={[0.008, 0.008, 0.18, 8]} />
-                <meshStandardMaterial color={darkSteel} metalness={0.65} roughness={0.38} />
-              </mesh>
-              <mesh position={[side * 0.14, 0.10, 0]} rotation={[Math.PI / 2, 0, 0]}>
-                <cylinderGeometry args={[0.062, 0.062, 0.018, 16]} />
-                <meshStandardMaterial color={darkSteel} metalness={0.55} roughness={0.4} />
-              </mesh>
-            </group>
-          ))}
-        </group>
-
-        {/* TASTEFUL BLACK TUBULAR STEEL ROLL CAGE */}
-        <mesh geometry={rollCageMainGeo} castShadow>
-          <meshStandardMaterial color={darkSteel} metalness={0.52} roughness={0.44} />
-        </mesh>
-        <mesh geometry={rollCageRearGeo} castShadow>
-          <meshStandardMaterial color={darkSteel} metalness={0.52} roughness={0.44} />
-        </mesh>
-        {/* Overhead longitudinal & front A-pillar tie bars */}
-        {[-0.58, 0.58].map((rx, idx) => (
-          <group key={idx}>
-            <mesh position={[rx, 1.485, 1.05]} rotation={[Math.PI / 2, 0, 0]} castShadow>
-              <cylinderGeometry args={[0.022, 0.022, 1.08, 8]} />
-              <meshStandardMaterial color={darkSteel} metalness={0.52} roughness={0.44} />
-            </mesh>
-            <mesh position={[rx * 1.04, 1.45, 0.09]} rotation={[Math.PI / 2 - 0.06, 0, 0]} castShadow>
-              <cylinderGeometry args={[0.02, 0.02, 0.86, 8]} />
-              <meshStandardMaterial color={darkSteel} metalness={0.52} roughness={0.44} />
+            <mesh position={[0, 0, -0.023]} material={mats.chromeMat}>
+              <torusGeometry args={[0.05, 0.005, 8, 20]} />
             </mesh>
           </group>
         ))}
 
-        {/* DETAILED OPEN-TOP INTERIOR: DASHBOARD, GAUGES, STEERING WHEEL & SEATS */}
-        <group>
-          {/* Steel dash fascia */}
-          <mesh position={[0, 0.82, -0.26]} castShadow>
-            <boxGeometry args={[1.34, 0.22, 0.16]} />
-            <meshStandardMaterial color={slateTrim} metalness={0.32} roughness={0.62} />
+        {/* Forged Red Front Tow Shackles + Front Registration Plate */}
+        {[-0.42, 0.42].map((sx, idx) => (
+          <mesh key={idx} position={[sx, 0.38, -1.99]} rotation={[Math.PI / 2, 0, 0]}>
+            <torusGeometry args={[0.03, 0.009, 8, 16]} />
+            <meshStandardMaterial color="#991b1b" metalness={0.45} roughness={0.4} />
           </mesh>
-          {/* Padded dash top */}
-          <mesh position={[0, 0.93, -0.26]}>
-            <boxGeometry args={[1.34, 0.035, 0.18]} />
-            <meshStandardMaterial color="#13151a" roughness={0.82} />
+        ))}
+        <mesh position={[0, 0.39, -1.978]} rotation={[0, Math.PI, 0]}>
+          <planeGeometry args={[0.38, 0.085]} />
+          <meshStandardMaterial map={plateTex} roughness={0.32} />
+        </mesh>
+
+        {/* STAMPED WINDSHIELD FRAME, RUBBER SEAL, LAMINATED GLASS, WIPERS & VINTAGE MIRRORS */}
+        <group position={[0, 1.21, -0.34]} rotation={[-0.14, 0, 0]}>
+          <mesh geometry={geos.windshieldFrameGeo} material={mats.powderSteelMat} castShadow />
+          <mesh geometry={geos.windshieldGasketGeo} material={mats.matteRubberMat} />
+          {/* Thin center defroster divider strip */}
+          <mesh position={[0, 0, 0]} material={mats.powderSteelMat}>
+            <boxGeometry args={[0.015, 0.44, 0.02]} />
           </mesh>
-          {/* Instrument cluster binnacle (Right-Hand Drive — Indian MM540!) */}
-          <mesh position={[0.35, 0.83, -0.17]}>
-            <boxGeometry args={[0.32, 0.12, 0.04]} />
-            <meshStandardMaterial color="#0f1116" roughness={0.65} />
+          {/* Clear laminated glass + subtle top tint strip */}
+          <mesh position={[0, 0, 0.002]} material={mats.glassMat} renderOrder={5}>
+            <planeGeometry args={[1.31, 0.43]} />
           </mesh>
-          {[0.28, 0.35, 0.42].map((gx, i) => (
-            <mesh key={i} position={[gx, 0.83, -0.148]} rotation={[Math.PI / 2, 0, 0]}>
-              <cylinderGeometry args={[0.036, 0.036, 0.01, 14]} />
-              <meshStandardMaterial
-                color="#090b10"
-                emissive="#f59e0b"
-                emissiveIntensity={0.45}
-                roughness={0.3}
-              />
-            </mesh>
-          ))}
-          {/* Classic passenger steel grab bar */}
-          <mesh position={[-0.36, 0.82, -0.15]} rotation={[0, 0, Math.PI / 2]}>
-            <cylinderGeometry args={[0.012, 0.012, 0.36, 8]} />
-            <meshStandardMaterial color="#d4d8df" metalness={0.78} roughness={0.28} />
+          <mesh position={[0, 0.175, 0.003]} material={mats.sunBandMat} renderOrder={5}>
+            <planeGeometry args={[1.29, 0.072]} />
           </mesh>
 
-          {/* RHD Steering Column & Articulating 3-Spoke Steering Wheel */}
-          <mesh position={[0.35, 0.78, -0.08]} rotation={[Math.PI / 2 - 0.38, 0, 0]}>
-            <cylinderGeometry args={[0.024, 0.028, 0.30, 10]} />
-            <meshStandardMaterial color={darkSteel} metalness={0.45} roughness={0.55} />
+          {/* Interior rear-view mirror on swivel stem */}
+          <mesh position={[0, 0.195, 0.035]} material={mats.powderSteelMat}>
+            <cylinderGeometry args={[0.007, 0.007, 0.055, 8]} />
           </mesh>
-          <group ref={steeringWheelRef} position={[0.35, 0.84, 0.04]} rotation={[-0.38, 0, 0]}>
-            <mesh>
-              <torusGeometry args={[0.165, 0.018, 10, 24]} />
-              <meshStandardMaterial color="#121418" roughness={0.72} metalness={0.12} />
-            </mesh>
-            <mesh>
-              <cylinderGeometry args={[0.04, 0.04, 0.032, 14]} />
-              <meshStandardMaterial color="#1e222a" roughness={0.5} />
-            </mesh>
-            {[0, 2.1, -2.1].map((ang, i) => (
-              <mesh
-                key={i}
-                position={[Math.sin(ang) * 0.08, Math.cos(ang) * 0.08, 0]}
-                rotation={[0, 0, -ang]}
-              >
-                <boxGeometry args={[0.02, 0.14, 0.012]} />
-                <meshStandardMaterial color="#cbd5e1" metalness={0.82} roughness={0.25} />
-              </mesh>
-            ))}
-          </group>
+          <mesh position={[0, 0.165, 0.068]} material={mats.vinylTrimMat}>
+            <boxGeometry args={[0.165, 0.044, 0.02]} />
+          </mesh>
+          <mesh position={[0, 0.165, 0.079]} material={mats.mirrorGlassMat}>
+            <planeGeometry args={[0.15, 0.034]} />
+          </mesh>
 
-          {/* Gear Stick + 4x4 Transfer Case Lever */}
-          <group position={[0.02, 0.48, 0.02]}>
-            <mesh position={[-0.03, 0.18, 0]} rotation={[0.16, 0, 0]}>
-              <cylinderGeometry args={[0.009, 0.011, 0.38, 8]} />
-              <meshStandardMaterial color="#181b20" metalness={0.55} roughness={0.45} />
-            </mesh>
-            <mesh position={[-0.03, 0.37, 0.03]}>
-              <sphereGeometry args={[0.024, 10, 10]} />
-              <meshStandardMaterial color="#101216" roughness={0.6} />
-            </mesh>
-            <mesh position={[0.07, 0.12, -0.06]} rotation={[-0.12, 0, 0]}>
-              <cylinderGeometry args={[0.008, 0.01, 0.25, 8]} />
-              <meshStandardMaterial color="#181b20" metalness={0.55} roughness={0.45} />
-            </mesh>
-            <mesh position={[0.07, 0.245, -0.075]}>
-              <sphereGeometry args={[0.02, 10, 10]} />
-              <meshStandardMaterial color="#7f1d1d" roughness={0.55} />
-            </mesh>
-          </group>
-
-          {/* Driver & Co-Driver Heritage Leatherette Bucket Seats */}
-          {[-0.36, 0.36].map((sx, idx) => (
-            <group key={idx} position={[sx, 0.50, 0.32]}>
-              {/* Seat cushion */}
-              <mesh castShadow receiveShadow>
-                <boxGeometry args={[0.45, 0.12, 0.46]} />
-                <meshStandardMaterial color={leatherTan} roughness={0.78} metalness={0.04} />
+          {/* Slender pantograph wipers */}
+          {[-0.31, 0.25].map((wx, idx) => (
+            <group key={idx} position={[wx, -0.19, -0.024]} rotation={[0, 0, 0.28]}>
+              <mesh position={[0, 0.11, 0]} material={mats.powderSteelMat}>
+                <boxGeometry args={[0.01, 0.22, 0.008]} />
               </mesh>
-              {/* Backrest */}
-              <mesh position={[0, 0.29, 0.19]} rotation={[-0.14, 0, 0]} castShadow receiveShadow>
-                <boxGeometry args={[0.43, 0.50, 0.11]} />
-                <meshStandardMaterial color={leatherTan} roughness={0.78} metalness={0.04} />
-              </mesh>
-              {/* Subtle headrest */}
-              <mesh position={[0, 0.60, 0.23]} rotation={[-0.08, 0, 0]} castShadow>
-                <boxGeometry args={[0.24, 0.15, 0.085]} />
-                <meshStandardMaterial color="#583a22" roughness={0.78} />
+              <mesh position={[0.04, 0.21, 0]} rotation={[0, 0, 0.4]} material={mats.matteRubberMat}>
+                <boxGeometry args={[0.009, 0.24, 0.01]} />
               </mesh>
             </group>
           ))}
 
-          {/* Rear Bench Seat */}
-          <group position={[0, 0.54, 1.24]}>
-            <mesh castShadow receiveShadow>
-              <boxGeometry args={[1.18, 0.12, 0.44]} />
-              <meshStandardMaterial color={leatherTan} roughness={0.78} />
-            </mesh>
-            <mesh position={[0, 0.25, 0.18]} rotation={[-0.1, 0, 0]} castShadow receiveShadow>
-              <boxGeometry args={[1.16, 0.42, 0.10]} />
-              <meshStandardMaterial color={leatherTan} roughness={0.78} />
-            </mesh>
-          </group>
+          {/* Vintage round chrome-backed side mirrors with reflective glass */}
+          {[-1, 1].map((side) => (
+            <group key={side} position={[side * 0.725, -0.08, -0.01]}>
+              <mesh
+                position={[side * 0.085, 0.045, 0]}
+                rotation={[0, 0, side * -0.45]}
+                material={mats.chromeMat}
+              >
+                <cylinderGeometry args={[0.007, 0.008, 0.19, 10]} />
+              </mesh>
+              <mesh
+                position={[side * 0.15, 0.105, -0.004]}
+                rotation={[Math.PI / 2, 0, 0]}
+                material={mats.chromeMat}
+              >
+                <cylinderGeometry args={[0.064, 0.052, 0.022, 22]} />
+              </mesh>
+              <mesh position={[side * 0.15, 0.105, 0.009]} material={mats.mirrorGlassMat}>
+                <circleGeometry args={[0.056, 22]} />
+              </mesh>
+            </group>
+          ))}
         </group>
 
-        {/* REAR TAILGATE, FULL-SIZE SPARE WHEEL, JERRYCAN, REAR BUMPER & LAMPS */}
+        {/* HIGH-FIDELITY FIRST-PERSON RHD DRIVER COCKPIT */}
         <group>
-          {/* Tailgate panel */}
-          <mesh position={[0, 0.62, 1.72]} castShadow receiveShadow>
-            <boxGeometry args={[1.38, 0.52, 0.06]} />
-            <meshPhysicalMaterial {...bodyFinishProps} />
-          </mesh>
+          {/* Sculpted Painted Metal Dash Fascia + Recessed Glovebox */}
+          <mesh geometry={geos.dashSteelGeo} material={paintMat} castShadow receiveShadow />
 
-          {/* Heavy steel rear bumper + corner bumperettes */}
-          <mesh position={[0, 0.34, 1.83]} castShadow receiveShadow>
-            <boxGeometry args={[1.64, 0.11, 0.11]} />
-            <meshStandardMaterial color={darkSteel} metalness={0.55} roughness={0.48} />
-          </mesh>
-          {/* Rear number plate */}
-          <mesh position={[-0.45, 0.52, 1.76]}>
-            <planeGeometry args={[0.36, 0.085]} />
-            <meshStandardMaterial map={plateTex} roughness={0.35} />
-          </mesh>
+          {/* Sculpted Vinyl Dash Crash Pad, Arched Binnacle Hood, Knee Bolster, Inner Door Cards & Sun Visors */}
+          <mesh geometry={geos.dashPadVinylGeo} material={mats.vinylTrimMat} castShadow receiveShadow />
 
-          {/* Working Brake/Tail Lamps + Reverse Light */}
-          {[-0.64, 0.64].map((tx, idx) => (
-            <group key={idx} position={[tx, 0.60, 1.756]}>
-              {/* Black housing */}
-              <mesh>
-                <boxGeometry args={[0.095, 0.21, 0.026]} />
-                <meshStandardMaterial color="#101216" roughness={0.7} />
+          {/* Brushed Gauge Bezel Plate + 1024x512 Analog Instrument Cluster + Glass Cover */}
+          <mesh position={[0.35, 0.875, -0.186]} material={mats.brushedMetalMat}>
+            <boxGeometry args={[0.34, 0.168, 0.012]} />
+          </mesh>
+          <mesh position={[0.35, 0.875, -0.179]} material={mats.dashClusterMat}>
+            <planeGeometry args={[0.32, 0.155]} />
+          </mesh>
+          {showCockpitMicroDetails && (
+            <mesh position={[0.35, 0.875, -0.171]} material={mats.glassMat} renderOrder={3}>
+              <planeGeometry args={[0.322, 0.157]} />
+            </mesh>
+          )}
+
+          {/* Chrome Gauge Surround Rings (Speedo, Tachometer, Fuel, Temp) */}
+          {[
+            [0.3606, 0.875, 0.053],
+            [0.2638, 0.8738, 0.048],
+            [0.4544, 0.9022, 0.028],
+            [0.4544, 0.8429, 0.028],
+          ].map(([gx, gy, gr], idx) => (
+            <mesh key={`gr-${idx}`} position={[gx, gy, -0.177]} material={mats.chromeMat}>
+              <torusGeometry args={[gr, 0.004, 8, 26]} />
+            </mesh>
+          ))}
+
+          {/* Live Speedometer Needle (rotates with tel.speedKmh) */}
+          <group ref={speedNeedleRef} position={[0.3606, 0.875, -0.174]} rotation={[0, 0, 2.356]}>
+            <mesh position={[0, 0.02, 0]}>
+              <boxGeometry args={[0.0038, 0.043, 0.003]} />
+              <meshBasicMaterial color="#f97316" />
+            </mesh>
+            <mesh rotation={[Math.PI / 2, 0, 0]} material={mats.chromeMat}>
+              <cylinderGeometry args={[0.0055, 0.0055, 0.004, 12]} />
+            </mesh>
+          </group>
+
+          {/* Live Tachometer Needle (rotates with tel.rpm) */}
+          <group ref={rpmNeedleRef} position={[0.2638, 0.8738, -0.174]} rotation={[0, 0, 2.356]}>
+            <mesh position={[0, 0.018, 0]}>
+              <boxGeometry args={[0.0035, 0.038, 0.003]} />
+              <meshBasicMaterial color="#f97316" />
+            </mesh>
+            <mesh rotation={[Math.PI / 2, 0, 0]} material={mats.chromeMat}>
+              <cylinderGeometry args={[0.005, 0.005, 0.004, 12]} />
+            </mesh>
+          </group>
+
+          {/* Center Stack: Slotted Heater/AC Vents, Vintage Radio Face, Toggle Switches & Rotary Dials */}
+          <mesh position={[0.01, 0.825, -0.176]} material={mats.powderSteelMat}>
+            <boxGeometry args={[0.22, 0.13, 0.014]} />
+          </mesh>
+          {/* Left & Center Slotted Air Vents */}
+          {[0.58, 0.01, -0.13].map((vx, idx) => (
+            <group key={`vent-${idx}`} position={[vx, 0.875, -0.174]}>
+              <mesh material={mats.matteRubberMat}>
+                <boxGeometry args={[0.072, 0.036, 0.01]} />
               </mesh>
-              {/* Red brake / tail lens */}
+              {[-0.009, 0, 0.009].map((vy, j) => (
+                <mesh key={j} position={[0, vy, 0.006]} material={mats.brushedMetalMat}>
+                  <boxGeometry args={[0.062, 0.003, 0.004]} />
+                </mesh>
+              ))}
+            </group>
+          ))}
+
+          {showCockpitMicroDetails && (
+            <>
+              {/* Toggle switches, rotary blower/temp knobs & red hazard switch */}
+              {[-0.055, -0.015, 0.025, 0.065].map((tx, idx) => (
+                <mesh
+                  key={idx}
+                  position={[tx, 0.825, -0.163]}
+                  rotation={[Math.PI / 3, 0, 0]}
+                  material={mats.chromeMat}
+                >
+                  <cylinderGeometry args={[0.0045, 0.0045, 0.022, 8]} />
+                </mesh>
+              ))}
+              {[-0.035, 0.045].map((kx, idx) => (
+                <mesh
+                  key={`kn-${idx}`}
+                  position={[kx, 0.782, -0.164]}
+                  rotation={[Math.PI / 2, 0, 0]}
+                  material={mats.brushedMetalMat}
+                >
+                  <cylinderGeometry args={[0.012, 0.013, 0.014, 14]} />
+                </mesh>
+              ))}
+              <mesh position={[0.092, 0.782, -0.165]}>
+                <boxGeometry args={[0.016, 0.014, 0.01]} />
+                <meshStandardMaterial color="#dc2626" emissive="#991b1b" emissiveIntensity={0.4} />
+              </mesh>
+              {/* Classic Single-DIN AM/FM Radio Strip */}
+              <mesh position={[0.01, 0.735, -0.175]} material={mats.matteRubberMat}>
+                <boxGeometry args={[0.175, 0.044, 0.014]} />
+              </mesh>
+              <mesh position={[0.01, 0.737, -0.166]}>
+                <planeGeometry args={[0.085, 0.014]} />
+                <meshStandardMaterial
+                  color="#1e293b"
+                  emissive="#f59e0b"
+                  emissiveIntensity={0.45}
+                />
+              </mesh>
+            </>
+          )}
+
+          {/* Chrome Passenger Grab Handle + Glovebox Lock Cylinder */}
+          <mesh
+            position={[-0.36, 0.832, -0.145]}
+            rotation={[0, 0, Math.PI / 2]}
+            material={mats.chromeMat}
+          >
+            <cylinderGeometry args={[0.011, 0.011, 0.36, 10]} />
+          </mesh>
+          {[-0.53, -0.19].map((gx, i) => (
+            <mesh
+              key={`gb-${i}`}
+              position={[gx, 0.832, -0.166]}
+              rotation={[Math.PI / 2, 0, 0]}
+              material={mats.chromeMat}
+            >
+              <cylinderGeometry args={[0.014, 0.014, 0.042, 10]} />
+            </mesh>
+          ))}
+          <mesh position={[-0.36, 0.805, -0.165]} material={mats.chromeMat}>
+            <boxGeometry args={[0.044, 0.016, 0.012]} />
+          </mesh>
+
+          {/* RHD Steering Column, Nacelle Shroud, Stalks, Ignition Key + 3-Spoke Leather Wheel */}
+          <mesh
+            position={[0.35, 0.855, -0.09]}
+            rotation={[Math.PI / 2 - 0.38, 0, 0]}
+            material={mats.powderSteelMat}
+          >
+            <cylinderGeometry args={[0.033, 0.04, 0.28, 16]} />
+          </mesh>
+          <mesh position={[0.415, 0.892, -0.048]} rotation={[0, 0, -0.25]} material={mats.matteRubberMat}>
+            <cylinderGeometry args={[0.005, 0.006, 0.13, 8]} />
+          </mesh>
+          <mesh position={[0.285, 0.892, -0.048]} rotation={[0, 0, 0.25]} material={mats.matteRubberMat}>
+            <cylinderGeometry args={[0.005, 0.006, 0.13, 8]} />
+          </mesh>
+          {showCockpitMicroDetails && (
+            <group position={[0.395, 0.84, -0.078]} rotation={[0.2, 0, -0.5]}>
+              <mesh material={mats.chromeMat}>
+                <cylinderGeometry args={[0.012, 0.012, 0.025, 10]} />
+              </mesh>
+              <mesh position={[0.02, 0, 0]} material={mats.brushedMetalMat}>
+                <boxGeometry args={[0.028, 0.014, 0.004]} />
+              </mesh>
+              <mesh position={[0.036, -0.022, 0]} material={mats.leatherMat}>
+                <boxGeometry args={[0.014, 0.036, 0.005]} />
+              </mesh>
+            </group>
+          )}
+
+          {/* Classic 3-Spoke Leather-Wrapped Steering Wheel */}
+          <group ref={steeringWheelRef} position={[0.35, 0.95, -0.015]} rotation={[-0.38, 0, 0]}>
+            <mesh material={mats.vinylTrimMat}>
+              <torusGeometry args={[0.162, 0.0175, 16, 40]} />
+            </mesh>
+            <mesh rotation={[Math.PI / 2, 0, 0]} material={mats.vinylTrimMat}>
+              <cylinderGeometry args={[0.043, 0.045, 0.034, 22]} />
+            </mesh>
+            <mesh position={[0, 0, 0.018]} material={mats.chromeMat}>
+              <torusGeometry args={[0.031, 0.003, 8, 22]} />
+            </mesh>
+            <mesh position={[0, 0, 0.019]} rotation={[Math.PI / 2, 0, 0]} material={mats.chromeMat}>
+              <cylinderGeometry args={[0.014, 0.014, 0.006, 16]} />
+            </mesh>
+            {[0, 2.09, -2.09].map((ang, i) => (
+              <mesh
+                key={i}
+                position={[Math.sin(ang) * 0.083, Math.cos(ang) * 0.083, -0.002]}
+                rotation={[0, 0, -ang]}
+                material={mats.brushedMetalMat}
+              >
+                <boxGeometry args={[0.024, 0.142, 0.01]} />
+              </mesh>
+            ))}
+          </group>
+
+          {/* Hanging Footwell Clutch, Brake & Accelerator Pedals */}
+          {showCockpitMicroDetails && (
+            <group position={[0.33, 0.56, -0.35]}>
+              {[
+                { x: -0.10, w: 0.056, h: 0.048 }, // Clutch
+                { x: 0.0, w: 0.062, h: 0.05 }, // Brake
+                { x: 0.095, w: 0.042, h: 0.088 }, // Accelerator
+              ].map((ped, idx) => (
+                <group key={`ped-${idx}`} position={[ped.x, 0, 0]}>
+                  <mesh position={[0, -0.06, 0.02]} rotation={[-0.28, 0, 0]} material={mats.powderSteelMat}>
+                    <boxGeometry args={[0.014, 0.15, 0.01]} />
+                  </mesh>
+                  <mesh position={[0, -0.13, 0.042]} rotation={[-0.35, 0, 0]} material={mats.matteRubberMat}>
+                    <boxGeometry args={[ped.w, ped.h, 0.014]} />
+                  </mesh>
+                </group>
+              ))}
+            </group>
+          )}
+
+          {/* Floor 5-Speed Gear Stick + 4x4 Transfer Lever + Handbrake Lever */}
+          <group position={[0.01, 0.49, 0.01]}>
+            <mesh position={[-0.035, 0, 0]} geometry={geos.shiftBootMainGeo} material={mats.matteRubberMat} />
+            <mesh position={[-0.035, 0.19, 0.02]} rotation={[0.14, 0, 0]} material={mats.chromeMat}>
+              <cylinderGeometry args={[0.008, 0.01, 0.32, 10]} />
+            </mesh>
+            <mesh
+              position={[-0.035, 0.34, 0.042]}
+              rotation={[-Math.PI / 2, 0, 0]}
+              material={mats.gearKnobMat}
+            >
+              <sphereGeometry args={[0.023, 14, 14]} />
+            </mesh>
+
+            <mesh position={[0.065, 0, -0.07]} geometry={geos.shiftBootAuxGeo} material={mats.matteRubberMat} />
+            <mesh position={[0.065, 0.13, -0.08]} rotation={[-0.12, 0, 0]} material={mats.powderSteelMat}>
+              <cylinderGeometry args={[0.007, 0.009, 0.22, 10]} />
+            </mesh>
+            <mesh position={[0.065, 0.235, -0.094]}>
+              <sphereGeometry args={[0.019, 12, 12]} />
+              <meshStandardMaterial color="#7f1d1d" roughness={0.42} />
+            </mesh>
+
+            {/* Handbrake lever & ratchet grip between front seats */}
+            <group position={[0.02, -0.03, 0.24]}>
+              <mesh position={[0, 0.04, 0.02]} rotation={[-0.36, 0, 0]} material={mats.powderSteelMat}>
+                <boxGeometry args={[0.018, 0.16, 0.022]} />
+              </mesh>
+              <mesh position={[0, 0.12, 0.05]} rotation={[-0.36, 0, 0]} material={mats.matteRubberMat}>
+                <cylinderGeometry args={[0.015, 0.014, 0.11, 10]} />
+              </mesh>
+              <mesh position={[0, 0.175, 0.07]} rotation={[-0.36, 0, 0]} material={mats.chromeMat}>
+                <cylinderGeometry args={[0.007, 0.007, 0.018, 8]} />
+              </mesh>
+            </group>
+          </group>
+
+          {/* Stitched Quilted Leatherette Bucket Seats + Contoured Headrests + Steel Runners */}
+          {[-0.35, 0.35].map((sx, idx) => (
+            <group key={idx} position={[sx, 0.46, 0.34]}>
+              <mesh geometry={geos.seatGeo} material={mats.leatherMat} castShadow receiveShadow />
+              {/* Steel seat mounting base frame */}
+              <mesh position={[0, -0.055, 0.02]} material={mats.powderSteelMat}>
+                <boxGeometry args={[0.38, 0.09, 0.36]} />
+              </mesh>
+              <mesh position={[-0.05, 0.65, 0.28]} material={mats.chromeMat}>
+                <cylinderGeometry args={[0.007, 0.007, 0.11, 8]} />
+              </mesh>
+              <mesh position={[0.05, 0.65, 0.28]} material={mats.chromeMat}>
+                <cylinderGeometry args={[0.007, 0.007, 0.11, 8]} />
+              </mesh>
+              <mesh
+                position={[0, 0.72, 0.29]}
+                rotation={[-0.08, 0, 0]}
+                geometry={geos.headrestGeo}
+                material={mats.leatherMat}
+                castShadow
+              />
+            </group>
+          ))}
+
+          {/* Sculpted Stitched Rear Bench Seat */}
+          <mesh
+            position={[0, 0.52, 1.24]}
+            geometry={geos.rearBenchGeo}
+            material={mats.leatherMat}
+            castShadow
+            receiveShadow
+          />
+        </group>
+
+        {/* REAR TAILGATE, CARRIER SPARE WHEEL, X-RIBBED JERRYCAN & MULTI-CHAMBER TAIL LAMPS */}
+        <group>
+          <mesh
+            position={[0, 0.635, 1.725]}
+            geometry={geos.tailgateGeo}
+            material={paintMat}
+            castShadow
+            receiveShadow
+          />
+          <mesh position={[0.52, 0.80, 1.758]} material={mats.chromeMat}>
+            <boxGeometry args={[0.08, 0.025, 0.018]} />
+          </mesh>
+
+          <mesh position={[-0.45, 0.52, 1.762]}>
+            <planeGeometry args={[0.36, 0.085]} />
+            <meshStandardMaterial map={plateTex} roughness={0.32} />
+          </mesh>
+
+          {/* Recessed Multi-Chamber Rear Tail Lamps */}
+          {[-0.64, 0.64].map((tx, idx) => (
+            <group key={idx} position={[tx, 0.60, 1.758]}>
+              <mesh material={mats.matteRubberMat}>
+                <boxGeometry args={[0.098, 0.214, 0.026]} />
+              </mesh>
               <mesh position={[0, 0.04, 0.015]}>
-                <boxGeometry args={[0.072, 0.10, 0.01]} />
+                <boxGeometry args={[0.074, 0.10, 0.01]} />
                 <meshStandardMaterial
                   ref={idx === 0 ? brakeMatRef : undefined}
                   color="#dc2626"
                   emissive="#ef4444"
                   emissiveIntensity={0.72}
-                  roughness={0.22}
+                  roughness={0.18}
                 />
               </mesh>
-              {/* Amber indicator lower */}
               <mesh position={[0, -0.055, 0.015]}>
-                <boxGeometry args={[0.072, 0.055, 0.01]} />
-                <meshStandardMaterial color="#d97706" emissive="#b45309" emissiveIntensity={0.22} />
+                <boxGeometry args={[0.074, 0.055, 0.01]} />
+                <meshStandardMaterial color="#d97706" emissive="#b45309" emissiveIntensity={0.24} />
               </mesh>
             </group>
           ))}
-          {/* Center-right reverse lamp */}
-          <mesh position={[0.45, 0.44, 1.756]}>
-            <boxGeometry args={[0.09, 0.055, 0.022]} />
+          <mesh position={[0.45, 0.44, 1.758]}>
+            <boxGeometry args={[0.092, 0.055, 0.022]} />
             <meshStandardMaterial
               ref={reverseMatRef}
               color="#f8fafc"
@@ -980,103 +1087,119 @@ export default function MahindraJeep({
             />
           </mesh>
 
-          {/* Tailgate-mounted Full-Size AT Spare Wheel */}
-          <group position={[0.14, 0.72, 1.88]} rotation={[0, Math.PI / 2, 0]}>
-            <mesh rotation={[0, 0, Math.PI / 2]} castShadow>
-              <cylinderGeometry args={[0.36, 0.36, 0.22, 24]} />
-              <meshStandardMaterial
-                map={tireTex.map}
-                bumpMap={tireTex.bump}
-                bumpScale={0.02}
-                color="#1b1e23"
-                roughness={0.86}
-              />
-            </mesh>
-            <mesh rotation={[0, 0, Math.PI / 2]}>
-              <cylinderGeometry args={[0.21, 0.21, 0.228, 18]} />
-              <meshStandardMaterial color="#252932" metalness={0.55} roughness={0.38} />
-            </mesh>
-            <mesh position={[0.115, 0, 0]} rotation={[0, Math.PI / 2, 0]}>
-              <torusGeometry args={[0.195, 0.018, 8, 20]} />
-              <meshStandardMaterial color="#cbd5e1" metalness={0.82} roughness={0.25} />
-            </mesh>
+          {/* Matching Lathe-Sculpted Full-Size Spare AT Wheel on Tailgate */}
+          <group position={[0.14, 0.72, 1.88]} rotation={[0, -Math.PI / 2, 0]}>
+            <mesh geometry={geos.spareTireGeo} material={mats.tireMat} castShadow />
+            <mesh geometry={geos.rimDishGeo} material={mats.rimDishMat} scale={[0.92, 0.92, 0.92]} />
+            <mesh geometry={geos.rimChromeGeo} material={mats.chromeMat} scale={[0.92, 0.92, 0.92]} />
           </group>
 
-          {/* Classic Rear Steel Jerrycan in Cage Bracket */}
+          {/* Pressed-Steel Olive Jerrycan with X-Ribbing, Retention Strap & Spout */}
           <group position={[-0.44, 0.72, 1.84]}>
             <mesh castShadow>
               <boxGeometry args={[0.24, 0.34, 0.14]} />
-              <meshStandardMaterial color="#364231" metalness={0.35} roughness={0.58} />
+              <meshStandardMaterial color="#384333" metalness={0.44} roughness={0.52} />
             </mesh>
-            {/* Jerrycan cap */}
-            <mesh position={[0.05, 0.18, 0.02]}>
+            <mesh position={[0, 0, 0]} material={mats.powderSteelMat}>
+              <boxGeometry args={[0.252, 0.024, 0.152]} />
+            </mesh>
+            <mesh position={[0, 0.02, 0.072]} rotation={[0, 0, 0.68]}>
+              <boxGeometry args={[0.18, 0.014, 0.012]} />
+              <meshStandardMaterial color="#2c3628" metalness={0.45} roughness={0.5} />
+            </mesh>
+            <mesh position={[0, 0.02, 0.072]} rotation={[0, 0, -0.68]}>
+              <boxGeometry args={[0.18, 0.014, 0.012]} />
+              <meshStandardMaterial color="#2c3628" metalness={0.45} roughness={0.5} />
+            </mesh>
+            <mesh position={[0.05, 0.18, 0.02]} material={mats.powderSteelMat}>
               <cylinderGeometry args={[0.022, 0.022, 0.03, 10]} />
-              <meshStandardMaterial color={darkSteel} metalness={0.5} roughness={0.45} />
             </mesh>
           </group>
-
-          {/* Exhaust tailpipe under rear left */}
-          <mesh position={[-0.50, 0.21, 1.66]} rotation={[Math.PI / 2, 0, 0]}>
-            <cylinderGeometry args={[0.026, 0.026, 0.42, 10]} />
-            <meshStandardMaterial color="#64748b" metalness={0.75} roughness={0.38} />
-          </mesh>
         </group>
+      </group>
 
-        {/* RAISED SUSPENSION COILS / SHOCK STRUTS */}
-        {WHEEL_MOUNT_COORDS.map((coord, idx) => (
-          <mesh
+      {/* LIVE ARTICULATING SOLID FRONT & REAR AXLES + STEERING TIE-ROD */}
+      <group ref={frontAxleRef} position={[0, JEEP_WHEEL_MOUNTS[0][1] + JEEP_EQ_SUSP_OFFSET, -1.19]}>
+        <mesh rotation={[0, 0, Math.PI / 2]} material={mats.powderSteelMat}>
+          <cylinderGeometry args={[0.035, 0.035, 1.38, 12]} />
+        </mesh>
+        <mesh position={[0.14, 0, 0]} material={mats.powderSteelMat}>
+          <sphereGeometry args={[0.095, 14, 12]} />
+        </mesh>
+        {/* Front steering drag link / tie rod */}
+        <mesh position={[0, 0.028, 0.08]} rotation={[0, 0, Math.PI / 2]} material={mats.brushedMetalMat}>
+          <cylinderGeometry args={[0.012, 0.012, 1.24, 8]} />
+        </mesh>
+      </group>
+
+      <group ref={rearAxleRef} position={[0, JEEP_WHEEL_MOUNTS[2][1] + JEEP_EQ_SUSP_OFFSET, 1.19]}>
+        <mesh rotation={[0, 0, Math.PI / 2]} material={mats.powderSteelMat}>
+          <cylinderGeometry args={[0.037, 0.037, 1.38, 12]} />
+        </mesh>
+        <mesh position={[0.06, 0, 0]} material={mats.powderSteelMat}>
+          <sphereGeometry args={[0.102, 14, 12]} />
+        </mesh>
+      </group>
+
+      {/* FOUR ARTICULATED LATHE AT WHEELS, 5-SLOT DEEP-DISH RIMS, BRAKE DISCS & CALIPERS */}
+      {JEEP_WHEEL_MOUNTS.map((pos, idx) => {
+        const isLeft = idx % 2 === 0;
+        const isFront = idx < 2;
+        return (
+          <group
             key={idx}
-            position={[coord[0] * 0.72, 0.36, coord[2]]}
-            rotation={[0, 0, coord[0] > 0 ? 0.12 : -0.12]}
+            ref={(el) => {
+              wheelMountRefs.current[idx] = el;
+            }}
+            position={[pos[0], pos[1] + JEEP_EQ_SUSP_OFFSET, pos[2]]}
           >
-            <cylinderGeometry args={[0.026, 0.026, 0.34, 10]} />
-            <meshStandardMaterial color="#334155" metalness={0.65} roughness={0.38} />
-          </mesh>
-        ))}
-      </group>
+            <group
+              ref={(el) => {
+                wheelSteerRefs.current[idx] = el;
+              }}
+            >
+              {/* Fixed Brake Caliper on Knuckle (non-spinning) */}
+              <group rotation={[0, isLeft ? Math.PI : 0, 0]}>
+                <mesh geometry={geos.caliperGeo} material={mats.caliperMat} />
+              </group>
 
-      {/* LIVE SOLID FRONT & REAR AXLE HOUSINGS WITH DIFFERENTIAL PUMPKINS */}
-      <group ref={frontAxleRef} position={[0, WHEEL_MOUNT_COORDS[0][1] + EQ_SUSP_OFFSET, -1.19]}>
-        <mesh rotation={[0, 0, Math.PI / 2]}>
-          <cylinderGeometry args={[0.036, 0.036, 1.38, 12]} />
-          <meshStandardMaterial color={darkSteel} metalness={0.5} roughness={0.58} />
-        </mesh>
-        <mesh position={[0.14, 0, 0]}>
-          <sphereGeometry args={[0.095, 12, 10]} />
-          <meshStandardMaterial color="#1f232b" metalness={0.52} roughness={0.56} />
-        </mesh>
-      </group>
+              <group
+                ref={(el) => {
+                  wheelSpinRefs.current[idx] = el;
+                }}
+              >
+                {/* Lathe AT Tire Carcass */}
+                <mesh
+                  geometry={geos.tireCarcassGeo}
+                  material={mats.tireMat}
+                  castShadow
+                  receiveShadow
+                />
 
-      <group ref={rearAxleRef} position={[0, WHEEL_MOUNT_COORDS[2][1] + EQ_SUSP_OFFSET, 1.19]}>
-        <mesh rotation={[0, 0, Math.PI / 2]}>
-          <cylinderGeometry args={[0.038, 0.038, 1.38, 12]} />
-          <meshStandardMaterial color={darkSteel} metalness={0.5} roughness={0.58} />
-        </mesh>
-        <mesh position={[0.06, 0, 0]}>
-          <sphereGeometry args={[0.10, 12, 10]} />
-          <meshStandardMaterial color="#1f232b" metalness={0.52} roughness={0.56} />
-        </mesh>
-      </group>
-
-      {/* FOUR ARTICULATED ALL-TERRAIN WHEELS */}
-      {WHEEL_MOUNT_COORDS.map((pos, idx) => (
-        <AllTerrainWheel
-          key={idx}
-          side={idx % 2 === 0 ? -1 : 1}
-          isFront={idx < 2}
-          tireTex={tireTex}
-          mountPos={pos}
-          mountRef={(el) => {
-            wheelMountRefs.current[idx] = el;
-          }}
-          steerRef={(el) => {
-            wheelSteerRefs.current[idx] = el;
-          }}
-          spinRef={(el) => {
-            wheelSpinRefs.current[idx] = el;
-          }}
-        />
-      ))}
+                {/* Rim & Ventilated Brake Disc */}
+                <group rotation={[0, isLeft ? Math.PI : 0, 0]}>
+                  <mesh geometry={geos.brakeDiscGeo} material={mats.brakeDiscMat} />
+                  <mesh geometry={geos.rimDishGeo} material={mats.rimDishMat} />
+                  <mesh geometry={geos.rimChromeGeo} material={mats.chromeMat} />
+                  <mesh
+                    position={[JEEP_TIRE_WIDTH * 0.44, 0, 0]}
+                    rotation={[0, 0, Math.PI / 2]}
+                    material={isFront ? mats.chromeMat : mats.powderSteelMat}
+                  >
+                    <cylinderGeometry args={[0.048, 0.056, isFront ? 0.062 : 0.036, 14]} />
+                  </mesh>
+                  {isFront && (
+                    <mesh position={[JEEP_TIRE_WIDTH * 0.56, 0, 0]} rotation={[0, 0, Math.PI / 2]}>
+                      <cylinderGeometry args={[0.034, 0.034, 0.02, 10]} />
+                      <meshStandardMaterial color="#991b1b" metalness={0.5} roughness={0.35} />
+                    </mesh>
+                  )}
+                </group>
+              </group>
+            </group>
+          </group>
+        );
+      })}
     </group>
   );
 }

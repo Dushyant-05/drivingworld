@@ -651,6 +651,9 @@ export default function MountainRoad({ isMobile = false }: { isMobile?: boolean 
       'junction-tea',
       'gantry-nh',
       'gantry-town',
+      'pass-sikkim',
+      'monastery-sign',
+      'waterfall-warn',
     ];
     const sTex = {} as Record<IndianSignKind, THREE.CanvasTexture>;
     for (const k of kinds) {

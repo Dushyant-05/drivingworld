@@ -24,6 +24,7 @@ import TerrainMesh from './Environment/TerrainMesh';
 import MountainRoad from './Environment/MountainRoad';
 import FoliageInstanced from './Environment/FoliageInstanced';
 import IndianStructures from './Environment/IndianStructures';
+import HimalayanDetails from './Environment/HimalayanDetails';
 import LivingWorldDetails from './Environment/LivingWorldDetails';
 import IndianTraffic from './Environment/IndianTraffic';
 import MahindraJeep from './Vehicle/MahindraJeep';
@@ -483,6 +484,11 @@ const GameCanvas = memo(function GameCanvas({
           isMobile={isMobile}
         />
         <IndianStructures telemetryRef={telemetryRef} isMobile={isMobile} />
+        <HimalayanDetails
+          telemetryRef={telemetryRef}
+          graphicsQuality={settings.graphicsQuality}
+          isMobile={isMobile}
+        />
         <LivingWorldDetails
           telemetryRef={telemetryRef}
           graphicsQuality={settings.graphicsQuality}
@@ -499,6 +505,7 @@ const GameCanvas = memo(function GameCanvas({
           telemetryRef={telemetryRef}
           paintColor={settings.paintColor}
           isMobile={isMobile}
+          cameraMode={cameraMode}
         />
 
         <CameraRig

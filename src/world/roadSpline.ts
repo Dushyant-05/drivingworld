@@ -309,6 +309,12 @@ function buildBranchSamples(
   return { samples, totalLength };
 }
 
+const COARSE_CELL_SIZE = 80;
+const COARSE_MIN_X = -1400;
+const COARSE_MIN_Z = -1850;
+const COARSE_COLS = 44; // covers [-1400..2120]
+const COARSE_ROWS = 44; // covers [-1850..1670]
+
 class IndianRoadNetwork {
   public readonly curve: THREE.CatmullRomCurve3;
   public readonly samples: RoadSample[];
@@ -319,6 +325,8 @@ class IndianRoadNetwork {
   private readonly roadById = new Map<RoadId, RoadBranch>();
   private readonly spatialGrid = new Map<number, SpatialEntry[]>();
   private readonly coarseEntries: SpatialEntry[] = [];
+  private readonly coarseNearestRoad = new Int16Array(COARSE_COLS * COARSE_ROWS);
+  private readonly coarseNearestSample = new Int16Array(COARSE_COLS * COARSE_ROWS);
   private cachedMapData: WorldMapData | null = null;
 
   constructor() {
@@ -586,6 +594,32 @@ class IndianRoadNetwork {
         }
       }
     }
+
+    // Precompute nearest road & sample index at every 80m coarse cell center for O(1) off-road lookup
+    for (let gz = 0; gz < COARSE_ROWS; gz++) {
+      const cz = COARSE_MIN_Z + (gz + 0.5) * COARSE_CELL_SIZE;
+      for (let gx = 0; gx < COARSE_COLS; gx++) {
+        const cx = COARSE_MIN_X + (gx + 0.5) * COARSE_CELL_SIZE;
+        let cBestDistSq = Infinity;
+        let cBestRoad = 0;
+        let cBestSample = 0;
+        for (let i = 0; i < this.coarseEntries.length; i++) {
+          const entry = this.coarseEntries[i];
+          const p = this.roads[entry.roadIdx].samples[entry.sampleIdx].point;
+          const dx = cx - p.x;
+          const dz = cz - p.z;
+          const dSq = dx * dx + dz * dz;
+          if (dSq < cBestDistSq) {
+            cBestDistSq = dSq;
+            cBestRoad = entry.roadIdx;
+            cBestSample = entry.sampleIdx;
+          }
+        }
+        const cellIdx = gz * COARSE_COLS + gx;
+        this.coarseNearestRoad[cellIdx] = cBestRoad;
+        this.coarseNearestSample[cellIdx] = cBestSample;
+      }
+    }
   }
 
   public getRoad(roadId: RoadId): RoadBranch {
@@ -655,35 +689,71 @@ class IndianRoadNetwork {
       }
     }
 
-    // If not found within immediate 3x3 cells (deep off-road), scan coarse samples + refine
+    // If not found within immediate 3x3 cells (deep off-road), use O(1) 2x2 coarse grid cells + refine
     if (bestDistSq > 44 * 44) {
-      for (let i = 0; i < this.coarseEntries.length; i++) {
-        const entry = this.coarseEntries[i];
-        const p = this.roads[entry.roadIdx].samples[entry.sampleIdx].point;
-        const dx = x - p.x;
-        const dz = z - p.z;
-        const dSq = dx * dx + dz * dz;
-        if (dSq < bestDistSq) {
-          bestDistSq = dSq;
-          bestRoadIdx = entry.roadIdx;
-          bestSampleIdx = entry.sampleIdx;
-        }
-      }
+      const fx = (x - COARSE_MIN_X) / COARSE_CELL_SIZE - 0.5;
+      const fz = (z - COARSE_MIN_Z) / COARSE_CELL_SIZE - 0.5;
+      if (fx >= -0.5 && fx <= COARSE_COLS - 0.5 && fz >= -0.5 && fz <= COARSE_ROWS - 0.5) {
+        const gx0 = Math.max(0, Math.min(COARSE_COLS - 1, Math.floor(fx)));
+        const gz0 = Math.max(0, Math.min(COARSE_ROWS - 1, Math.floor(fz)));
+        const gx1 = Math.min(COARSE_COLS - 1, gx0 + 1);
+        const gz1 = Math.min(COARSE_ROWS - 1, gz0 + 1);
 
-      const road = this.roads[bestRoadIdx];
-      const count = road.samples.length;
-      const centerIdx = bestSampleIdx;
-      for (let offset = -10; offset <= 10; offset++) {
-        const idx = road.closed
-          ? (centerIdx + offset + count) % count
-          : Math.max(0, Math.min(count - 1, centerIdx + offset));
-        const p = road.samples[idx].point;
-        const dx = x - p.x;
-        const dz = z - p.z;
-        const dSq = dx * dx + dz * dz;
-        if (dSq < bestDistSq) {
-          bestDistSq = dSq;
-          bestSampleIdx = idx;
+        const cIdx0 = gz0 * COARSE_COLS + gx0;
+        const cIdx1 = gz0 * COARSE_COLS + gx1;
+        const cIdx2 = gz1 * COARSE_COLS + gx0;
+        const cIdx3 = gz1 * COARSE_COLS + gx1;
+
+        for (let k = 0; k < 4; k++) {
+          const cellIdx = k === 0 ? cIdx0 : k === 1 ? cIdx1 : k === 2 ? cIdx2 : cIdx3;
+          const rIdx = this.coarseNearestRoad[cellIdx];
+          const centerSample = this.coarseNearestSample[cellIdx];
+          const road = this.roads[rIdx];
+          const count = road.samples.length;
+          for (let offset = -14; offset <= 14; offset++) {
+            const idx = road.closed
+              ? (centerSample + offset + count) % count
+              : Math.max(0, Math.min(count - 1, centerSample + offset));
+            const p = road.samples[idx].point;
+            const dx = x - p.x;
+            const dz = z - p.z;
+            const dSq = dx * dx + dz * dz;
+            if (dSq < bestDistSq) {
+              bestDistSq = dSq;
+              bestRoadIdx = rIdx;
+              bestSampleIdx = idx;
+            }
+          }
+        }
+      } else {
+        for (let i = 0; i < this.coarseEntries.length; i++) {
+          const entry = this.coarseEntries[i];
+          const p = this.roads[entry.roadIdx].samples[entry.sampleIdx].point;
+          const dx = x - p.x;
+          const dz = z - p.z;
+          const dSq = dx * dx + dz * dz;
+          if (dSq < bestDistSq) {
+            bestDistSq = dSq;
+            bestRoadIdx = entry.roadIdx;
+            bestSampleIdx = entry.sampleIdx;
+          }
+        }
+
+        const road = this.roads[bestRoadIdx];
+        const count = road.samples.length;
+        const centerIdx = bestSampleIdx;
+        for (let offset = -12; offset <= 12; offset++) {
+          const idx = road.closed
+            ? (centerIdx + offset + count) % count
+            : Math.max(0, Math.min(count - 1, centerIdx + offset));
+          const p = road.samples[idx].point;
+          const dx = x - p.x;
+          const dz = z - p.z;
+          const dSq = dx * dx + dz * dz;
+          if (dSq < bestDistSq) {
+            bestDistSq = dSq;
+            bestSampleIdx = idx;
+          }
         }
       }
     }

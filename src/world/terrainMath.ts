@@ -1,3 +1,4 @@
+import { createDirtTrailQueryResult, getDirtTrailNetwork } from './dirtTrails';
 import { RIVER_WATER_Y, queryRiver } from './riverMath';
 import {
   LANDMARK_T,
@@ -128,50 +129,80 @@ function smoothstep(edge0: number, edge1: number, x: number): number {
   return t * t * (3 - 2 * t);
 }
 
-export function getNaturalLandscapeHeight(
-  x: number,
-  z: number,
-  regionId: WorldRegionId,
-  nearestRoadY: number,
-): number {
-  // Northern/Northeastern sector rises into lush Khasi & Eastern Himalayan foothills;
-  // Southern/Central Brahmaputra plains stay fertile, spacious, and gently undulating.
-  const northHills = smoothstep(-490, -960, z) * smoothstep(-760, -260, x);
-  const neSlope = smoothstep(520, 960, x) * smoothstep(-280, -820, z) * 0.72;
-  const mFactor = Math.min(1.15, northHills + neSlope);
+/**
+ * Pure continuous Assam & Meghalaya topography free of road-Voronoi discontinuities:
+ * - Southern/central Brahmaputra floodplains with gentle rolling contours
+ * - Northern & northeastern Khasi/Karbi layered ridges, domain-warped rounded domes,
+ *   terraced plateau benches, and soft natural erosion gullies
+ * - Smooth outer valley rim framing the basin without vertical cliffs inside playable bounds
+ */
+export function getBaseLandscapeHeight(x: number, z: number): number {
+  // Smooth domain warping breaks up axis-aligned ridges into natural meandering spurs & saddles
+  const warpX = fbm2D(x * 0.0017 + 4.1, z * 0.0017 - 2.3, 3) * 140;
+  const warpZ = fbm2D(x * 0.0017 - 3.7, z * 0.0017 + 1.9, 3) * 140;
+  const wx = x + warpX;
+  const wz = z + warpZ;
 
-  const rolling = fbm2D(x * 0.0032 + 2.4, z * 0.0032 - 1.9, 4);
-  const ridged = Math.pow(
-    1 - Math.abs(fbm2D(x * 0.0044 - 1.1, z * 0.0044 + 3.2, 3)),
-    2,
-  );
-  const detail = fbm2D(x * 0.016, z * 0.016, 3);
-  const microSlope = fbm2D(x * 0.042, z * 0.042, 2) * 0.34;
+  const rolling = fbm2D(x * 0.0028 + 2.4, z * 0.0028 - 1.9, 4);
+  const detail = fbm2D(x * 0.013, z * 0.013, 3);
+  const microSlope = fbm2D(x * 0.036, z * 0.036, 2) * 0.28;
 
-  // Outer perimeter basin hills around expanded world center (300, -150)
-  const dx = (x - 300) / 1180;
-  const dz = (z + 150) / 1180;
+  // Rounded Meghalaya hill domes & soft crests (C1 continuous, no sharp |fbm| cusps)
+  const macroRaw = 0.5 + 0.5 * fbm2D(wx * 0.0022 + 1.2, wz * 0.0022 + 0.8, 4);
+  const domeRelief = macroRaw * macroRaw * (3 - 2 * macroRaw);
+  const ridgeNoise = fbm2D(wx * 0.0044 - 2.1, wz * 0.0044 + 3.4, 3);
+  const roundedRidge = Math.max(0, 1 - Math.sqrt(ridgeNoise * ridgeNoise + 0.085)) * 1.15;
+
+  // Natural Assam/Meghalaya foothills rising gradually from Brahmaputra plains north & northeast
+  const northFoothill = smoothstep(-290, -1380, z);
+  const westShoulder = smoothstep(-1300, -560, x);
+  const eastPlainsFade = 1 - smoothstep(760, 1320, x) * 0.45 * (1 - smoothstep(-620, -1100, z));
+  const karbiHump =
+    (1 - smoothstep(220, 680, Math.hypot(x - 390, z + 610))) * 0.42 +
+    (1 - smoothstep(260, 740, Math.hypot(x - 820, z + 780))) * 0.55;
+  const hillMask = Math.min(1.15, Math.max(northFoothill * westShoulder * eastPlainsFade, karbiHump));
+
+  // Terraced plateau benches + soft drainage gullies down mountain flanks
+  const rawHills = domeRelief * 46 + roundedRidge * 28;
+  const terracedHills = rawHills + Math.sin(rawHills * 0.24) * 1.3;
+  const gullyNoise = fbm2D(wx * 0.0054 + 7.2, wz * 0.0054 - 5.1, 2);
+  const gullyCarve = Math.exp(-(gullyNoise * gullyNoise) / 0.042) * 6.8;
+
+  const valleyBase = 9.2 + rolling * 2.8 + detail * 0.65 + microSlope;
+  const mountainTarget =
+    17.0 +
+    northFoothill * 31.0 +
+    (terracedHills - gullyCarve) * (0.45 + hillMask * 0.68) +
+    detail * 2.2;
+
+  // Outer perimeter basin hills rising smoothly outside road loop
+  const dx = (x - 300) / 1280;
+  const dz = (z + 150) / 1280;
   const radial = Math.sqrt(dx * dx + dz * dz);
-  const rimFactor = smoothstep(0.95, 1.42, radial);
-  const ridgePeaks =
-    rimFactor *
-    (58 + ridged * 155 + Math.abs(fbm2D(x * 0.0038, z * 0.0038, 3)) * 62);
+  const rimFactor = smoothstep(1.02, 1.58, radial);
+  const rimHills =
+    rimFactor * (52 + domeRelief * 84 + roundedRidge * 46 + detail * 3.2);
 
-  const valleyBase = 9.0 + rolling * 3.8 + detail * 0.85 + microSlope;
-  const mountainHeight =
-    nearestRoadY * 0.45 + 21 + ridged * 52 + Math.abs(rolling) * 30 + detail * 4.5;
+  let h = valleyBase + (mountainTarget - valleyBase) * Math.min(1, hillMask) + rimHills;
 
-  let h =
-    valleyBase + (mountainHeight - valleyBase) * Math.min(1, mFactor) + ridgePeaks;
-
-  // Rolling contoured tea estate mounds in Upper Assam Tea Gardens
-  if (regionId === 'tea-gardens') {
+  // Continuous rolling tea estate mounds around Upper Assam Tea Gardens (-560, -640)
+  const teaZoneMask = 1 - smoothstep(160, 380, Math.hypot(x + 560, z + 640));
+  if (teaZoneMask > 0.001) {
     const teaMound =
-      Math.max(0, rolling) * 6.5 + Math.sin(x * 0.04 + z * 0.028) * 0.52;
-    h += teaMound * 0.68;
+      Math.max(0, rolling) * 4.6 + Math.sin(x * 0.036 + z * 0.025) * 0.42;
+    h += teaZoneMask * teaMound;
   }
 
   return h;
+}
+
+export function getNaturalLandscapeHeight(
+  x: number,
+  z: number,
+  _regionId?: WorldRegionId,
+  _nearestRoadY?: number,
+): number {
+  return getBaseLandscapeHeight(x, z);
 }
 
 export interface TerrainSample {
@@ -181,6 +212,9 @@ export interface TerrainSample {
   halfWidth: number;
   regionId: WorldRegionId;
   isRoadBed: boolean;
+  isDirtTrail: boolean;
+  trailFactor: number;
+  dirtTrackRut: number;
   isPaddyPlot: boolean;
   isPaddyBund: boolean;
   isTeaZone: boolean;
@@ -190,6 +224,7 @@ export interface TerrainSample {
 }
 
 const _roadQueryScratch = createRoadQueryResult();
+const _trailQueryScratch = createDirtTrailQueryResult();
 
 export function createTerrainSample(): TerrainSample {
   return {
@@ -199,6 +234,9 @@ export function createTerrainSample(): TerrainSample {
     halfWidth: 5.4,
     regionId: 'assam-countryside',
     isRoadBed: false,
+    isDirtTrail: false,
+    trailFactor: 0,
+    dirtTrackRut: 0,
     isPaddyPlot: false,
     isPaddyBund: false,
     isTeaZone: false,
@@ -220,12 +258,17 @@ export function sampleTerrainInto(
   const nt = roadInfo.t;
   const isMain = roadInfo.roadId === 'main';
 
-  const natural = getNaturalLandscapeHeight(x, z, roadInfo.regionId, roadInfo.roadY);
+  const natural = getBaseLandscapeHeight(x, z);
   const riverQ = queryRiver(x, z);
 
   // Broaden flat roadside apron around Town, Toll Plaza, Petrol Pump, Dhaba, and Viewpoints
   let shoulderPad = ROAD_SHOULDER_WIDTH;
-  let blendSpan = 19.0;
+  const heightDiff = Math.abs(natural - roadInfo.roadY);
+  let blendSpan =
+    roadInfo.regionId === 'northeast-mountains' || heightDiff > 8
+      ? 42.0 + Math.min(34.0, heightDiff * 0.85)
+      : 24.0;
+
   const nearPetrol = isMain && Math.abs(nt - LANDMARK_T.PETROL_PUMP) < 0.022;
   const nearDhaba = isMain && Math.abs(nt - LANDMARK_T.HIGHWAY_DHABA) < 0.022;
   const nearToll = isMain && Math.abs(nt - LANDMARK_T.TOLL_PLAZA) < 0.02;
@@ -236,17 +279,19 @@ export function sampleTerrainInto(
 
   if (roadInfo.regionId === 'indian-town') {
     shoulderPad = 24.0;
-    blendSpan = 22.0;
+    blendSpan = 26.0;
   } else if (nearPetrol || nearDhaba || nearToll) {
     shoulderPad = 25.0;
-    blendSpan = 20.0;
+    blendSpan = 26.0;
   } else if (nearView) {
     shoulderPad = 10.5;
-    blendSpan = 16.0;
+    blendSpan = 38.0;
+  } else if (roadInfo.regionId === 'northeast-mountains') {
+    shoulderPad = 3.2;
   }
 
-  const innerClear = hw + 2.6;
-  const flatEnd = hw + Math.max(shoulderPad, 3.8);
+  const innerClear = hw + 2.4;
+  const flatEnd = hw + Math.max(shoulderPad, 3.6);
 
   let height: number;
   let isRoadBed = false;
@@ -258,15 +303,15 @@ export function sampleTerrainInto(
     isRoadBed = true;
   } else if (dist <= flatEnd && !roadInfo.isBridge) {
     const tSh = smoothstep(innerClear, flatEnd, dist);
-    height = roadInfo.roadY - 0.20 + tSh * 0.10;
+    height = roadInfo.roadY - 0.20 + tSh * 0.12;
   } else {
+    // Gentle C1 slope transition away from road shoulder into surrounding hills/valley
     const blend = smoothstep(flatEnd, flatEnd + blendSpan, dist);
     const baseShoulder =
       roadInfo.isBridge && inRiverWaterSpan
         ? Math.min(roadInfo.roadY - 0.5, natural)
-        : roadInfo.roadY - 0.10;
-    const curveBlend = natural > baseShoulder ? Math.pow(blend, 2.2) : blend;
-    height = baseShoulder + (natural - baseShoulder) * curveBlend;
+        : roadInfo.roadY - 0.08;
+    height = baseShoulder + (natural - baseShoulder) * blend;
   }
 
   // Ground paved town cross-streets & highway forecourt aprons flush against terrain
@@ -293,6 +338,25 @@ export function sampleTerrainInto(
     }
   }
 
+  // Blend driveable mountain & foothill dirt tracks smoothly into landscape
+  let isDirtTrail = false;
+  let trailFactor = 0;
+  let dirtTrackRut = 0;
+  if (!isRoadBed && !inRiverWaterSpan) {
+    const dirtTrails = getDirtTrailNetwork(getBaseLandscapeHeight);
+    const trailQ = dirtTrails.queryXZInto(x, z, _trailQueryScratch);
+    if (trailQ.blendWeight > 0.001) {
+      const roadClear = smoothstep(hw + 2.0, hw + 7.2, dist);
+      const trailBlend = trailQ.blendWeight * roadClear;
+      height = height + (trailQ.trailY - height) * trailBlend;
+      trailFactor = trailBlend;
+      if (trailQ.isOnTrail && dist > hw + 1.8) {
+        isDirtTrail = true;
+        dirtTrackRut = Math.max(0, 1 - Math.abs(Math.abs(trailQ.signedLateral) - 0.88) / 0.65);
+      }
+    }
+  }
+
   // Carve winding Assam River & Tributary Stream smoothly (including underneath bridges!)
   let isRiverBed = false;
   let isRiverBank = false;
@@ -308,6 +372,7 @@ export function sampleTerrainInto(
     height = height + (riverQ.bedTargetY - height) * finalCarve;
     if (riverQ.distToCenter < riverQ.halfWidth + 1.5) {
       isRiverBed = true;
+      isDirtTrail = false;
     } else if (riverQ.bankFactor > 0.25 && height < RIVER_WATER_Y + 2.3) {
       isRiverBank = true;
     }
@@ -324,7 +389,10 @@ export function sampleTerrainInto(
       const bowl = 1 - smoothstep(pond.radius * 0.55, pond.radius + 6, pDist);
       const targetBed = pond.waterY - 1.65;
       height = height + (targetBed - height) * bowl;
-      if (pDist < pond.radius + 1.5) isPond = true;
+      if (pDist < pond.radius + 1.5) {
+        isPond = true;
+        isDirtTrail = false;
+      }
     }
   }
 
@@ -332,7 +400,11 @@ export function sampleTerrainInto(
   let isPaddyPlot = false;
   let isPaddyBund = false;
   const isTeaZone =
-    roadInfo.regionId === 'tea-gardens' && dist > hw + 5.0 && !isRiverBed && !isRiverBank;
+    roadInfo.regionId === 'tea-gardens' &&
+    dist > hw + 5.0 &&
+    !isRiverBed &&
+    !isRiverBank &&
+    !isDirtTrail;
 
   if (
     roadInfo.regionId === 'assam-countryside' &&
@@ -340,6 +412,7 @@ export function sampleTerrainInto(
     !isPond &&
     !isRiverBed &&
     !isRiverBank &&
+    !isDirtTrail &&
     dist > hw + 4.5 &&
     dist < 260 &&
     height > RIVER_WATER_Y + 1.1 &&
@@ -366,6 +439,9 @@ export function sampleTerrainInto(
   out.halfWidth = hw;
   out.regionId = roadInfo.regionId;
   out.isRoadBed = isRoadBed;
+  out.isDirtTrail = isDirtTrail;
+  out.trailFactor = trailFactor;
+  out.dirtTrackRut = dirtTrackRut;
   out.isPaddyPlot = isPaddyPlot;
   out.isPaddyBund = isPaddyBund;
   out.isTeaZone = isTeaZone;

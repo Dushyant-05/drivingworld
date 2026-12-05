@@ -14,10 +14,12 @@ import {
   type WorldRegionId,
   roadSpline,
 } from './roadSpline';
+import { createDirtTrailQueryResult, getDirtTrailNetwork } from './dirtTrails';
 import { getMedianIntervals, shouldHaveGuardrailOnRoad } from './terrainGeometry';
 import {
   ASSAM_PONDS,
   fbm2D,
+  getBaseLandscapeHeight,
   getSpurRoadSpecs,
   getTerrainHeight,
   getTerrainSlope,
@@ -51,7 +53,10 @@ export type IndianSignKind =
   | 'junction-jorhat'
   | 'junction-tea'
   | 'gantry-nh'
-  | 'gantry-town';
+  | 'gantry-town'
+  | 'pass-sikkim'
+  | 'monastery-sign'
+  | 'waterfall-warn';
 
 export interface SignPlacement {
   position: [number, number, number];
@@ -99,6 +104,10 @@ export type StructureKind =
   | 'market-stall'
   | 'bus-stop'
   | 'temple'
+  | 'monastery'
+  | 'chorten'
+  | 'prayer-wheel-shrine'
+  | 'himalayan-house'
   | 'viewpoint'
   | 'billboard';
 
@@ -115,6 +124,7 @@ export interface StructurePlacement {
 export type ParkedVehicleKind =
   | 'sedan'
   | 'suv'
+  | 'van'
   | 'hatchback'
   | 'truck'
   | 'auto'
@@ -207,6 +217,28 @@ export interface BridgePierPlacement {
   height: number;
 }
 
+export interface WaterfallPlacement {
+  crestPos: [number, number, number];
+  poolPos: [number, number, number];
+  rotationY: number;
+  width: number;
+  height: number;
+}
+
+export interface PrayerFlagSpan {
+  startPos: [number, number, number];
+  endPos: [number, number, number];
+  sag: number;
+  flagCount: number;
+  scale: number;
+}
+
+export interface PrayerFlagPole {
+  position: [number, number, number];
+  rotationY: number;
+  height: number;
+}
+
 export interface WorldPropsData {
   bambooClumps: FloraInstanceData[];
   betelPalms: FloraInstanceData[];
@@ -218,6 +250,9 @@ export interface WorldPropsData {
   jungleCanopyTrees: FloraInstanceData[];
   hillTrees: FloraInstanceData[];
   hillPineTrees: FloraInstanceData[];
+  mountainFirTrees: FloraInstanceData[];
+  rhododendronTrees: FloraInstanceData[];
+  hillFerns: FloraInstanceData[];
   roadsideShrubs: FloraInstanceData[];
   reedClumps: FloraInstanceData[];
   grassTufts: FloraInstanceData[];
@@ -240,6 +275,9 @@ export interface WorldPropsData {
   spurRoads: SpurRoadSlab[];
   culverts: CulvertPlacement[];
   bridgePiers: BridgePierPlacement[];
+  waterfalls: WaterfallPlacement[];
+  prayerFlagSpans: PrayerFlagSpan[];
+  prayerFlagPoles: PrayerFlagPole[];
 }
 
 function seededRandom(seed: number) {
@@ -323,6 +361,9 @@ export function getWorldPropsData(): WorldPropsData {
   const jungleCanopyTrees: FloraInstanceData[] = [];
   const hillTrees: FloraInstanceData[] = [];
   const hillPineTrees: FloraInstanceData[] = [];
+  const mountainFirTrees: FloraInstanceData[] = [];
+  const rhododendronTrees: FloraInstanceData[] = [];
+  const hillFerns: FloraInstanceData[] = [];
   const roadsideShrubs: FloraInstanceData[] = [];
   const reedClumps: FloraInstanceData[] = [];
   const grassTufts: FloraInstanceData[] = [];
@@ -343,6 +384,9 @@ export function getWorldPropsData(): WorldPropsData {
   const spurRoads: SpurRoadSlab[] = [];
   const culverts: CulvertPlacement[] = [];
   const bridgePiers: BridgePierPlacement[] = [];
+  const waterfalls: WaterfallPlacement[] = [];
+  const prayerFlagSpans: PrayerFlagSpan[] = [];
+  const prayerFlagPoles: PrayerFlagPole[] = [];
 
   // 1. Guardrail posts & Bridge Piers across ALL roads
   for (const road of roadSpline.roads) {
@@ -447,6 +491,9 @@ export function getWorldPropsData(): WorldPropsData {
     { roadId: 'main', t: 0.095, kind: 'tea-estate-sign' },
     { roadId: 'main', t: 0.14, kind: 'speed-60' },
     { roadId: 'main', t: 0.25, kind: 'speed-40' },
+    { roadId: 'main', t: 0.23, kind: 'waterfall-warn' },
+    { roadId: 'main', t: 0.305, kind: 'pass-sikkim' },
+    { roadId: 'main', t: 0.334, kind: 'monastery-sign' },
     { roadId: 'main', t: 0.39, kind: 'speed-40' },
     { roadId: 'main', t: 0.565, kind: 'speed-100' },
     { roadId: 'main', t: 0.625, kind: 'narrow-bridge' },
@@ -467,6 +514,8 @@ export function getWorldPropsData(): WorldPropsData {
     { roadId: 'riverside-boulevard', t: 0.18, kind: 'speed-60' },
     { roadId: 'riverside-boulevard', t: 0.45, kind: 'narrow-bridge' },
     { roadId: 'hill-valley-connector', t: 0.25, kind: 'speed-40' },
+    { roadId: 'hill-valley-connector', t: 0.31, kind: 'monastery-sign' },
+    { roadId: 'hill-valley-connector', t: 0.61, kind: 'waterfall-warn' },
     { roadId: 'hill-valley-connector', t: 0.78, kind: 'junction-jorhat' },
   ];
 
@@ -714,6 +763,8 @@ export function getWorldPropsData(): WorldPropsData {
     { roadId: 'main' as RoadId, t: 0.044, side: -1 as const, off: 5.2, kind: 'fruit-vendor' as const },
     { roadId: 'main' as RoadId, t: 0.082, side: 1 as const, off: 6.2, kind: 'kirana-shop' as const },
     { roadId: 'main' as RoadId, t: 0.155, side: -1 as const, off: 6.0, kind: 'tea-stall' as const },
+    { roadId: 'main' as RoadId, t: 0.348, side: 1 as const, off: 6.4, kind: 'tea-stall' as const },
+    { roadId: 'main' as RoadId, t: 0.412, side: -1 as const, off: 6.4, kind: 'tea-stall' as const },
     { roadId: 'main' as RoadId, t: 0.592, side: -1 as const, off: 7.2, kind: 'tea-stall' as const },
     { roadId: 'main' as RoadId, t: 0.762, side: 1 as const, off: 7.2, kind: 'fruit-vendor' as const },
     { roadId: 'main' as RoadId, t: 0.822, side: -1 as const, off: 6.2, kind: 'tea-stall' as const },
@@ -801,6 +852,91 @@ export function getWorldPropsData(): WorldPropsData {
     }
   }
 
+  // Arunachal Pradesh & Sikkim Buddhist Monasteries (Gompas), Chorten Stupas, Prayer-Wheel Shrines & Mountain Houses
+  for (const mp of [
+    { roadId: 'main' as RoadId, t: 0.345, side: 1 as const, off: 23.0, scale: 1.08, variant: 0 },
+    { roadId: 'hill-valley-connector' as RoadId, t: 0.35, side: 1 as const, off: 22.0, scale: 0.98, variant: 1 },
+  ]) {
+    const p = placeSidePlot(mp.t, mp.side, mp.off, true, mp.roadId);
+    if (!isInOrNearWater(p.position[0], p.position[2], 5.0) && !isNearJunction(p.position[0], p.position[2], 24)) {
+      structures.push({
+        kind: 'monastery',
+        position: p.position,
+        rotationY: p.rotationY,
+        scale: mp.scale,
+        variant: mp.variant,
+        colorHex: '#f5f0e4',
+        accentHex: '#991b1b',
+      });
+    }
+  }
+
+  for (const cp of [
+    { roadId: 'main' as RoadId, t: 0.310, side: 1 as const, off: 10.5 },
+    { roadId: 'main' as RoadId, t: 0.342, side: -1 as const, off: 10.5 },
+    { roadId: 'main' as RoadId, t: 0.415, side: -1 as const, off: 11.2 },
+    { roadId: 'main' as RoadId, t: 0.482, side: 1 as const, off: 11.0 },
+    { roadId: 'hill-valley-connector' as RoadId, t: 0.22, side: 1 as const, off: 11.5 },
+  ]) {
+    const p = placeSidePlot(cp.t, cp.side, cp.off, true, cp.roadId);
+    if (!isInOrNearWater(p.position[0], p.position[2], 3.5) && !isNearJunction(p.position[0], p.position[2], 20)) {
+      structures.push({
+        kind: 'chorten',
+        position: p.position,
+        rotationY: p.rotationY,
+        scale: 1.0,
+        variant: 0,
+        colorHex: '#f8fafc',
+        accentHex: '#d97706',
+      });
+    }
+  }
+
+  for (const pw of [
+    { roadId: 'main' as RoadId, t: 0.265, side: 1 as const, off: 8.2 },
+    { roadId: 'main' as RoadId, t: 0.355, side: -1 as const, off: 8.2 },
+    { roadId: 'main' as RoadId, t: 0.422, side: 1 as const, off: 8.4 },
+    { roadId: 'hill-valley-connector' as RoadId, t: 0.42, side: -1 as const, off: 8.2 },
+  ]) {
+    const p = placeSidePlot(pw.t, pw.side, pw.off, true, pw.roadId);
+    if (!isInOrNearWater(p.position[0], p.position[2], 3.0) && !isNearJunction(p.position[0], p.position[2], 20)) {
+      structures.push({
+        kind: 'prayer-wheel-shrine',
+        position: p.position,
+        rotationY: p.rotationY,
+        scale: 1.0,
+        variant: 0,
+        colorHex: '#b91c1c',
+        accentHex: '#facc15',
+      });
+    }
+  }
+
+  const himalayanHousePalette = ['#efe8da', '#e6dfd0', '#dce2d9', '#ede4d3'];
+  const himalayanRoofPalette = ['#1e3a5f', '#7f1d1d', '#14532d', '#374151'];
+  [
+    { roadId: 'main' as RoadId, t: 0.295, side: 1 as const, off: 11.2 },
+    { roadId: 'main' as RoadId, t: 0.325, side: -1 as const, off: 10.8 },
+    { roadId: 'main' as RoadId, t: 0.368, side: 1 as const, off: 11.2 },
+    { roadId: 'main' as RoadId, t: 0.402, side: -1 as const, off: 11.4 },
+    { roadId: 'main' as RoadId, t: 0.442, side: 1 as const, off: 11.2 },
+    { roadId: 'hill-valley-connector' as RoadId, t: 0.28, side: 1 as const, off: 11.0 },
+    { roadId: 'hill-valley-connector' as RoadId, t: 0.56, side: -1 as const, off: 11.4 },
+  ].forEach((hp, idx) => {
+    const p = placeSidePlot(hp.t, hp.side, hp.off, true, hp.roadId);
+    if (!isInOrNearWater(p.position[0], p.position[2], 4.0) && !isNearJunction(p.position[0], p.position[2], 22)) {
+      structures.push({
+        kind: 'himalayan-house',
+        position: p.position,
+        rotationY: p.rotationY,
+        scale: 0.94 + (idx % 3) * 0.08,
+        variant: idx % 3,
+        colorHex: himalayanHousePalette[idx % himalayanHousePalette.length],
+        accentHex: himalayanRoofPalette[idx % himalayanRoofPalette.length],
+      });
+    }
+  });
+
   // Indian Bus Stops
   for (const bs of [
     { roadId: 'main' as RoadId, t: 0.088, side: -1 as const, off: 4.8 },
@@ -839,6 +975,102 @@ export function getWorldPropsData(): WorldPropsData {
         colorHex: '#64748b',
         accentHex: '#b45309',
       });
+    }
+  }
+
+  // Scenic Arunachal & Sikkim Cliff Waterfalls (strictly anchored on natural cliff slopes off-road)
+  for (const wfSpec of [
+    { roadId: 'main' as RoadId, t: 0.240, side: -1 as const, poolOff: 12.8, crestOff: 40.0, width: 4.8 },
+    { roadId: 'main' as RoadId, t: 0.280, side: -1 as const, poolOff: 12.8, crestOff: 44.0, width: 4.2 },
+    { roadId: 'hill-valley-connector' as RoadId, t: 0.650, side: -1 as const, poolOff: 13.0, crestOff: 41.0, width: 4.4 },
+    { roadId: 'hill-valley-connector' as RoadId, t: 0.800, side: 1 as const, poolOff: 13.0, crestOff: 42.0, width: 4.6 },
+  ]) {
+    const s = roadSpline.getSampleAtT(wfSpec.t, wfSpec.roadId);
+    const poolX = s.point.x + s.right.x * wfSpec.side * (s.halfWidth + wfSpec.poolOff);
+    const poolZ = s.point.z + s.right.z * wfSpec.side * (s.halfWidth + wfSpec.poolOff);
+    const crestX = s.point.x + s.right.x * wfSpec.side * (s.halfWidth + wfSpec.crestOff);
+    const crestZ = s.point.z + s.right.z * wfSpec.side * (s.halfWidth + wfSpec.crestOff);
+    const poolY = getTerrainHeight(poolX, poolZ);
+    const crestY = Math.max(poolY + 12.5, getTerrainHeight(crestX, crestZ));
+    const dx = poolX - crestX;
+    const dz = poolZ - crestZ;
+    const yaw = Math.atan2(dx, dz);
+    waterfalls.push({
+      crestPos: [crestX, crestY, crestZ],
+      poolPos: [poolX, poolY, poolZ],
+      rotationY: yaw,
+      width: wfSpec.width,
+      height: crestY - poolY,
+    });
+  }
+
+  // Buddhist 5-Color Prayer Flags (Lungta Overhead Pass Garlands >= 6.8m clearance + Vertical Darchor Poles)
+  for (const spanSpec of [
+    { roadId: 'main' as RoadId, t: 0.252, extraSpan: 2.8, clearance: 7.1, flags: 18 },
+    { roadId: 'main' as RoadId, t: 0.312, extraSpan: 3.0, clearance: 7.2, flags: 20 },
+    { roadId: 'main' as RoadId, t: 0.345, extraSpan: 3.2, clearance: 7.4, flags: 22 },
+    { roadId: 'main' as RoadId, t: 0.415, extraSpan: 3.0, clearance: 7.2, flags: 20 },
+    { roadId: 'main' as RoadId, t: 0.478, extraSpan: 2.8, clearance: 7.0, flags: 18 },
+    { roadId: 'hill-valley-connector' as RoadId, t: 0.225, extraSpan: 2.8, clearance: 7.0, flags: 18 },
+    { roadId: 'hill-valley-connector' as RoadId, t: 0.352, extraSpan: 3.0, clearance: 7.2, flags: 18 },
+    { roadId: 'hill-valley-connector' as RoadId, t: 0.520, extraSpan: 2.8, clearance: 7.0, flags: 18 },
+  ]) {
+    const s = roadSpline.getSampleAtT(spanSpec.t, spanSpec.roadId);
+    const halfSpan = s.halfWidth + spanSpec.extraSpan;
+    const lx = s.point.x - s.right.x * halfSpan;
+    const lz = s.point.z - s.right.z * halfSpan;
+    const rx = s.point.x + s.right.x * halfSpan;
+    const rz = s.point.z + s.right.z * halfSpan;
+    const ly = Math.max(getTerrainHeight(lx, lz), s.point.y);
+    const ry = Math.max(getTerrainHeight(rx, rz), s.point.y);
+    const topY = Math.max(ly, ry, s.point.y) + spanSpec.clearance;
+    prayerFlagPoles.push(
+      { position: [lx, getTerrainHeight(lx, lz) - 0.15, lz], rotationY: 0, height: topY - getTerrainHeight(lx, lz) + 0.55 },
+      { position: [rx, getTerrainHeight(rx, rz) - 0.15, rz], rotationY: 0, height: topY - getTerrainHeight(rx, rz) + 0.55 },
+    );
+    prayerFlagSpans.push({
+      startPos: [lx, topY, lz],
+      endPos: [rx, topY, rz],
+      sag: 0.65,
+      flagCount: spanSpec.flags,
+      scale: 1.0,
+    });
+  }
+
+  // Additional Darchor vertical prayer-flag pole clusters & swags beside mountain overlooks, chortens & monasteries
+  for (const cluster of [
+    { roadId: 'main' as RoadId, t: 0.300, side: -1 as const, off: 8.6, count: 4 },
+    { roadId: 'main' as RoadId, t: 0.340, side: 1 as const, off: 13.5, count: 5 },
+    { roadId: 'main' as RoadId, t: 0.382, side: 1 as const, off: 9.2, count: 4 },
+    { roadId: 'main' as RoadId, t: 0.420, side: -1 as const, off: 9.2, count: 4 },
+    { roadId: 'hill-valley-connector' as RoadId, t: 0.345, side: 1 as const, off: 13.5, count: 4 },
+    { roadId: 'hill-valley-connector' as RoadId, t: 0.525, side: 1 as const, off: 11.2, count: 3 },
+  ]) {
+    const s = roadSpline.getSampleAtT(cluster.t, cluster.roadId);
+    const roadYaw = Math.atan2(s.tangent.x, s.tangent.z);
+    for (let k = 0; k < cluster.count; k++) {
+      const along = (k - (cluster.count - 1) * 0.5) * 3.8;
+      const lat = cluster.side * (s.halfWidth + cluster.off + (k % 2) * 1.4);
+      const px = s.point.x + s.right.x * lat + s.tangent.x * along;
+      const pz = s.point.z + s.right.z * lat + s.tangent.z * along;
+      if (isInOrNearWater(px, pz, 2.5)) continue;
+      const py = getTerrainHeight(px, pz);
+      const h = 5.2 + (k % 3) * 0.85;
+      prayerFlagPoles.push({
+        position: [px, py - 0.15, pz],
+        rotationY: roadYaw + k * 0.4,
+        height: h,
+      });
+      if (k > 0) {
+        const prev = prayerFlagPoles[prayerFlagPoles.length - 2];
+        prayerFlagSpans.push({
+          startPos: [prev.position[0], prev.position[1] + prev.height - 0.3, prev.position[2]],
+          endPos: [px, py - 0.15 + h - 0.3, pz],
+          sag: 0.45,
+          flagCount: 9,
+          scale: 0.82,
+        });
+      }
     }
   }
 
@@ -923,9 +1155,16 @@ export function getWorldPropsData(): WorldPropsData {
       primaryColor: '#94a3b8',
       secondaryColor: '#1e293b',
     },
+    {
+      kind: 'van',
+      position: localOffset(highwayDhaba.position, highwayDhaba.rotationY, 4.2, 5.1),
+      rotationY: highwayDhaba.rotationY + Math.PI * 0.48,
+      primaryColor: '#f8fafc',
+      secondaryColor: '#0284c7',
+    },
   );
 
-  // Roadside & Town parked cars, scooters & autos near shops/houses/tea factory
+  // Roadside & Town parked cars, vans, scooters & autos near shops/houses/tea factory
   const roadsideParkSpecs: {
     roadId: RoadId;
     t: number;
@@ -939,6 +1178,7 @@ export function getWorldPropsData(): WorldPropsData {
     { roadId: 'main', t: 0.015, side: 1, off: 4.1, kind: 'scooter', primaryColor: '#1e3a8a', secondaryColor: '#e2e8f0', yawBias: 0.2 },
     { roadId: 'main', t: 0.032, side: -1, off: 4.5, kind: 'hatchback', primaryColor: '#f8fafc', secondaryColor: '#1e293b' },
     { roadId: 'main', t: 0.085, side: 1, off: 3.4, kind: 'scooter', primaryColor: '#b91c1c', secondaryColor: '#cbd5e1', yawBias: -0.25 },
+    { roadId: 'main', t: 0.342, side: 1, off: 4.6, kind: 'van', primaryColor: '#f8fafc', secondaryColor: '#b91c1c' },
     { roadId: 'main', t: 0.816, side: 1, off: 3.3, kind: 'auto', primaryColor: '#15803d', secondaryColor: '#facc15' },
     { roadId: 'main', t: 0.834, side: -1, off: 3.5, kind: 'sedan', primaryColor: '#e2e8f0', secondaryColor: '#334155' },
     { roadId: 'main', t: 0.854, side: 1, off: 3.6, kind: 'hatchback', primaryColor: '#2563eb', secondaryColor: '#1e293b' },
@@ -948,6 +1188,7 @@ export function getWorldPropsData(): WorldPropsData {
     { roadId: 'rural-tea-link', t: 0.548, side: 1, off: 7.4, kind: 'truck', primaryColor: '#b45309', secondaryColor: '#facc15', yawBias: Math.PI * 0.48 },
     { roadId: 'rural-tea-link', t: 0.44, side: -1, off: 3.1, kind: 'scooter', primaryColor: '#dc2626', secondaryColor: '#cbd5e1' },
     { roadId: 'central-valley-road', t: 0.53, side: 1, off: 3.5, kind: 'hatchback', primaryColor: '#f1f5f9', secondaryColor: '#334155' },
+    { roadId: 'hill-valley-connector', t: 0.50, side: 1, off: 4.5, kind: 'van', primaryColor: '#e2e8f0', secondaryColor: '#0f766e' },
   ];
   for (const pv of roadsideParkSpecs) {
     const s = roadSpline.getSampleAtT(pv.t, pv.roadId);
@@ -983,12 +1224,28 @@ export function getWorldPropsData(): WorldPropsData {
     else if (st.kind === 'bhoral') r = 3.4;
     else if (st.kind === 'tea-gate') r = 11.0;
     else if (st.kind === 'temple') r = 6.4;
+    else if (st.kind === 'monastery') r = 13.5;
+    else if (st.kind === 'chorten') r = 4.8;
+    else if (st.kind === 'prayer-wheel-shrine') r = 4.2;
+    else if (st.kind === 'himalayan-house') r = 7.2;
     else if (st.kind === 'viewpoint') r = 6.6;
     else if (st.kind === 'billboard') r = 4.5;
     return { x: st.position[0], z: st.position[2], r: r * st.scale };
   });
 
   const isBlockedByBuiltEnv = (x: number, z: number, floraRadius: number): boolean => {
+    // Waterfalls cliff chute & plunge basin clearance
+    for (let i = 0; i < waterfalls.length; i++) {
+      const wf = waterfalls[i];
+      const pdx = x - wf.poolPos[0];
+      const pdz = z - wf.poolPos[2];
+      if (pdx * pdx + pdz * pdz < (9.5 + floraRadius) * (9.5 + floraRadius)) return true;
+      const midX = (wf.poolPos[0] + wf.crestPos[0]) * 0.5;
+      const midZ = (wf.poolPos[2] + wf.crestPos[2]) * 0.5;
+      const mdx = x - midX;
+      const mdz = z - midZ;
+      if (mdx * mdx + mdz * mdz < (11 + floraRadius) * (11 + floraRadius)) return true;
+    }
     // Vehicle spawn overlook clearance
     const sdx = x - spawnX;
     const sdz = z - spawnZ;
@@ -1038,7 +1295,7 @@ export function getWorldPropsData(): WorldPropsData {
       const pv = parkedVehicles[i];
       const dx = x - pv.position[0];
       const dz = z - pv.position[2];
-      const minR = (pv.kind === 'truck' ? 5.2 : 3.2) + floraRadius;
+      const minR = (pv.kind === 'truck' ? 5.2 : pv.kind === 'van' ? 4.0 : 3.2) + floraRadius;
       if (dx * dx + dz * dz < minR * minR) return true;
     }
 
@@ -1051,6 +1308,47 @@ export function getWorldPropsData(): WorldPropsData {
       if (dx * dx + dz * dz < minR * minR) return true;
     }
     return false;
+  };
+
+  const dirtTrails = getDirtTrailNetwork(getBaseLandscapeHeight);
+  const trailScratch = createDirtTrailQueryResult();
+  const isNearDirtTrail = (x: number, z: number, extraPad: number): boolean => {
+    const tq = dirtTrails.queryXZInto(x, z, trailScratch);
+    return tq.distance < tq.halfWidth + extraPad;
+  };
+
+  // Spatial occupancy hash (8m cells) prevents overlapping trees, trunks & boulders
+  const OCC_CELL = 8;
+  const occupiedGrid = new Map<number, { x: number; z: number; r: number }[]>();
+  const occKey = (gx: number, gz: number) => (gx + 2048) * 4096 + (gz + 2048);
+  const canPlaceWithSpacing = (x: number, z: number, minDist: number): boolean => {
+    const gx = Math.floor(x / OCC_CELL);
+    const gz = Math.floor(z / OCC_CELL);
+    for (let ox = -1; ox <= 1; ox++) {
+      for (let oz = -1; oz <= 1; oz++) {
+        const list = occupiedGrid.get(occKey(gx + ox, gz + oz));
+        if (!list) continue;
+        for (let i = 0; i < list.length; i++) {
+          const item = list[i];
+          const req = Math.max(minDist, item.r);
+          const dx = x - item.x;
+          const dz = z - item.z;
+          if (dx * dx + dz * dz < req * req) return false;
+        }
+      }
+    }
+    return true;
+  };
+  const markOccupied = (x: number, z: number, r: number) => {
+    const gx = Math.floor(x / OCC_CELL);
+    const gz = Math.floor(z / OCC_CELL);
+    const key = occKey(gx, gz);
+    let list = occupiedGrid.get(key);
+    if (!list) {
+      list = [];
+      occupiedGrid.set(key, list);
+    }
+    list.push({ x, z, r });
   };
 
   // 8. Lush Contoured Assam Tea Garden Estates + Albizia Shade Trees
@@ -1074,12 +1372,15 @@ export function getWorldPropsData(): WorldPropsData {
             const x = s.point.x + s.right.x * side * lat + s.tangent.x * along;
             const z = s.point.z + s.right.z * side * lat + s.tangent.z * along;
             if (isInOrNearWater(x, z, 2.8) || isBlockedByBuiltEnv(x, z, 1.4)) continue;
+            if (isNearDirtTrail(x, z, 2.2)) continue;
             const sample = sampleTerrain(x, z);
             if (sample.roadDist < sample.halfWidth + 5.2) continue;
             if (sample.height > 32) continue;
+            const slope = getTerrainSlope(x, z);
+            if (slope > 0.36) continue;
             const flushShift = fbm2D(x * 0.035, z * 0.035, 2) * 0.06;
             teaBushes.push({
-              position: [x, sample.height - 0.06, z],
+              position: [x, sample.height - (0.06 + slope * 0.25), z],
               scale: 0.9 + rand() * 0.34,
               rotationY: Math.atan2(s.tangent.x, s.tangent.z) + (rand() - 0.5) * 0.35,
               tint: [
@@ -1096,11 +1397,18 @@ export function getWorldPropsData(): WorldPropsData {
           const lat = s.halfWidth + 11.2 + rand() * 38;
           const x = s.point.x + s.right.x * side * lat + (rand() - 0.5) * 6;
           const z = s.point.z + s.right.z * side * lat + (rand() - 0.5) * 6;
-          if (!isInOrNearWater(x, z, 3.2) && !isBlockedByBuiltEnv(x, z, 2.8)) {
+          if (!isInOrNearWater(x, z, 3.2) && !isBlockedByBuiltEnv(x, z, 2.8) && !isNearDirtTrail(x, z, 4.5)) {
             const sample = sampleTerrain(x, z);
-            if (sample.roadDist >= sample.halfWidth + 10.0 && sample.height < 34) {
+            const slope = getTerrainSlope(x, z);
+            if (
+              sample.roadDist >= sample.halfWidth + 10.0 &&
+              sample.height < 34 &&
+              slope <= 0.38 &&
+              canPlaceWithSpacing(x, z, 5.2)
+            ) {
+              markOccupied(x, z, 4.5);
               albiziaShadeTrees.push({
-                position: [x, sample.height - 0.12, z],
+                position: [x, sample.height - (0.14 + slope * 0.42), z],
                 scale: 0.94 + rand() * 0.48,
                 rotationY: rand() * Math.PI * 2,
                 tint: [0.24 + rand() * 0.08, 0.48 + rand() * 0.12, 0.17 + rand() * 0.05],
@@ -1112,13 +1420,14 @@ export function getWorldPropsData(): WorldPropsData {
     }
   }
 
-  // 9. Dense Assam Bamboo Groves, Betel Nut Palms, Coconut Palms & Banana Clusters
+  // 9. Zonal Assam & Foothill Homestead Pockets (Organic bamboo, Tamul betel palms, coconut & banana clusters — zero uniform roadside rows)
+  const homesteadStep = 3;
   for (const road of roadSpline.roads) {
     const count = road.samples.length;
-    const step = road.id === 'main' ? 2 : 1;
+    const step = road.id === 'main' ? homesteadStep : 2;
     for (let i = 0; i < count; i += step) {
       const s = road.samples[i];
-      if (s.isBridge) continue;
+      if (s.isBridge || isNearJunction(s.point.x, s.point.z, 20)) continue;
       if (
         s.regionId !== 'assam-countryside' &&
         s.regionId !== 'tea-gardens' &&
@@ -1127,58 +1436,94 @@ export function getWorldPropsData(): WorldPropsData {
       ) {
         continue;
       }
-      if (isNearJunction(s.point.x, s.point.z, 18)) continue;
 
-      const spawnsPerStep =
-        s.regionId === 'assam-countryside' || s.regionId === 'riverside'
-          ? 3
+      // Low-frequency valley vista mask so open paddies & river panoramas stay airy between pockets
+      const vistaMask = fbm2D(s.point.x * 0.0044 + 2.7, s.point.z * 0.0044 - 1.9, 3) * 0.5 + 0.5;
+      const pocketThreshold =
+        s.regionId === 'indian-highway'
+          ? 0.56
           : s.regionId === 'tea-gardens'
-            ? 2
-            : 1;
-      for (let k = 0; k < spawnsPerStep; k++) {
-        const side = rand() > 0.5 ? 1 : -1;
-        const lat = s.halfWidth + 6.4 + rand() * 58;
-        const x = s.point.x + s.right.x * side * lat + (rand() - 0.5) * 7;
-        const z = s.point.z + s.right.z * side * lat + (rand() - 0.5) * 7;
-        if (isInOrNearWater(x, z, 2.4) || isBlockedByBuiltEnv(x, z, 2.2)) continue;
-        const sample = sampleTerrain(x, z);
-        if (sample.roadDist < sample.halfWidth + 6.0) continue;
-        if (sample.isPaddyPlot && rand() > 0.14) continue;
-        if (sample.isTeaZone && rand() > 0.28) continue;
+            ? 0.62
+            : 0.44;
+      if (vistaMask < pocketThreshold) continue;
 
-        const groveBias = fbm2D(x * 0.012, z * 0.012, 2) * 0.5 + 0.5;
+      const anchorSide: -1 | 1 = fbm2D(s.point.x * 0.009, s.point.z * 0.009, 2) > 0 ? 1 : -1;
+      const latCenter = s.halfWidth + 10.5 + rand() * 52;
+      const cx = s.point.x + s.right.x * anchorSide * latCenter + (rand() - 0.5) * 9;
+      const cz = s.point.z + s.right.z * anchorSide * latCenter + (rand() - 0.5) * 9;
+      if (isInOrNearWater(cx, cz, 2.8) || isBlockedByBuiltEnv(cx, cz, 2.6) || isNearDirtTrail(cx, cz, 4.4)) {
+        continue;
+      }
+      const baseSample = sampleTerrain(cx, cz);
+      if (baseSample.roadDist < baseSample.halfWidth + 7.2) continue;
+      if (baseSample.isPaddyPlot && rand() > 0.08) continue;
+      if (baseSample.isTeaZone && rand() > 0.16) continue;
+      const baseSlope = getTerrainSlope(cx, cz);
+      if (baseSlope > 0.34) continue;
+
+      // Sub-tropical foothill edge vs lowland Assamese village homestead mix
+      const isFoothillClimb = baseSample.height > 11.5;
+      const members = isFoothillClimb ? 2 + Math.floor(rand() * 2) : 2 + Math.floor(rand() * 3);
+      for (let m = 0; m < members; m++) {
+        const ang = rand() * Math.PI * 2;
+        const dist = m === 0 ? 0 : 2.6 + rand() * 5.8;
+        const x = cx + Math.cos(ang) * dist;
+        const z = cz + Math.sin(ang) * dist;
+        if (isInOrNearWater(x, z, 2.4) || isBlockedByBuiltEnv(x, z, 2.2) || isNearDirtTrail(x, z, 4.0)) {
+          continue;
+        }
+        const sample = m === 0 ? baseSample : sampleTerrain(x, z);
+        if (sample.roadDist < sample.halfWidth + 6.8 || (sample.isPaddyPlot && rand() > 0.08)) continue;
+        const slope = m === 0 ? baseSlope : getTerrainSlope(x, z);
+        if (slope > 0.35) continue;
+
         const pick = rand();
-        if (pick < 0.36 && bambooClumps.length < 820) {
-          const clumpCount = groveBias > 0.55 ? 2 : 1;
-          for (let c = 0; c < clumpCount && bambooClumps.length < 820; c++) {
-            const bx = c === 0 ? x : x + (rand() - 0.5) * 5.2;
-            const bz = c === 0 ? z : z + (rand() - 0.5) * 5.2;
-            const bSample = c === 0 ? sample : sampleTerrain(bx, bz);
-            if (bSample.roadDist < bSample.halfWidth + 5.8 || isInOrNearWater(bx, bz, 2.2) || isBlockedByBuiltEnv(bx, bz, 1.8)) continue;
+        if (isFoothillClimb) {
+          if (pick < 0.72 && bambooClumps.length < 780 && canPlaceWithSpacing(x, z, 3.2)) {
+            markOccupied(x, z, 2.8);
             bambooClumps.push({
-              position: [bx, bSample.height - 0.1, bz],
-              scale: 0.85 + rand() * 0.52,
+              position: [x, sample.height - (0.1 + slope * 0.28), z],
+              scale: 0.92 + rand() * 0.56,
               rotationY: rand() * Math.PI * 2,
-              tint: [0.35 + rand() * 0.13, 0.55 + rand() * 0.14, 0.19 + rand() * 0.06],
+              tint: [0.34 + rand() * 0.12, 0.54 + rand() * 0.14, 0.18 + rand() * 0.06],
+            });
+          } else if (bananaTrees.length < 560 && canPlaceWithSpacing(x, z, 2.6)) {
+            markOccupied(x, z, 2.2);
+            bananaTrees.push({
+              position: [x, sample.height - (0.06 + slope * 0.24), z],
+              scale: 0.85 + rand() * 0.42,
+              rotationY: rand() * Math.PI * 2,
+              tint: [0.28 + rand() * 0.11, 0.55 + rand() * 0.13, 0.17 + rand() * 0.06],
             });
           }
-        } else if (pick < 0.60 && betelPalms.length < 680) {
+        } else if (pick < 0.36 && bambooClumps.length < 780 && canPlaceWithSpacing(x, z, 3.1)) {
+          markOccupied(x, z, 2.8);
+          bambooClumps.push({
+            position: [x, sample.height - (0.1 + slope * 0.28), z],
+            scale: 0.84 + rand() * 0.52,
+            rotationY: rand() * Math.PI * 2,
+            tint: [0.35 + rand() * 0.13, 0.55 + rand() * 0.14, 0.19 + rand() * 0.06],
+          });
+        } else if (pick < 0.62 && betelPalms.length < 620 && canPlaceWithSpacing(x, z, 2.6)) {
+          markOccupied(x, z, 2.4);
           betelPalms.push({
-            position: [x, sample.height - 0.08, z],
-            scale: 0.85 + rand() * 0.46,
+            position: [x, sample.height - (0.08 + slope * 0.28), z],
+            scale: 0.86 + rand() * 0.46,
             rotationY: rand() * Math.PI * 2,
             tint: [0.22 + rand() * 0.09, 0.48 + rand() * 0.13, 0.16 + rand() * 0.05],
           });
-        } else if (pick < 0.80 && coconutPalms.length < 520) {
+        } else if (pick < 0.82 && coconutPalms.length < 480 && canPlaceWithSpacing(x, z, 3.2)) {
+          markOccupied(x, z, 2.8);
           coconutPalms.push({
-            position: [x, sample.height - 0.08, z],
-            scale: 0.86 + rand() * 0.46,
+            position: [x, sample.height - (0.08 + slope * 0.28), z],
+            scale: 0.88 + rand() * 0.46,
             rotationY: rand() * Math.PI * 2,
             tint: [0.26 + rand() * 0.1, 0.5 + rand() * 0.13, 0.16 + rand() * 0.05],
           });
-        } else if (bananaTrees.length < 620) {
+        } else if (bananaTrees.length < 560 && canPlaceWithSpacing(x, z, 2.6)) {
+          markOccupied(x, z, 2.2);
           bananaTrees.push({
-            position: [x, sample.height - 0.06, z],
+            position: [x, sample.height - (0.06 + slope * 0.24), z],
             scale: 0.82 + rand() * 0.44,
             rotationY: rand() * Math.PI * 2,
             tint: [0.28 + rand() * 0.11, 0.56 + rand() * 0.13, 0.17 + rand() * 0.06],
@@ -1195,17 +1540,18 @@ export function getWorldPropsData(): WorldPropsData {
       const r = pond.radius + 2.6 + rand() * 5.2;
       const px = pond.x + Math.cos(ang) * r;
       const pz = pond.z + Math.sin(ang) * r;
-      if (isBlockedByBuiltEnv(px, pz, 1.8)) continue;
+      if (isBlockedByBuiltEnv(px, pz, 1.8) || !canPlaceWithSpacing(px, pz, 2.8)) continue;
       const sample = sampleTerrain(px, pz);
       if (sample.roadDist < sample.halfWidth + 5.2) continue;
-      if (k % 3 === 0 && bananaTrees.length < 620) {
+      markOccupied(px, pz, 2.4);
+      if (k % 3 === 0 && bananaTrees.length < 560) {
         bananaTrees.push({
           position: [px, sample.height - 0.06, pz],
           scale: 0.9 + rand() * 0.35,
           rotationY: ang + Math.PI,
           tint: [0.3, 0.58, 0.18],
         });
-      } else if (coconutPalms.length < 520) {
+      } else if (coconutPalms.length < 480) {
         coconutPalms.push({
           position: [px, sample.height - 0.08, pz],
           scale: 0.9 + rand() * 0.38,
@@ -1216,234 +1562,411 @@ export function getWorldPropsData(): WorldPropsData {
     }
   }
 
-  // 9b. Dense Multi-Species Forests (Roadside Forest Corridors + Clustered Valley & Mountain Groves)
-  const addForestTree = (x: number, z: number, sample: ReturnType<typeof sampleTerrain>) => {
-    const isMountain = sample.regionId === 'northeast-mountains' || sample.height > 26;
+  // 9b. Elevation-Stratified Eastern Himalayan & Valley Woodland Groves (Broadleaf/Hollong -> Oak/Rhododendron -> Khasi Pine -> Alpine Deodar/Fir)
+  const addForestTree = (
+    x: number,
+    z: number,
+    sample: ReturnType<typeof sampleTerrain>,
+    slope: number,
+  ) => {
     const isTownCore = sample.regionId === 'indian-town';
     if (isTownCore && sample.roadDist < sample.halfWidth + 24) return;
+    if (!canPlaceWithSpacing(x, z, 4.5)) return;
 
     const shadeNoise = fbm2D(x * 0.028 + 3.1, z * 0.028 - 1.7, 2) * 0.5 + 0.5;
     const warmShift = (rand() - 0.5) * 0.06 + (shadeNoise - 0.5) * 0.05;
+    const groundSink = 0.14 + slope * 0.42;
+    const h = sample.height;
+    const zoneBias = fbm2D(x * 0.0062 - 4.3, z * 0.0062 + 1.8, 2) * 0.5 + 0.5;
 
-    if (isMountain && sample.height > 22) {
-      const pineRatio = Math.min(0.68, Math.max(0.24, (sample.height - 20) / 48));
-      if (rand() < pineRatio && hillPineTrees.length < 1150) {
-        hillPineTrees.push({
-          position: [x, sample.height - 0.16, z],
-          scale: 0.88 + rand() * 0.78,
+    // Zone 5: Upper Arunachal / Sikkim Alpine Conifer & Rhododendron Belt (height >= 46m)
+    if (h >= 46) {
+      if (slope > 0.48) return;
+      const roll = rand();
+      if (roll < 0.48 && mountainFirTrees.length < 920) {
+        markOccupied(x, z, 3.6);
+        mountainFirTrees.push({
+          position: [x, h - groundSink, z],
+          scale: 0.88 + rand() * 0.72,
           rotationY: rand() * Math.PI * 2,
-          tint: [
-            0.13 + rand() * 0.06,
-            0.29 + rand() * 0.1 + warmShift * 0.5,
-            0.15 + rand() * 0.05,
-          ],
+          tint: [0.8 + rand() * 0.14, 0.86 + rand() * 0.12, 0.84 + rand() * 0.12],
         });
-      } else if (hillTrees.length < 1350) {
-        hillTrees.push({
-          position: [x, sample.height - 0.16, z],
-          scale: 0.84 + rand() * 0.72,
+      } else if (roll < 0.74 && hillPineTrees.length < 1050) {
+        markOccupied(x, z, 3.6);
+        hillPineTrees.push({
+          position: [x, h - groundSink, z],
+          scale: 0.85 + rand() * 0.7,
           rotationY: rand() * Math.PI * 2,
-          tint: [
-            0.15 + rand() * 0.08 + warmShift,
-            0.33 + rand() * 0.12 + warmShift,
-            0.14 + rand() * 0.05,
-          ],
+          tint: [0.14 + rand() * 0.05, 0.30 + rand() * 0.09, 0.17 + rand() * 0.05],
+        });
+      } else if (rhododendronTrees.length < 720 && slope <= 0.42) {
+        markOccupied(x, z, 3.4);
+        rhododendronTrees.push({
+          position: [x, h - groundSink, z],
+          scale: 0.76 + rand() * 0.44,
+          rotationY: rand() * Math.PI * 2,
+          tint: [0.88 + rand() * 0.12, 0.84 + rand() * 0.14, 0.84 + rand() * 0.12],
         });
       }
-    } else if (rand() < 0.37 && jungleCanopyTrees.length < 1350) {
+      return;
+    }
+
+    // Zone 4: Mid-Mountain Eastern Himalayan Oak, Flowering Rhododendron & Pine Belt (height 24..46m)
+    if (sample.regionId === 'northeast-mountains' || h >= 24) {
+      const roll = rand();
+      const rhodoChance = zoneBias > 0.45 ? 0.30 : 0.16;
+      const firChance = h > 33 ? 0.24 : 0.10;
+      if (roll < rhodoChance && rhododendronTrees.length < 720) {
+        if (slope > 0.44) return;
+        markOccupied(x, z, 3.5);
+        rhododendronTrees.push({
+          position: [x, h - groundSink, z],
+          scale: 0.82 + rand() * 0.52,
+          rotationY: rand() * Math.PI * 2,
+          tint: [0.9 + rand() * 0.1, 0.84 + rand() * 0.14, 0.84 + rand() * 0.12],
+        });
+      } else if (roll < rhodoChance + firChance && mountainFirTrees.length < 920) {
+        if (slope > 0.50) return;
+        markOccupied(x, z, 3.6);
+        mountainFirTrees.push({
+          position: [x, h - groundSink, z],
+          scale: 0.9 + rand() * 0.68,
+          rotationY: rand() * Math.PI * 2,
+          tint: [0.82 + rand() * 0.14, 0.88 + rand() * 0.1, 0.86 + rand() * 0.12],
+        });
+      } else if (roll < rhodoChance + firChance + 0.30 && hillPineTrees.length < 1050) {
+        if (slope > 0.50) return;
+        markOccupied(x, z, 3.6);
+        hillPineTrees.push({
+          position: [x, h - groundSink, z],
+          scale: 0.88 + rand() * 0.74,
+          rotationY: rand() * Math.PI * 2,
+          tint: [0.13 + rand() * 0.06, 0.29 + rand() * 0.1 + warmShift * 0.5, 0.15 + rand() * 0.05],
+        });
+      } else if (hillTrees.length < 1200) {
+        if (slope > 0.44) return;
+        markOccupied(x, z, 4.0);
+        hillTrees.push({
+          position: [x, h - groundSink, z],
+          scale: 0.84 + rand() * 0.68,
+          rotationY: rand() * Math.PI * 2,
+          tint: [0.15 + rand() * 0.08 + warmShift, 0.33 + rand() * 0.12 + warmShift, 0.14 + rand() * 0.05],
+        });
+      }
+      return;
+    }
+
+    // Zone 1-3: Subtropical Foothills & Brahmaputra Valley Broadleaf / Hollong Jungle
+    if (rand() < (h > 10 ? 0.45 : 0.32) && jungleCanopyTrees.length < 1200) {
+      if (slope > 0.40) return;
+      markOccupied(x, z, 4.4);
       jungleCanopyTrees.push({
-        position: [x, sample.height - 0.16, z],
+        position: [x, h - groundSink, z],
         scale: 0.88 + rand() * 0.68,
         rotationY: rand() * Math.PI * 2,
-        tint: [
-          0.16 + rand() * 0.08 + warmShift,
-          0.36 + rand() * 0.13 + warmShift,
-          0.13 + rand() * 0.05,
-        ],
+        tint: [0.16 + rand() * 0.08 + warmShift, 0.36 + rand() * 0.13 + warmShift, 0.13 + rand() * 0.05],
       });
-    } else if (broadleafTrees.length < 2300) {
+    } else if (broadleafTrees.length < 2100) {
+      if (slope > 0.42) return;
+      markOccupied(x, z, 4.0);
       broadleafTrees.push({
-        position: [x, sample.height - 0.16, z],
+        position: [x, h - groundSink, z],
         scale: 0.82 + rand() * 0.68,
         rotationY: rand() * Math.PI * 2,
-        tint: [
-          0.18 + rand() * 0.1 + warmShift,
-          0.38 + rand() * 0.14 + warmShift,
-          0.14 + rand() * 0.06,
-        ],
+        tint: [0.18 + rand() * 0.1 + warmShift, 0.38 + rand() * 0.14 + warmShift, 0.14 + rand() * 0.06],
       });
     }
   };
 
-  // Pass A: Dense Roadside & River-Valley Woodland Corridors (keeps driving visibility & roads clear!)
+  // Pass A: Clustered Woodland Pockets & Scenic Open Panorama Alternation along Highways & Mountain Passes
   for (const road of roadSpline.roads) {
     const count = road.samples.length;
-    const step = road.id === 'main' ? 2 : 1;
+    const step = road.id === 'main' ? 3 : 2;
     for (let i = 0; i < count; i += step) {
       const s = road.samples[i];
       if (s.isBridge || isNearJunction(s.point.x, s.point.z, 22)) continue;
       const isTown = s.regionId === 'indian-town';
-      const grovesPerStep = isTown ? 1 : s.regionId === 'northeast-mountains' ? 3 : 2;
-      for (let g = 0; g < grovesPerStep; g++) {
-        const side = g % 2 === 0 ? 1 : -1;
-        // Keep sharper curve inner apex wider for clean driving sightlines
-        const innerCurvePad = side * s.curvature > 0.04 ? 4.2 : 0.0;
-        const minLat = s.halfWidth + (isTown ? 24 : 9.4) + innerCurvePad;
-        const lat = minLat + rand() * 78;
-        const along = (rand() - 0.5) * 14;
+      // Alternate lush shaded forest glades with open sunlit scenic stretches
+      const corridorWave = fbm2D(s.point.x * 0.0036 - 1.3, s.point.z * 0.0036 + 2.1, 2) * 0.5 + 0.5;
+      if (corridorWave < 0.34) continue;
+
+      const pocketsHere = isTown ? 1 : corridorWave > 0.68 ? 3 : 2;
+      for (let g = 0; g < pocketsHere; g++) {
+        // Offset asymmetrically so both sides don't mirror each other like a uniform hedge
+        const side = (g + i) % 2 === 0 ? 1 : -1;
+        const innerCurvePad = side * s.curvature > 0.04 ? 4.5 : 0.0;
+        const minLat = s.halfWidth + (isTown ? 24 : 9.8) + innerCurvePad;
+        const lat = minLat + Math.pow(rand(), 0.85) * 92;
+        const along = (rand() - 0.5) * 18;
         const x = s.point.x + s.right.x * side * lat + s.tangent.x * along;
         const z = s.point.z + s.right.z * side * lat + s.tangent.z * along;
-        if (isInOrNearWater(x, z, 3.6) || isBlockedByBuiltEnv(x, z, 3.2)) continue;
+        if (isInOrNearWater(x, z, 3.6) || isBlockedByBuiltEnv(x, z, 3.4) || isNearDirtTrail(x, z, 5.2)) {
+          continue;
+        }
 
         const sample = sampleTerrain(x, z);
-        if (sample.roadDist < sample.halfWidth + 9.0) continue;
-        if (sample.isPaddyPlot && rand() > 0.06) continue;
-        if (sample.isTeaZone && rand() > 0.08) continue;
-        if (sample.height > 105 || sample.height < RIVER_WATER_Y + 0.75) continue;
+        if (sample.roadDist < sample.halfWidth + 9.2) continue;
+        if (sample.isPaddyPlot && rand() > 0.04) continue;
+        if (sample.isTeaZone && rand() > 0.06) continue;
+        if (sample.height > 94 || sample.height < RIVER_WATER_Y + 0.75) continue;
 
-        const groveDensity = fbm2D(x * 0.0065 + 1.4, z * 0.0065 - 2.2, 3) * 0.5 + 0.5;
-        if (groveDensity < 0.28 && rand() > 0.32) continue;
+        const groveDensity = fbm2D(x * 0.0052 + 1.4, z * 0.0052 - 2.2, 3) * 0.5 + 0.5;
+        if (groveDensity < 0.42) continue;
 
         const slope = getTerrainSlope(x, z);
-        if (slope > 0.96) continue;
-        addForestTree(x, z, sample);
+        if (slope > 0.48) continue;
+        addForestTree(x, z, sample, slope);
 
-        // Organic companion trees forming lush roadside woodland clusters
-        if (groveDensity > 0.46 && rand() < 0.65) {
-          const compCount = groveDensity > 0.68 ? 2 : 1;
+        // Multi-tree natural copse (2-3 mixed companions around anchor tree)
+        if (groveDensity > 0.52 && rand() < 0.76) {
+          const compCount = groveDensity > 0.66 ? 3 : 2;
           for (let c = 0; c < compCount; c++) {
             const ang = rand() * Math.PI * 2;
-            const dist = 6.5 + rand() * 14;
+            const dist = 5.4 + rand() * 11.5;
             const cx = x + Math.cos(ang) * dist;
             const cz = z + Math.sin(ang) * dist;
-            if (isInOrNearWater(cx, cz, 3.6) || isBlockedByBuiltEnv(cx, cz, 3.0)) continue;
+            if (isInOrNearWater(cx, cz, 3.6) || isBlockedByBuiltEnv(cx, cz, 3.0) || isNearDirtTrail(cx, cz, 5.2)) {
+              continue;
+            }
             const cSample = sampleTerrain(cx, cz);
             if (cSample.roadDist < cSample.halfWidth + 9.2) continue;
-            if (cSample.isPaddyPlot || (cSample.isTeaZone && rand() > 0.1)) continue;
-            if (cSample.height > 105 || cSample.height < RIVER_WATER_Y + 0.75) continue;
-            if (getTerrainSlope(cx, cz) > 0.98) continue;
-            addForestTree(cx, cz, cSample);
+            if (cSample.isPaddyPlot || (cSample.isTeaZone && rand() > 0.08)) continue;
+            if (cSample.height > 94 || cSample.height < RIVER_WATER_Y + 0.75) continue;
+            const cSlope = getTerrainSlope(cx, cz);
+            if (cSlope > 0.48) continue;
+            addForestTree(cx, cz, cSample, cSlope);
           }
         }
       }
     }
   }
 
-  // Pass B: Wide Open-World Forest Pockets, Hillsides & River Valleys across 3.2km world
+  // Pass B: Wide Open-World Clustered Forest Pockets across Foothills & Valley Glades
   for (
     let attempt = 0;
-    attempt < 14000 &&
-    broadleafTrees.length + jungleCanopyTrees.length + hillTrees.length + hillPineTrees.length < 6150;
+    attempt < 15000 &&
+    broadleafTrees.length +
+      jungleCanopyTrees.length +
+      hillTrees.length +
+      hillPineTrees.length +
+      mountainFirTrees.length +
+      rhododendronTrees.length <
+      5900;
     attempt++
   ) {
     const x = -1240 + rand() * 3080;
     const z = -1680 + rand() * 3080;
-    if (isInOrNearWater(x, z, 3.8) || isBlockedByBuiltEnv(x, z, 3.0)) continue;
+    if (isInOrNearWater(x, z, 3.8) || isBlockedByBuiltEnv(x, z, 3.2) || isNearDirtTrail(x, z, 5.4)) continue;
 
     const sample = sampleTerrain(x, z);
-    if (sample.roadDist < sample.halfWidth + 9.5) continue;
+    if (sample.roadDist < sample.halfWidth + 9.8) continue;
     if (sample.isPaddyPlot && rand() > 0.05) continue;
-    if (sample.isTeaZone && rand() > 0.09) continue;
-    if (sample.height > 112 || sample.height < RIVER_WATER_Y + 0.8) continue;
+    if (sample.isTeaZone && rand() > 0.07) continue;
+    if (sample.height > 96 || sample.height < RIVER_WATER_Y + 0.8) continue;
 
+    // Coherent forest-cluster threshold (keeps mountain meadows & steep cliffs natural & driveable)
     const groveMask = fbm2D(x * 0.0046 - 0.7, z * 0.0046 + 1.9, 3) * 0.5 + 0.5;
-    if (groveMask < 0.34 && rand() > 0.25) continue;
+    if (groveMask < 0.43) continue;
 
     const slope = getTerrainSlope(x, z);
-    if (slope > 0.96) continue;
-    if (sample.roadDist > 340 && rand() > 0.42) continue;
+    if (slope > 0.48) continue;
+    if (sample.roadDist > 380 && rand() > 0.46) continue;
 
-    addForestTree(x, z, sample);
+    addForestTree(x, z, sample, slope);
 
-    // Spawn 1..2 companion trees in dense pockets for natural canopy overlap
-    if (groveMask > 0.54 && rand() < 0.6) {
-      const ang = rand() * Math.PI * 2;
-      const dist = 7 + rand() * 14;
-      const cx = x + Math.cos(ang) * dist;
-      const cz = z + Math.sin(ang) * dist;
-      if (!isInOrNearWater(cx, cz, 3.6) && !isBlockedByBuiltEnv(cx, cz, 2.8)) {
-        const cSample = sampleTerrain(cx, cz);
+    if (groveMask > 0.58 && rand() < 0.72) {
+      const mates = groveMask > 0.7 ? 2 : 1;
+      for (let m = 0; m < mates; m++) {
+        const ang = rand() * Math.PI * 2;
+        const dist = 6.2 + rand() * 12;
+        const cx = x + Math.cos(ang) * dist;
+        const cz = z + Math.sin(ang) * dist;
         if (
-          cSample.roadDist >= cSample.halfWidth + 9.5 &&
-          !cSample.isPaddyPlot &&
-          (!cSample.isTeaZone || rand() < 0.08) &&
-          cSample.height <= 112 &&
-          cSample.height >= RIVER_WATER_Y + 0.8 &&
-          getTerrainSlope(cx, cz) <= 0.96
+          !isInOrNearWater(cx, cz, 3.6) &&
+          !isBlockedByBuiltEnv(cx, cz, 2.8) &&
+          !isNearDirtTrail(cx, cz, 5.2)
         ) {
-          addForestTree(cx, cz, cSample);
+          const cSample = sampleTerrain(cx, cz);
+          const cSlope = getTerrainSlope(cx, cz);
+          if (
+            cSample.roadDist >= cSample.halfWidth + 9.6 &&
+            !cSample.isPaddyPlot &&
+            (!cSample.isTeaZone || rand() < 0.07) &&
+            cSample.height <= 96 &&
+            cSample.height >= RIVER_WATER_Y + 0.8 &&
+            cSlope <= 0.48
+          ) {
+            addForestTree(cx, cz, cSample, cSlope);
+          }
         }
       }
     }
   }
 
-  // 10. Paddy Rice Shoots & Lush Roadside / Meadow Grass Tufts across roads
+  // 10. Paddy Rice Shoots & Non-Uniform Meadow Grass Tufts
   for (const road of roadSpline.roads) {
     const count = road.samples.length;
-    const step = road.id === 'main' ? 1 : 1;
+    const step = road.id === 'main' ? 2 : 1;
     for (let i = 0; i < count; i += step) {
-      if (grassTufts.length >= 6800) break;
+      if (grassTufts.length >= 5000) break;
       const s = road.samples[i];
       if (s.isBridge) continue;
       for (const side of [-1, 1] as const) {
         const isTown = s.regionId === 'indian-town';
-        const tuftsPerSide = isTown ? 0 : s.regionId === 'assam-countryside' ? 4 : 3;
+        if (isTown) continue;
+        // Modulate roadside grass clumps with patch noise so gravel shoulders alternate cleanly with wild clover grass
+        const patchVal =
+          fbm2D((s.point.x + side * 12) * 0.022, (s.point.z + side * 12) * 0.022, 2) * 0.5 + 0.5;
+        if (s.regionId !== 'assam-countryside' && patchVal < 0.42) continue;
+
+        const tuftsPerSide = s.regionId === 'assam-countryside' ? 3 : patchVal > 0.66 ? 3 : 1;
         for (let g = 0; g < tuftsPerSide; g++) {
-          if (grassTufts.length >= 6800) break;
+          if (grassTufts.length >= 5000) break;
           const lat =
             s.halfWidth +
-            2.3 +
+            2.4 +
             Math.pow(rand(), 1.35) * (s.regionId === 'assam-countryside' ? 36 : 16);
-          const along = (rand() - 0.5) * 6.5;
+          const along = (rand() - 0.5) * 7.5;
           const gx = s.point.x + s.right.x * side * lat + s.tangent.x * along;
           const gz = s.point.z + s.right.z * side * lat + s.tangent.z * along;
-          if (isInOrNearWater(gx, gz, 1.4) || isBlockedByBuiltEnv(gx, gz, 1.0)) continue;
+          if (isInOrNearWater(gx, gz, 1.4) || isBlockedByBuiltEnv(gx, gz, 1.0) || isNearDirtTrail(gx, gz, 2.8)) {
+            continue;
+          }
           const tSample = sampleTerrain(gx, gz);
           if (tSample.roadDist < tSample.halfWidth + 2.2) continue;
           if (tSample.isPaddyBund || tSample.height < RIVER_WATER_Y + 0.35) continue;
+          const slope = getTerrainSlope(gx, gz);
+          if (slope > 0.32) continue;
 
           const isPaddy = tSample.isPaddyPlot;
+          const isAlpine = tSample.height > 44;
           grassTufts.push({
-            position: [gx, tSample.height - 0.05, gz],
-            scale: isPaddy ? 1.0 + rand() * 0.48 : 0.78 + rand() * 0.72,
+            position: [gx, tSample.height - (0.05 + slope * 0.14), gz],
+            scale: isPaddy ? 1.0 + rand() * 0.48 : 0.76 + rand() * 0.68,
             rotationY: rand() * Math.PI * 2,
             tint: isPaddy
               ? [0.4 + rand() * 0.14, 0.66 + rand() * 0.14, 0.15 + rand() * 0.06]
-              : [0.24 + rand() * 0.12, 0.46 + rand() * 0.15, 0.15 + rand() * 0.06],
+              : isAlpine
+                ? [0.36 + rand() * 0.12, 0.49 + rand() * 0.12, 0.21 + rand() * 0.06]
+                : [0.24 + rand() * 0.12, 0.46 + rand() * 0.15, 0.15 + rand() * 0.06],
           });
         }
       }
     }
   }
+  // Open-meadow grass patches on gentle mountain benches & alpine glades
+  for (let attempt = 0; attempt < 3600 && grassTufts.length < 6400; attempt++) {
+    const gx = -1050 + rand() * 2400;
+    const gz = -1520 + rand() * 1400;
+    if (isInOrNearWater(gx, gz, 1.6) || isBlockedByBuiltEnv(gx, gz, 1.2) || isNearDirtTrail(gx, gz, 2.8)) continue;
+    const tSample = sampleTerrain(gx, gz);
+    if (tSample.roadDist < tSample.halfWidth + 3.2 || tSample.isTeaZone || tSample.isPaddyPlot) continue;
+    if (tSample.height < 14 || tSample.height > 82) continue;
+    const slope = getTerrainSlope(gx, gz);
+    if (slope > 0.30) continue;
+    const meadowMask = fbm2D(gx * 0.0085 + 2.1, gz * 0.0085 - 3.4, 2) * 0.5 + 0.5;
+    if (meadowMask < 0.48) continue;
+    const patchSize = 2 + Math.floor(rand() * 3);
+    for (let k = 0; k < patchSize && grassTufts.length < 6400; k++) {
+      const px = gx + (rand() - 0.5) * 3.8;
+      const pz = gz + (rand() - 0.5) * 3.8;
+      if (isNearDirtTrail(px, pz, 2.6)) continue;
+      const pSample = sampleTerrain(px, pz);
+      const pSlope = getTerrainSlope(px, pz);
+      if (pSlope > 0.30 || pSample.roadDist < pSample.halfWidth + 2.8) continue;
+      const isAlpine = pSample.height > 44;
+      grassTufts.push({
+        position: [px, pSample.height - (0.05 + pSlope * 0.14), pz],
+        scale: 0.72 + rand() * 0.65,
+        rotationY: rand() * Math.PI * 2,
+        tint: isAlpine
+          ? [0.35 + rand() * 0.12, 0.48 + rand() * 0.12, 0.21 + rand() * 0.06]
+          : [0.27 + rand() * 0.12, 0.48 + rand() * 0.14, 0.16 + rand() * 0.05],
+      });
+    }
+  }
 
-  // 10b. Thick Roadside Subtropical Shrubs, Ferns & Forest Undergrowth
-  for (const road of roadSpline.roads) {
-    const count = road.samples.length;
-    for (let i = 0; i < count; i += 2) {
-      if (roadsideShrubs.length >= 2500) break;
-      const s = road.samples[i];
-      if (s.isBridge || s.regionId === 'indian-town' || isNearJunction(s.point.x, s.point.z, 16)) continue;
-      for (const side of [-1, 1] as const) {
-        const bushCount = rand() < 0.78 ? 2 : 1;
-        for (let b = 0; b < bushCount; b++) {
-          if (roadsideShrubs.length >= 2500) break;
-          const lat = s.halfWidth + 2.9 + rand() * 14;
-          const along = (rand() - 0.5) * 5.2;
-          const sx = s.point.x + s.right.x * side * lat + s.tangent.x * along;
-          const sz = s.point.z + s.right.z * side * lat + s.tangent.z * along;
-          if (isInOrNearWater(sx, sz, 1.6) || isBlockedByBuiltEnv(sx, sz, 1.2)) continue;
-          const tSample = sampleTerrain(sx, sz);
-          if (tSample.roadDist < tSample.halfWidth + 2.7) continue;
-          if (tSample.isPaddyBund || tSample.isPaddyPlot || tSample.isTeaZone) continue;
-          if (tSample.height < RIVER_WATER_Y + 0.45) continue;
-          roadsideShrubs.push({
-            position: [sx, tSample.height - 0.08, sz],
-            scale: 0.74 + rand() * 0.78,
-            rotationY: rand() * Math.PI * 2,
-            tint: [0.2 + rand() * 0.11, 0.43 + rand() * 0.16, 0.14 + rand() * 0.06],
-          });
-        }
+  // 10b. Clustered Woodland-Edge Shrubs & Damp Himalayan Fern Gullies
+  for (let attempt = 0; attempt < 4600 && roadsideShrubs.length < 1850; attempt++) {
+    const cx = -1120 + rand() * 2700;
+    const cz = -1520 + rand() * 2650;
+    if (isInOrNearWater(cx, cz, 2.0) || isBlockedByBuiltEnv(cx, cz, 1.8) || isNearDirtTrail(cx, cz, 4.2)) continue;
+
+    const cSample = sampleTerrain(cx, cz);
+    if (cSample.roadDist < cSample.halfWidth + 4.4) continue;
+    if (cSample.regionId === 'indian-town' || cSample.isPaddyPlot || cSample.isPaddyBund || cSample.isTeaZone) {
+      continue;
+    }
+    if (cSample.height < RIVER_WATER_Y + 0.5 || cSample.height > 64) continue;
+    const cSlope = getTerrainSlope(cx, cz);
+    if (cSlope > 0.32) continue;
+
+    const groveMask = fbm2D(cx * 0.0046 - 0.7, cz * 0.0046 + 1.9, 3) * 0.5 + 0.5;
+    const shrubCluster = fbm2D(cx * 0.011 + 5.3, cz * 0.011 - 2.7, 2) * 0.5 + 0.5;
+    const inEcotone = groveMask >= 0.35 && groveMask <= 0.60;
+    if (!inEcotone && shrubCluster < 0.62) continue;
+
+    // Hill terrain hollows & woodland edges host Himalayan fern clusters; lowlands host broadleaf shrubs
+    const spawnFernPocket =
+      (cSample.regionId === 'northeast-mountains' || cSample.height > 15) &&
+      rand() < 0.58 &&
+      hillFerns.length < 1250;
+
+    const clumpCount = 2 + Math.floor(rand() * 3);
+    for (let k = 0; k < clumpCount; k++) {
+      const sx = cx + (rand() - 0.5) * 5.4;
+      const sz = cz + (rand() - 0.5) * 5.4;
+      if (isInOrNearWater(sx, sz, 1.8) || isBlockedByBuiltEnv(sx, sz, 1.4) || isNearDirtTrail(sx, sz, 4.0)) {
+        continue;
       }
+      const sSample = sampleTerrain(sx, sz);
+      if (
+        sSample.roadDist < sSample.halfWidth + 3.8 ||
+        sSample.isPaddyPlot ||
+        sSample.isPaddyBund ||
+        sSample.isTeaZone ||
+        sSample.height < RIVER_WATER_Y + 0.45
+      ) {
+        continue;
+      }
+      const sSlope = getTerrainSlope(sx, sz);
+      if (sSlope > 0.34) continue;
+      if (!canPlaceWithSpacing(sx, sz, 1.8)) continue;
+
+      if (spawnFernPocket && hillFerns.length < 1250) {
+        hillFerns.push({
+          position: [sx, sSample.height - (0.07 + sSlope * 0.24), sz],
+          scale: 0.78 + rand() * 0.58,
+          rotationY: rand() * Math.PI * 2,
+          tint: [0.80 + rand() * 0.16, 0.86 + rand() * 0.14, 0.74 + rand() * 0.16],
+        });
+      } else if (roadsideShrubs.length < 1850) {
+        roadsideShrubs.push({
+          position: [sx, sSample.height - (0.09 + sSlope * 0.28), sz],
+          scale: 0.72 + rand() * 0.74,
+          rotationY: rand() * Math.PI * 2,
+          tint: [0.2 + rand() * 0.11, 0.42 + rand() * 0.15, 0.14 + rand() * 0.06],
+        });
+      }
+    }
+  }
+
+  // Lush fern clusters flanking waterfall plunge basins & damp stream gullies
+  for (const wf of waterfalls) {
+    for (let k = 0; k < 10 && hillFerns.length < 1250; k++) {
+      const ang = (k / 10) * Math.PI * 2 + rand() * 0.35;
+      const dist = 5.5 + rand() * 5.2;
+      const fx = wf.poolPos[0] + Math.cos(ang) * dist;
+      const fz = wf.poolPos[2] + Math.sin(ang) * dist;
+      const fSample = sampleTerrain(fx, fz);
+      const fSlope = getTerrainSlope(fx, fz);
+      if (fSample.roadDist < fSample.halfWidth + 3.2 || fSlope > 0.40) continue;
+      hillFerns.push({
+        position: [fx, fSample.height - (0.06 + fSlope * 0.22), fz],
+        scale: 0.85 + rand() * 0.5,
+        rotationY: rand() * Math.PI * 2,
+        tint: [0.82 + rand() * 0.15, 0.90 + rand() * 0.1, 0.76 + rand() * 0.15],
+      });
     }
   }
 
@@ -1503,31 +2026,42 @@ export function getWorldPropsData(): WorldPropsData {
     }
   }
 
-  // 11. Mountain Granite Outcrops & Riverside Boulders
-  for (let attempt = 0; attempt < 1100 && rocks.length < 280; attempt++) {
-    const x = -1100 + rand() * 2700;
-    const z = -1500 + rand() * 2600;
-    if (isBlockedByBuiltEnv(x, z, 2.5)) continue;
-    const sample = sampleTerrain(x, z);
-    if (sample.roadDist < sample.halfWidth + 7.5) continue;
-    if (
-      sample.regionId !== 'northeast-mountains' &&
-      !sample.isRiverBank &&
-      sample.height < 20
-    ) {
-      continue;
-    }
+  // 11. Clustered Geological Rock Outcrops & River Boulders (Deeply Seated on Slopes)
+  for (let attempt = 0; attempt < 2200 && rocks.length < 300; attempt++) {
+    const cx = -1140 + rand() * 2780;
+    const cz = -1560 + rand() * 2650;
+    if (isBlockedByBuiltEnv(cx, cz, 3.0) || isNearDirtTrail(cx, cz, 4.8)) continue;
+    const sample = sampleTerrain(cx, cz);
+    if (sample.roadDist < sample.halfWidth + 8.0) continue;
+    const slope = getTerrainSlope(cx, cz);
+    if (!sample.isRiverBank && slope < 0.24 && sample.height < 28) continue;
 
-    const baseScale = 0.85 + rand() * 2.2;
-    rocks.push({
-      position: [x, sample.height - 0.25, z],
-      scale: [
-        baseScale * (0.8 + rand() * 0.5),
-        baseScale * (0.55 + rand() * 0.45),
-        baseScale * (0.8 + rand() * 0.5),
-      ],
-      rotation: [rand() * 0.4, rand() * Math.PI * 2, rand() * 0.4],
-    });
+    const rockClusterMask = fbm2D(cx * 0.0085 - 4.1, cz * 0.0085 + 2.6, 3) * 0.5 + 0.5;
+    if (!sample.isRiverBank && rockClusterMask < 0.50) continue;
+
+    const clusterCount = sample.isRiverBank ? 2 : 1 + Math.floor(rand() * 3);
+    for (let k = 0; k < clusterCount && rocks.length < 300; k++) {
+      const rx = k === 0 ? cx : cx + (rand() - 0.5) * 7.5;
+      const rz = k === 0 ? cz : cz + (rand() - 0.5) * 7.5;
+      if (isBlockedByBuiltEnv(rx, rz, 2.5) || isNearDirtTrail(rx, rz, 4.8)) continue;
+      const rSample = k === 0 ? sample : sampleTerrain(rx, rz);
+      if (rSample.roadDist < rSample.halfWidth + 7.5) continue;
+      const rSlope = k === 0 ? slope : getTerrainSlope(rx, rz);
+      const baseScale = 0.85 + rand() * 2.1;
+      if (!canPlaceWithSpacing(rx, rz, baseScale * 1.45)) continue;
+
+      markOccupied(rx, rz, baseScale * 1.35);
+      const seatSink = 0.28 + baseScale * (0.24 + rSlope * 0.54);
+      rocks.push({
+        position: [rx, rSample.height - seatSink, rz],
+        scale: [
+          baseScale * (0.85 + rand() * 0.48),
+          baseScale * (0.58 + rand() * 0.42),
+          baseScale * (0.85 + rand() * 0.48),
+        ],
+        rotation: [rand() * 0.35, rand() * Math.PI * 2, rand() * 0.35],
+      });
+    }
   }
 
   // 12. Roadside Living Props (Bamboo Fences, Haystacks, Timber Stacks, Village Wells, Tea Baskets & Temple Bunting)
@@ -1771,6 +2305,9 @@ export function getWorldPropsData(): WorldPropsData {
     jungleCanopyTrees,
     hillTrees,
     hillPineTrees,
+    mountainFirTrees,
+    rhododendronTrees,
+    hillFerns,
     roadsideShrubs,
     reedClumps,
     grassTufts,
@@ -1793,6 +2330,9 @@ export function getWorldPropsData(): WorldPropsData {
     spurRoads,
     culverts,
     bridgePiers,
+    waterfalls,
+    prayerFlagSpans,
+    prayerFlagPoles,
   };
   return cachedWorldProps;
 }

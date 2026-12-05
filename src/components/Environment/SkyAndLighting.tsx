@@ -71,25 +71,28 @@ const SKY_FRAG = /* glsl */ `
     float elev = clamp(dir.y, 0.0, 1.0);
     float sunDot = max(dot(dir, uSunDir), 0.0);
 
-    // Rayleigh zenith-to-horizon gradient
-    vec3 zenithCol = vec3(0.16, 0.39, 0.69);
-    vec3 midSkyCol = vec3(0.47, 0.67, 0.86);
-    vec3 horizonCool = vec3(0.796, 0.859, 0.894);
-    vec3 horizonWarm = vec3(0.97, 0.84, 0.68);
+    // Crisp Eastern Himalayan Rayleigh zenith-to-horizon gradient with golden hour warmth
+    vec3 zenithCol = vec3(0.10, 0.34, 0.68);
+    vec3 midSkyCol = vec3(0.39, 0.64, 0.86);
+    vec3 horizonCool = vec3(0.76, 0.85, 0.91);
+    vec3 horizonWarm = vec3(0.99, 0.84, 0.65);
 
-    vec3 sky = mix(horizonCool, midSkyCol, pow(elev, 0.42));
-    sky = mix(sky, zenithCol, smoothstep(0.18, 0.88, elev));
+    vec3 sky = mix(horizonCool, midSkyCol, pow(elev, 0.40));
+    sky = mix(sky, zenithCol, smoothstep(0.15, 0.84, elev));
 
-    // Mie forward-scattering golden afternoon glow & solar disc
-    float horizonGlow = pow(1.0 - elev, 3.0) * pow(sunDot, 2.0);
-    sky = mix(sky, horizonWarm, clamp(horizonGlow * 0.88, 0.0, 0.74));
+    // Mie forward-scattering golden afternoon glow, crepuscular god-ray halo & solar disc
+    float horizonGlow = pow(1.0 - elev, 3.2) * pow(sunDot, 2.2);
+    sky = mix(sky, horizonWarm, clamp(horizonGlow * 0.84, 0.0, 0.72));
 
-    float sunHalo = pow(sunDot, 10.0) * 0.36 + pow(sunDot, 96.0) * 0.72;
-    sky += vec3(1.0, 0.87, 0.66) * sunHalo;
-    float sunDisc = smoothstep(0.99945, 0.99982, sunDot);
-    sky += vec3(2.1, 1.82, 1.4) * sunDisc;
+    float sunHalo = pow(sunDot, 12.0) * 0.42 + pow(sunDot, 110.0) * 0.85;
+    sky += vec3(1.0, 0.88, 0.65) * sunHalo;
+    float godRayShaft = pow(max(0.0, dot(dir, uSunDir)), 32.0) * 0.28;
+    sky += vec3(0.98, 0.92, 0.80) * godRayShaft;
 
-    // Animated volumetric-style FBM cumulus cloud canopy
+    float sunDisc = smoothstep(0.99952, 0.99986, sunDot);
+    sky += vec3(2.2, 1.9, 1.5) * sunDisc;
+
+    // Animated volumetric-style FBM cumulus cloud canopy with silver rims
     if (dir.y > 0.015) {
       vec2 cloudUV = dir.xz / (dir.y + 0.14);
       vec2 windOffset = vec2(uTime * 0.014, uTime * 0.006);
@@ -98,14 +101,13 @@ const SKY_FRAG = /* glsl */ `
       float detailNoise = uCloudDetail > 0.5
         ? vnoise(cloudUV * 3.4 + windOffset * 1.9) * 0.16
         : 0.0;
-      float density = smoothstep(0.47, 0.78, baseNoise + detailNoise);
+      float density = smoothstep(0.46, 0.78, baseNoise + detailNoise);
 
-      // Sunlit silver-gold rim vs shaded slate cloud base
       float shadowNoise = fbmClouds(cloudUV * 0.82 + windOffset + uSunDir.xz * 0.12);
-      float litFactor = clamp(0.65 + (baseNoise - shadowNoise) * 2.6 + pow(sunDot, 3.0) * 0.45, 0.0, 1.0);
+      float litFactor = clamp(0.65 + (baseNoise - shadowNoise) * 2.8 + pow(sunDot, 3.0) * 0.48, 0.0, 1.0);
 
-      vec3 cloudDark = vec3(0.55, 0.62, 0.72);
-      vec3 cloudLit = mix(vec3(0.97, 0.96, 0.94), vec3(1.0, 0.90, 0.74), pow(sunDot, 2.2) * 0.75);
+      vec3 cloudDark = vec3(0.55, 0.64, 0.75);
+      vec3 cloudLit = mix(vec3(0.98, 0.98, 0.97), vec3(1.0, 0.92, 0.76), pow(sunDot, 2.2) * 0.72);
       vec3 cloudCol = mix(cloudDark, cloudLit, litFactor);
 
       float horizonFade = smoothstep(0.015, 0.24, dir.y);
@@ -114,7 +116,7 @@ const SKY_FRAG = /* glsl */ `
 
     // Sub-horizon earth mist blend
     if (dir.y < 0.0) {
-      sky = mix(horizonCool, vec3(0.62, 0.69, 0.68), smoothstep(0.0, -0.25, dir.y));
+      sky = mix(horizonCool, vec3(0.62, 0.70, 0.70), smoothstep(0.0, -0.25, dir.y));
     }
 
     gl_FragColor = vec4(sky, 1.0);

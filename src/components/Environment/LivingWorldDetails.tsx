@@ -13,6 +13,11 @@ import {
   type WildlifePlacement,
 } from '@/src/world/worldData';
 
+import {
+  createSharedVehicleResources,
+  DetailedVehicleMesh,
+} from './vehicleModels';
+
 interface LivingWorldDetailsProps {
   telemetryRef: React.MutableRefObject<VehicleTelemetry | null>;
   graphicsQuality?: GraphicsQuality;
@@ -24,31 +29,6 @@ interface BirdUnit {
   localOffset: [number, number, number];
   scale: number;
   phase: number;
-}
-
-function makeVehicleSilhouette(
-  pts: [number, number][],
-  width: number,
-  bevel = 0.05,
-): THREE.BufferGeometry {
-  const shape = new THREE.Shape();
-  shape.moveTo(pts[0][0], pts[0][1]);
-  for (let i = 1; i < pts.length; i++) {
-    shape.lineTo(pts[i][0], pts[i][1]);
-  }
-  shape.closePath();
-  const geo = new THREE.ExtrudeGeometry(shape, {
-    steps: 1,
-    depth: width - bevel * 2,
-    bevelEnabled: true,
-    bevelThickness: bevel,
-    bevelSize: bevel * 0.85,
-    bevelSegments: 2,
-  });
-  geo.translate(0, 0, -(width - bevel * 2) * 0.5);
-  geo.rotateY(-Math.PI / 2);
-  geo.computeVertexNormals();
-  return geo;
 }
 
 function buildSkyBirdGeometry(): THREE.BufferGeometry {
@@ -70,19 +50,6 @@ function buildSkyBirdGeometry(): THREE.BufferGeometry {
     0.42, 0.08, 0.02,
     0.0, 0.0, -0.24,
     0.86, 0.02, -0.22,
-  ]);
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-  geo.computeVertexNormals();
-  return geo;
-}
-
-function buildButterflyGeometry(): THREE.BufferGeometry {
-  const positions = new Float32Array([
-    0, 0, 0.08, -0.14, 0.02, 0.12, -0.11, 0, -0.09,
-    0, 0, 0.08, -0.11, 0, -0.09, 0, 0, -0.08,
-    0, 0, 0.08, 0.11, 0, -0.09, 0.14, 0.02, 0.12,
-    0, 0, 0.08, 0, 0, -0.08, 0.11, 0, -0.09,
   ]);
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
@@ -305,234 +272,23 @@ function RoadsidePropModel({
   );
 }
 
-function ParkedVehicleModel({
-  pv,
-  geos,
-  mats,
-}: {
-  pv: ParkedVehiclePlacement;
-  geos: {
-    wheelGeo: THREE.CylinderGeometry;
-    rimGeo: THREE.CylinderGeometry;
-    smallWheelGeo: THREE.CylinderGeometry;
-    sedanBodyGeo: THREE.BufferGeometry;
-    suvBodyGeo: THREE.BufferGeometry;
-    hatchBodyGeo: THREE.BufferGeometry;
-    sedanGlassGeo: THREE.BufferGeometry;
-    suvGlassGeo: THREE.BufferGeometry;
-    hatchGlassGeo: THREE.BufferGeometry;
-    autoCanopyGeo: THREE.BufferGeometry;
-  };
-  mats: {
-    tireMat: THREE.MeshStandardMaterial;
-    rimMat: THREE.MeshStandardMaterial;
-    glassMat: THREE.MeshStandardMaterial;
-    grilleMat: THREE.MeshStandardMaterial;
-    chromeMat: THREE.MeshStandardMaterial;
-    headlightMat: THREE.MeshStandardMaterial;
-    taillightMat: THREE.MeshStandardMaterial;
-    contactShadowMat: THREE.MeshBasicMaterial;
-    getPaintMat: (color: string, glossy?: boolean) => THREE.Material;
-  };
-}) {
-  const { kind, primaryColor, secondaryColor } = pv;
-  const primaryMat = mats.getPaintMat(
-    primaryColor,
-    kind === 'sedan' || kind === 'suv' || kind === 'hatchback',
-  );
-  const secondaryMat = mats.getPaintMat(secondaryColor, false);
-
-  if (kind === 'truck') {
-    return (
-      <group position={pv.position} rotation={[0, pv.rotationY, 0]}>
-        <mesh
-          position={[0, 0.03, 0]}
-          rotation={[-Math.PI / 2, 0, 0]}
-          material={mats.contactShadowMat}
-          renderOrder={1}
-        >
-          <planeGeometry args={[2.9, 8.2]} />
-        </mesh>
-        <mesh position={[0, 1.48, -2.42]} material={primaryMat} castShadow receiveShadow>
-          <boxGeometry args={[2.22, 1.95, 2.4]} />
-        </mesh>
-        <mesh position={[0, 1.84, -3.62]} material={mats.glassMat}>
-          <boxGeometry args={[1.94, 0.72, 0.05]} />
-        </mesh>
-        <mesh position={[0, 0.96, -3.63]} material={mats.grilleMat}>
-          <boxGeometry args={[1.64, 0.52, 0.06]} />
-        </mesh>
-        <mesh position={[0, 2.58, -3.2]} material={secondaryMat} castShadow>
-          <boxGeometry args={[2.28, 0.28, 1.0]} />
-        </mesh>
-        <mesh position={[0, 1.85, 1.35]} material={secondaryMat} castShadow receiveShadow>
-          <boxGeometry args={[2.3, 2.35, 4.95]} />
-        </mesh>
-        <mesh position={[0, 1.02, 3.84]}>
-          <boxGeometry args={[2.1, 0.65, 0.06]} />
-          <meshStandardMaterial color="#facc15" roughness={0.5} />
-        </mesh>
-        {(
-          [
-            [-1.06, 0.44, -2.55],
-            [1.06, 0.44, -2.55],
-            [-1.06, 0.44, 2.15],
-            [1.06, 0.44, 2.15],
-          ] as const
-        ).map((w, i) => (
-          <mesh key={i} position={w} scale={[1.25, 1.25, 1.25]} geometry={geos.wheelGeo} material={mats.tireMat} castShadow />
-        ))}
-      </group>
-    );
+function getParkedShadowSize(kind: ParkedVehiclePlacement['kind']): readonly [number, number] {
+  switch (kind) {
+    case 'truck':
+      return [2.9, 8.2];
+    case 'van':
+      return [2.35, 5.2];
+    case 'suv':
+      return [2.45, 4.9];
+    case 'sedan':
+      return [2.3, 4.75];
+    case 'hatchback':
+      return [2.16, 4.0];
+    case 'auto':
+      return [1.6, 2.9];
+    case 'scooter':
+      return [0.85, 1.9];
   }
-
-  if (kind === 'auto') {
-    return (
-      <group position={pv.position} rotation={[0, pv.rotationY, 0]}>
-        <mesh
-          position={[0, 0.03, 0]}
-          rotation={[-Math.PI / 2, 0, 0]}
-          material={mats.contactShadowMat}
-          renderOrder={1}
-        >
-          <planeGeometry args={[1.6, 2.9]} />
-        </mesh>
-        <mesh position={[0, 0.66, 0.08]} material={primaryMat} castShadow receiveShadow>
-          <boxGeometry args={[1.28, 0.74, 2.38]} />
-        </mesh>
-        <mesh position={[0, 0.85, -1.1]} rotation={[-0.25, 0, 0]} material={primaryMat} castShadow>
-          <boxGeometry args={[0.88, 0.85, 0.42]} />
-        </mesh>
-        <mesh position={[0, 1.28, -0.92]} rotation={[0.2, 0, 0]} material={mats.glassMat}>
-          <boxGeometry args={[0.98, 0.45, 0.06]} />
-        </mesh>
-        <mesh geometry={geos.autoCanopyGeo} material={secondaryMat} castShadow />
-        {(
-          [
-            [0, 0.24, -1.02],
-            [-0.58, 0.24, 0.86],
-            [0.58, 0.24, 0.86],
-          ] as const
-        ).map((w, i) => (
-          <mesh key={i} position={w} geometry={geos.smallWheelGeo} material={mats.tireMat} castShadow />
-        ))}
-      </group>
-    );
-  }
-
-  if (kind === 'scooter') {
-    return (
-      <group position={pv.position} rotation={[0, pv.rotationY, 0]}>
-        <mesh
-          position={[0, 0.03, 0]}
-          rotation={[-Math.PI / 2, 0, 0]}
-          material={mats.contactShadowMat}
-          renderOrder={1}
-        >
-          <planeGeometry args={[0.85, 1.9]} />
-        </mesh>
-        <mesh position={[0, 0.52, 0.05]} material={primaryMat} castShadow>
-          <boxGeometry args={[0.42, 0.4, 1.32]} />
-        </mesh>
-        <mesh position={[0, 0.66, -0.52]} rotation={[0.18, 0, 0]} material={primaryMat} castShadow>
-          <boxGeometry args={[0.4, 0.6, 0.2]} />
-        </mesh>
-        <mesh position={[0, 0.78, 0.22]} material={mats.grilleMat} castShadow>
-          <boxGeometry args={[0.28, 0.12, 0.66]} />
-        </mesh>
-        <mesh position={[0, 0.95, -0.5]} material={mats.chromeMat} castShadow>
-          <boxGeometry args={[0.64, 0.06, 0.08]} />
-        </mesh>
-        {(
-          [
-            [0, 0.21, -0.6],
-            [0, 0.21, 0.6],
-          ] as const
-        ).map((w, i) => (
-          <mesh key={i} position={w} scale={[0.85, 0.88, 0.88]} geometry={geos.smallWheelGeo} material={mats.tireMat} castShadow />
-        ))}
-      </group>
-    );
-  }
-
-  const isSuv = kind === 'suv';
-  const isHatch = kind === 'hatchback';
-  const bodyLen = isSuv ? 4.4 : isHatch ? 3.55 : 4.25;
-  const bodyWidth = isSuv ? 1.86 : isHatch ? 1.64 : 1.74;
-  const wheelZ = isHatch ? 1.14 : 1.38;
-  const wheelX = bodyWidth * 0.48;
-  const wheelY = isSuv ? 0.39 : 0.335;
-
-  const bodyGeo = isSuv
-    ? geos.suvBodyGeo
-    : isHatch
-      ? geos.hatchBodyGeo
-      : geos.sedanBodyGeo;
-  const glassGeo = isSuv
-    ? geos.suvGlassGeo
-    : isHatch
-      ? geos.hatchGlassGeo
-      : geos.sedanGlassGeo;
-
-  return (
-    <group position={pv.position} rotation={[0, pv.rotationY, 0]}>
-      <mesh
-        position={[0, 0.03, 0]}
-        rotation={[-Math.PI / 2, 0, 0]}
-        material={mats.contactShadowMat}
-        renderOrder={1}
-      >
-        <planeGeometry args={[bodyWidth * 1.32, bodyLen * 1.12]} />
-      </mesh>
-      <mesh geometry={bodyGeo} material={primaryMat} castShadow receiveShadow />
-      <mesh geometry={glassGeo} material={mats.glassMat} />
-      <mesh position={[0, 0.36, -bodyLen * 0.5 - 0.02]} material={secondaryMat}>
-        <boxGeometry args={[bodyWidth * 0.96, 0.24, 0.12]} />
-      </mesh>
-      <mesh position={[0, 0.38, bodyLen * 0.5 + 0.02]} material={secondaryMat}>
-        <boxGeometry args={[bodyWidth * 0.96, 0.24, 0.12]} />
-      </mesh>
-      {[-bodyWidth * 0.34, bodyWidth * 0.34].map((lx, i) => (
-        <mesh
-          key={`hl-${i}`}
-          position={[lx, isSuv ? 0.72 : 0.62, -bodyLen * 0.5 - 0.02]}
-          material={mats.headlightMat}
-        >
-          <boxGeometry args={[0.28, 0.14, 0.04]} />
-        </mesh>
-      ))}
-      {[-bodyWidth * 0.34, bodyWidth * 0.34].map((lx, i) => (
-        <mesh
-          key={`tl-${i}`}
-          position={[lx, isSuv ? 0.78 : 0.66, bodyLen * 0.5 + 0.02]}
-          material={mats.taillightMat}
-        >
-          <boxGeometry args={[0.3, 0.14, 0.05]} />
-        </mesh>
-      ))}
-      {(
-        [
-          [-wheelX, wheelY, -wheelZ],
-          [wheelX, wheelY, -wheelZ],
-          [-wheelX, wheelY, wheelZ],
-          [wheelX, wheelY, wheelZ],
-        ] as const
-      ).map((w, idx) => (
-        <group
-          key={idx}
-          position={w}
-          scale={isSuv ? [1.05, 1.12, 1.12] : [0.95, 0.95, 0.95]}
-        >
-          <mesh geometry={geos.wheelGeo} material={mats.tireMat} castShadow />
-          <mesh
-            position={[(w[0] > 0 ? 1 : -1) * 0.122, 0, 0]}
-            geometry={geos.rimGeo}
-            material={mats.rimMat}
-          />
-        </group>
-      ))}
-    </group>
-  );
 }
 
 function WildlifeModel({
@@ -706,12 +462,10 @@ export default function LivingWorldDetails({
   const boatGroupRefs = useRef<(THREE.Group | null)[]>([]);
   const wildlifeHeadRefs = useRef<(THREE.Group | null)[]>([]);
   const birdInstRef = useRef<THREE.InstancedMesh>(null);
-  const butterflyInstRef = useRef<THREE.InstancedMesh>(null);
   const lotusPadInstRef = useRef<THREE.InstancedMesh>(null);
   const lotusBloomInstRef = useRef<THREE.InstancedMesh>(null);
 
   const birdTimeUniformRef = useRef<{ value: number } | null>(null);
-  const butterflyTimeUniformRef = useRef<{ value: number } | null>(null);
   const dummyObj = useMemo(() => new THREE.Object3D(), []);
   const boatPosArr = useMemo(
     () => worldProps.riverBoats.map((b) => [b.position[0], b.position[2]] as const),
@@ -824,32 +578,6 @@ export default function LivingWorldDetails({
         );
     };
 
-    const butterflyGeo = buildButterflyGeometry();
-    const bFlapPhases = new Float32Array(24);
-    for (let i = 0; i < 24; i++) bFlapPhases[i] = i * 1.4;
-    butterflyGeo.setAttribute('aFlyPhase', new THREE.InstancedBufferAttribute(bFlapPhases, 1));
-    const butterflyTimeUniform = { value: 0 };
-    const butterflyMat = new THREE.MeshBasicMaterial({
-      color: '#ffffff',
-      side: THREE.DoubleSide,
-    });
-    butterflyMat.onBeforeCompile = (shader) => {
-      shader.uniforms.uFlyTime = butterflyTimeUniform;
-      shader.vertexShader = shader.vertexShader
-        .replace(
-          '#include <common>',
-          `#include <common>
-           uniform float uFlyTime;
-           attribute float aFlyPhase;`,
-        )
-        .replace(
-          '#include <begin_vertex>',
-          `#include <begin_vertex>
-           float bFlap = sin(uFlyTime * 19.0 + aFlyPhase) * 0.9;
-           transformed.y += abs(position.x) * bFlap;`,
-        );
-    };
-
     const boatHullGeo = buildRiverBoatHullGeometry();
     const boatCanopyGeo = new THREE.CylinderGeometry(0.56, 0.56, 1.85, 8, 1, true, -Math.PI * 0.5, Math.PI);
     const boatWoodMat = new THREE.MeshStandardMaterial({ color: '#4a2e16', roughness: 0.9 });
@@ -867,141 +595,8 @@ export default function LivingWorldDetails({
     lotusBloomGeo.translate(0, 0.11, 0);
     const lotusBloomMat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.5 });
 
-    // Parked vehicle shared geometries (reused proportions matching traffic)
-    const wheelGeo = new THREE.CylinderGeometry(0.35, 0.35, 0.24, 14);
-    wheelGeo.rotateZ(Math.PI * 0.5);
-    const rimGeo = new THREE.CylinderGeometry(0.21, 0.21, 0.02, 12);
-    rimGeo.rotateZ(Math.PI * 0.5);
-    const smallWheelGeo = new THREE.CylinderGeometry(0.24, 0.24, 0.16, 12);
-    smallWheelGeo.rotateZ(Math.PI * 0.5);
-
-    const sedanBodyGeo = makeVehicleSilhouette(
-      [
-        [-2.12, 0.32],
-        [-2.08, 0.72],
-        [-1.08, 0.9],
-        [-0.45, 1.42],
-        [0.85, 1.42],
-        [1.48, 0.95],
-        [2.08, 0.86],
-        [2.12, 0.34],
-      ],
-      1.74,
-      0.06,
-    );
-    const suvBodyGeo = makeVehicleSilhouette(
-      [
-        [-2.2, 0.34],
-        [-2.15, 0.92],
-        [-1.18, 1.08],
-        [-0.55, 1.72],
-        [1.52, 1.72],
-        [2.1, 1.12],
-        [2.18, 0.36],
-      ],
-      1.86,
-      0.07,
-    );
-    const hatchBodyGeo = makeVehicleSilhouette(
-      [
-        [-1.77, 0.3],
-        [-1.72, 0.74],
-        [-0.88, 0.92],
-        [-0.25, 1.42],
-        [1.18, 1.42],
-        [1.68, 0.9],
-        [1.76, 0.32],
-      ],
-      1.64,
-      0.06,
-    );
-    const sedanGlassGeo = makeVehicleSilhouette(
-      [
-        [-1.0, 0.96],
-        [-0.48, 1.36],
-        [0.82, 1.36],
-        [1.4, 0.98],
-      ],
-      1.77,
-      0.02,
-    );
-    const suvGlassGeo = makeVehicleSilhouette(
-      [
-        [-1.12, 1.14],
-        [-0.58, 1.64],
-        [1.46, 1.64],
-        [1.98, 1.16],
-      ],
-      1.89,
-      0.02,
-    );
-    const hatchGlassGeo = makeVehicleSilhouette(
-      [
-        [-0.82, 0.98],
-        [-0.28, 1.36],
-        [1.12, 1.36],
-        [1.56, 0.96],
-      ],
-      1.67,
-      0.02,
-    );
-    const autoCanopyGeo = makeVehicleSilhouette(
-      [
-        [-0.86, 1.24],
-        [-0.64, 1.72],
-        [1.12, 1.7],
-        [1.18, 1.24],
-      ],
-      1.22,
-      0.04,
-    );
-
-    const tireMat = new THREE.MeshStandardMaterial({ color: '#171717', roughness: 0.88 });
-    const rimMat = new THREE.MeshStandardMaterial({ color: '#d4d4d8', metalness: 0.82, roughness: 0.28 });
-    const glassMat = new THREE.MeshStandardMaterial({
-      color: '#1e293b',
-      roughness: 0.14,
-      metalness: 0.75,
-      envMapIntensity: 1.4,
-    });
-    const grilleMat = new THREE.MeshStandardMaterial({ color: '#0f172a', roughness: 0.7 });
-    const chromeMat = new THREE.MeshStandardMaterial({ color: '#e2e8f0', metalness: 0.85, roughness: 0.25 });
-    const headlightMat = new THREE.MeshStandardMaterial({ color: '#fef9c3', roughness: 0.2 });
-    const taillightMat = new THREE.MeshStandardMaterial({ color: '#991b1b', roughness: 0.3 });
     const shadowTex = createContactShadowTexture();
-    const contactShadowMat = new THREE.MeshBasicMaterial({
-      map: shadowTex,
-      transparent: true,
-      opacity: 0.56,
-      depthWrite: false,
-      polygonOffset: true,
-      polygonOffsetFactor: -5,
-      polygonOffsetUnits: -5,
-    });
-
-    const pooledPaintMats = new Map<string, THREE.Material>();
-    const getPaintMat = (color: string, glossy = false): THREE.Material => {
-      const usePhysical = glossy && !isMobile;
-      const key = `${color}_${usePhysical ? 'gp' : glossy ? 'gs' : 'm'}`;
-      const existing = pooledPaintMats.get(key);
-      if (existing) return existing;
-      const mat = usePhysical
-        ? new THREE.MeshPhysicalMaterial({
-            color,
-            roughness: 0.24,
-            metalness: 0.55,
-            clearcoat: 0.8,
-            clearcoatRoughness: 0.1,
-            envMapIntensity: 1.3,
-          })
-        : new THREE.MeshStandardMaterial({
-            color,
-            roughness: glossy ? 0.28 : 0.48,
-            metalness: glossy ? 0.45 : 0.2,
-          });
-      pooledPaintMats.set(key, mat);
-      return mat;
-    };
+    const vehicleShared = createSharedVehicleResources(shadowTex, isMobile);
 
     const pooledStdMats = new Map<string, THREE.MeshStandardMaterial>();
     const getStdMat = (
@@ -1021,9 +616,6 @@ export default function LivingWorldDetails({
       birdGeo,
       birdMat,
       birdTimeUniform,
-      butterflyGeo,
-      butterflyMat,
-      butterflyTimeUniform,
       boatHullGeo,
       boatCanopyGeo,
       boatWoodMat,
@@ -1033,35 +625,11 @@ export default function LivingWorldDetails({
       lotusPadMat,
       lotusBloomGeo,
       lotusBloomMat,
-      vehicleGeos: {
-        wheelGeo,
-        rimGeo,
-        smallWheelGeo,
-        sedanBodyGeo,
-        suvBodyGeo,
-        hatchBodyGeo,
-        sedanGlassGeo,
-        suvGlassGeo,
-        hatchGlassGeo,
-        autoCanopyGeo,
-      },
-      vehicleMats: {
-        tireMat,
-        rimMat,
-        glassMat,
-        grilleMat,
-        chromeMat,
-        headlightMat,
-        taillightMat,
-        contactShadowMat,
-        getPaintMat,
-      },
+      vehicleShared,
       getStdMat,
       dispose: () => {
         birdGeo.dispose();
         birdMat.dispose();
-        butterflyGeo.dispose();
-        butterflyMat.dispose();
         boatHullGeo.dispose();
         boatCanopyGeo.dispose();
         boatWoodMat.dispose();
@@ -1071,26 +639,8 @@ export default function LivingWorldDetails({
         lotusPadMat.dispose();
         lotusBloomGeo.dispose();
         lotusBloomMat.dispose();
-        wheelGeo.dispose();
-        rimGeo.dispose();
-        smallWheelGeo.dispose();
-        sedanBodyGeo.dispose();
-        suvBodyGeo.dispose();
-        hatchBodyGeo.dispose();
-        sedanGlassGeo.dispose();
-        suvGlassGeo.dispose();
-        hatchGlassGeo.dispose();
-        autoCanopyGeo.dispose();
-        tireMat.dispose();
-        rimMat.dispose();
-        glassMat.dispose();
-        grilleMat.dispose();
-        chromeMat.dispose();
-        headlightMat.dispose();
-        taillightMat.dispose();
+        vehicleShared.dispose();
         shadowTex.dispose();
-        contactShadowMat.dispose();
-        pooledPaintMats.forEach((m) => m.dispose());
         pooledStdMats.forEach((m) => m.dispose());
       },
     };
@@ -1098,10 +648,8 @@ export default function LivingWorldDetails({
 
   useEffect(() => {
     birdTimeUniformRef.current = resources.birdTimeUniform;
-    butterflyTimeUniformRef.current = resources.butterflyTimeUniform;
     return () => {
       birdTimeUniformRef.current = null;
-      butterflyTimeUniformRef.current = null;
       resources.dispose();
     };
   }, [resources]);
@@ -1139,24 +687,12 @@ export default function LivingWorldDetails({
       if (bloomMesh.instanceColor) bloomMesh.instanceColor.needsUpdate = true;
       bloomMesh.computeBoundingSphere();
     }
-
-    const bMesh = butterflyInstRef.current;
-    if (bMesh) {
-      const col = new THREE.Color();
-      const bPalette = ['#facc15', '#fb923c', '#f8fafc', '#38bdf8'];
-      for (let i = 0; i < 24; i++) {
-        col.set(bPalette[i % bPalette.length]);
-        bMesh.setColorAt(i, col);
-      }
-      if (bMesh.instanceColor) bMesh.instanceColor.needsUpdate = true;
-    }
   }, [worldProps.lotusPads, bloomPads, dummyObj]);
 
   useFrame((state, delta) => {
     const dt = Math.min(delta, 0.05);
     const t = state.clock.elapsedTime;
     if (birdTimeUniformRef.current) birdTimeUniformRef.current.value += dt;
-    if (butterflyTimeUniformRef.current) butterflyTimeUniformRef.current.value += dt;
 
     const tel = telemetryRef.current;
     const px = tel ? tel.position[0] : 0;
@@ -1239,37 +775,6 @@ export default function LivingWorldDetails({
         head.rotation.y = Math.sin(t * 0.7 + phase) * 0.16;
       }
     }
-
-    // 5. Countryside & Tea-Garden roadside butterflies near player when driving slowly
-    const bMesh = butterflyInstRef.current;
-    if (bMesh) {
-      const showButterflies =
-        graphicsQuality !== 'low' &&
-        !!tel &&
-        tel.speedKmh < 85 &&
-        (tel.regionName === 'Assam Countryside' ||
-          tel.regionName === 'Upper Assam Tea Gardens' ||
-          tel.regionName === 'Kopili Riverside');
-      bMesh.visible = showButterflies;
-      if (showButterflies && tel) {
-        const baseY = tel.position[1] + 0.9;
-        const count = isMobile ? 12 : 24;
-        bMesh.count = count;
-        for (let i = 0; i < count; i++) {
-          const ang = i * 0.55 + t * (0.28 + (i % 4) * 0.05);
-          const rad = 11 + (i % 6) * 5.2;
-          const bx = px + Math.cos(ang) * rad + Math.sin(t * 1.7 + i) * 1.4;
-          const bz = pz + Math.sin(ang) * rad + Math.cos(t * 1.5 + i) * 1.4;
-          const by = baseY + Math.sin(t * 2.4 + i * 1.1) * 0.65;
-          dummyObj.position.set(bx, by, bz);
-          dummyObj.rotation.set(0, -ang + Math.sin(t * 3 + i) * 0.4, 0);
-          dummyObj.scale.setScalar(0.85 + (i % 3) * 0.2);
-          dummyObj.updateMatrix();
-          bMesh.setMatrixAt(i, dummyObj.matrix);
-        }
-        bMesh.instanceMatrix.needsUpdate = true;
-      }
-    }
   });
 
   return (
@@ -1283,14 +788,7 @@ export default function LivingWorldDetails({
         />
       )}
 
-      {/* 2. Countryside & Tea Garden Butterflies */}
-      <instancedMesh
-        ref={butterflyInstRef}
-        args={[resources.butterflyGeo, resources.butterflyMat, 24]}
-        frustumCulled={false}
-      />
-
-      {/* 3. Moored Wooden Country Boats (Nao) along Riverbanks */}
+      {/* 2. Moored Wooden Country Boats (Nao) along Riverbanks */}
       {worldProps.riverBoats.map((boat, idx) => (
         <RiverBoatModel
           key={`boat-${idx}`}
@@ -1334,12 +832,16 @@ export default function LivingWorldDetails({
             <RoadsidePropModel key={`rp-${idx}`} p={item} getStdMat={resources.getStdMat} />
           ))}
           {bucket.vehicles.map(({ item, idx }) => (
-            <ParkedVehicleModel
-              key={`pv-${idx}`}
-              pv={item}
-              geos={resources.vehicleGeos}
-              mats={resources.vehicleMats}
-            />
+            <group key={`pv-${idx}`} position={item.position} rotation={[0, item.rotationY, 0]}>
+              <DetailedVehicleMesh
+                kind={item.kind}
+                primaryColor={item.primaryColor}
+                secondaryColor={item.secondaryColor}
+                shadowSize={getParkedShadowSize(item.kind)}
+                shared={resources.vehicleShared}
+                withRider={false}
+              />
+            </group>
           ))}
           {bucket.wildlife.map(({ item, idx }) => (
             <WildlifeModel

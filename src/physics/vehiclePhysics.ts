@@ -1,6 +1,12 @@
 import type RAPIER from '@dimforge/rapier3d-compat';
 import * as THREE from 'three';
 import { createRoadQueryResult, roadSpline } from '@/src/world/roadSpline';
+import {
+  createTerrainSample,
+  getTerrainHeight,
+  getTerrainSlope,
+  sampleTerrainInto,
+} from '@/src/world/terrainMath';
 import type {
   ControlInputs,
   GearboxState,
@@ -85,6 +91,7 @@ function smoothCriticallyDamped(
 export class RapierSportsCarController {
   public readonly chassisBody: RAPIER.RigidBody;
   public readonly chassisCollider: RAPIER.Collider;
+  private readonly bumperCollider: RAPIER.Collider;
   private readonly cabinCollider: RAPIER.Collider;
   private readonly rapier: typeof RAPIER;
   private readonly world: RAPIER.World;
@@ -155,6 +162,7 @@ export class RapierSportsCarController {
   private stabilityControl = true;
   private tractionControl = true;
   private readonly roadQueryScratch = createRoadQueryResult();
+  private readonly terrainSampleScratch = createTerrainSample();
   private readonly groundRayFilter: (collider: RAPIER.Collider) => boolean;
 
   public readonly telemetry: VehicleTelemetry;
@@ -192,16 +200,26 @@ export class RapierSportsCarController {
 
     this.chassisBody = world.createRigidBody(bodyDesc);
 
-    // Lower tub & frame collider bottom at y=+0.13m (~0.295m off-road ground clearance)
-    const colDesc = rapier.ColliderDesc.roundCuboid(0.76, 0.28, 1.88, 0.04)
-      .setTranslation(0, 0.45, 0)
+    // Lower belly tub strictly within wheelbase (z=+-1.32) for clean ~32 deg approach/departure angles
+    const colDesc = rapier.ColliderDesc.roundCuboid(0.74, 0.24, 1.32, 0.06)
+      .setTranslation(0, 0.46, 0)
       .setDensity(0)
-      .setFriction(0.10)
+      .setFriction(0.08)
       .setFrictionCombineRule(rapier.CoefficientCombineRule.Min)
       .setRestitution(0.0)
       .setRestitutionCombineRule(rapier.CoefficientCombineRule.Min);
 
     this.chassisCollider = world.createCollider(colDesc, this.chassisBody);
+
+    // Raised bumper & fender belt collider prevents nose/tail digging on mountain slope transitions
+    const bumperCol = rapier.ColliderDesc.roundCuboid(0.76, 0.19, 1.84, 0.05)
+      .setTranslation(0, 0.69, 0)
+      .setDensity(0)
+      .setFriction(0.08)
+      .setFrictionCombineRule(rapier.CoefficientCombineRule.Min)
+      .setRestitution(0.0)
+      .setRestitutionCombineRule(rapier.CoefficientCombineRule.Min);
+    this.bumperCollider = world.createCollider(bumperCol, this.chassisBody);
 
     // Upper windshield & tubular roll-cage collider
     const cabinCol = rapier.ColliderDesc.roundCuboid(0.66, 0.28, 0.85, 0.04)
@@ -513,7 +531,13 @@ export class RapierSportsCarController {
       bodyPos.z,
       this.roadQueryScratch,
     );
-    this.regionNameCache = roadQuery.regionName;
+    const terrainSample = sampleTerrainInto(
+      bodyPos.x,
+      bodyPos.z,
+      this.terrainSampleScratch,
+    );
+    const terrainSlope = getTerrainSlope(bodyPos.x, bodyPos.z);
+    this.regionNameCache = terrainSample.isDirtTrail ? 'Mountain Dirt Trail' : roadQuery.regionName;
 
     // 1. Progressive 2nd-Order Pedal & Handbrake Filtering (S-curve tip-in & natural roll-off)
     const throttlePressing = inputs.throttle > this.smoothThrottle;
@@ -821,29 +845,31 @@ export class RapierSportsCarController {
         (this.prevCompressions[i] > 0.02 && rawToi > prevToi + 0.08);
 
       if (needsSeamFallback) {
-        const fbRay = new this.rapier.Ray(
-          {
-            x: _wheelWorldPos.x + _forward.x * 0.035,
-            y: _wheelWorldPos.y + _forward.y * 0.035,
-            z: _wheelWorldPos.z + _forward.z * 0.035,
-          },
-          rayDir,
-        );
-        const fbHit = this.world.castRay(
-          fbRay,
-          maxRayDist,
-          true,
-          this.rapier.QueryFilterFlags.EXCLUDE_SENSORS,
-          undefined,
-          undefined,
-          this.chassisBody,
-          this.groundRayFilter,
-        );
-        if (fbHit && this.groundRayFilter(fbHit.collider)) {
-          const fbToi = fbHit.timeOfImpact - RAY_START_OFFSET;
-          if (!hit || fbToi < rawToi) {
-            hit = fbHit;
-            rawToi = fbToi;
+        for (const offsetDist of [0.14, -0.14]) {
+          const fbRay = new this.rapier.Ray(
+            {
+              x: _wheelWorldPos.x + _forward.x * offsetDist,
+              y: _wheelWorldPos.y + _forward.y * offsetDist,
+              z: _wheelWorldPos.z + _forward.z * offsetDist,
+            },
+            rayDir,
+          );
+          const fbHit = this.world.castRay(
+            fbRay,
+            maxRayDist,
+            true,
+            this.rapier.QueryFilterFlags.EXCLUDE_SENSORS,
+            undefined,
+            undefined,
+            this.chassisBody,
+            this.groundRayFilter,
+          );
+          if (fbHit && this.groundRayFilter(fbHit.collider)) {
+            const fbToi = fbHit.timeOfImpact - RAY_START_OFFSET;
+            if (!hit || fbToi < rawToi) {
+              hit = fbHit;
+              rawToi = fbToi;
+            }
           }
         }
       }
@@ -962,11 +988,28 @@ export class RapierSportsCarController {
         wheelVel.y * _wheelRight.y +
         wheelVel.z * _wheelRight.z;
 
-      // Surface detection (asphalt vs dirt/off-road shoulder) with all-terrain tire traction
+      // Terrain-aware surface detection: paved road > laterite dirt trail > meadow grass > steep rocky slope
       const wheelRoadOffset = Math.abs(roadQuery.signedLateral + mount[0]);
-      const onPavedRoad = wheelRoadOffset <= roadQuery.halfWidth + 0.55;
-      const surfaceGripMul = onPavedRoad ? 1.06 : 0.90;
-      const rollingResCoeff = onPavedRoad ? 0.014 : 0.036;
+      const onPavedRoad =
+        roadQuery.distance <= roadQuery.halfWidth + 1.1 &&
+        wheelRoadOffset <= roadQuery.halfWidth + 0.55;
+      const onDirtTrail =
+        !onPavedRoad && (terrainSample.isDirtTrail || terrainSample.trailFactor > 0.42);
+      const steepRockDrop =
+        !onPavedRoad && !onDirtTrail
+          ? THREE.MathUtils.smoothstep(terrainSlope, 0.45, 0.72)
+          : 0;
+
+      const surfaceGripMul = onPavedRoad
+        ? 1.06
+        : onDirtTrail
+          ? 0.98
+          : THREE.MathUtils.lerp(0.90, 0.48, steepRockDrop);
+      const rollingResCoeff = onPavedRoad
+        ? 0.014
+        : onDirtTrail
+          ? 0.025
+          : THREE.MathUtils.lerp(0.034, 0.072, steepRockDrop);
 
       // Wheel spin synchronized to actual wheel longitudinal velocity
       if (!isRearLocked && this.gearMode !== 'P') {
@@ -1011,6 +1054,14 @@ export class RapierSportsCarController {
 
       const normalLoad = Math.max(1350, springForces[i]);
 
+      // Tire traction limit along longitudinal drive axis prevents unrealistic climbing on sheer rock (> 28 deg)
+      if (this.gearMode === 'D' && fLong > 0) {
+        const longTractionCap = normalLoad * (onDirtTrail ? 1.05 : 0.94) * surfaceGripMul;
+        if (fLong > longTractionCap) {
+          fLong = longTractionCap;
+        }
+      }
+
       // Continuous surface-dependent rolling resistance
       if (Math.abs(vLong) > 0.05 && this.gearMode !== 'P') {
         fLong -= Math.sign(vLong) * normalLoad * rollingResCoeff;
@@ -1027,8 +1078,13 @@ export class RapierSportsCarController {
         fLong -= vLong * (20 + 34 * gearFactor) * coastFactor * speedFade;
       }
 
-      // Discrete-time longitudinal velocity-cancellation clamp prevents sign-flip chatter on stop/park
-      if (fLong * vLong < 0) {
+      // Discrete-time longitudinal velocity-cancellation clamp prevents sign-flip chatter on stop/coast
+      // (Never clamp active uphill/reverse drive torque when launching against a small rollback velocity!)
+      const isActiveForwardLaunch =
+        this.gearMode === 'D' && driveForceTotal > 1 && !isBrakingFlag && !isRearLocked;
+      const isActiveReverseLaunch =
+        this.gearMode === 'R' && driveForceTotal < -1 && !inputs.handbrake;
+      if (!isActiveForwardLaunch && !isActiveReverseLaunch && fLong * vLong < 0) {
         const maxStopLong = (0.76 * (CHASSIS_MASS * 0.25) * Math.abs(vLong)) / dt;
         if (Math.abs(fLong) > maxStopLong) {
           fLong = Math.sign(fLong) * maxStopLong;
@@ -1142,7 +1198,7 @@ export class RapierSportsCarController {
       if (this.overturnedTimer >= 1.35) {
         const yaw = Math.atan2(-_forward.x, -_forward.z);
         const halfYaw = yaw * 0.5;
-        const safeY = Math.max(bodyPos.y, roadQuery.roadY) + 0.55;
+        const safeY = Math.max(bodyPos.y, getTerrainHeight(bodyPos.x, bodyPos.z)) + 0.55;
         this.chassisBody.setTranslation({ x: bodyPos.x, y: safeY, z: bodyPos.z }, true);
         this.chassisBody.setRotation(
           { x: 0, y: Math.sin(halfYaw), z: 0, w: Math.cos(halfYaw) },
@@ -1156,15 +1212,15 @@ export class RapierSportsCarController {
       this.overturnedTimer = 0;
     }
 
-    // Gentle parked hill-hold without abrupt velocity snapping
+    // Gentle parked / handbrake hill-hold on slopes without abrupt snapping
     if (
-      this.gearMode === 'P' &&
+      (this.gearMode === 'P' || inputs.handbrake) &&
       groundedCount >= 2 &&
-      speedMs < 0.25 &&
+      speedMs < 0.35 &&
       noPedals
     ) {
       this.chassisBody.setLinvel(
-        { x: linVel.x * 0.85, y: linVel.y, z: linVel.z * 0.85 },
+        { x: linVel.x * 0.62, y: linVel.y, z: linVel.z * 0.62 },
         true,
       );
     }
@@ -1245,6 +1301,9 @@ export class RapierSportsCarController {
       };
       this.world.contactPairsWith(this.chassisCollider, checkPair);
       if (!hasSolidObstacleContact) {
+        this.world.contactPairsWith(this.bumperCollider, checkPair);
+      }
+      if (!hasSolidObstacleContact) {
         this.world.contactPairsWith(this.cabinCollider, checkPair);
       }
     }
@@ -1262,7 +1321,7 @@ export class RapierSportsCarController {
     const dvY = lv.y - this.preStepVel.y;
     const dvZ = lv.z - this.preStepVel.z;
     const dvHoriz = Math.hypot(dvX, dvZ);
-    const isCollisionSpike = hasSolidObstacleContact || dvHoriz > 0.75 || dvY > 0.85;
+    const isCollisionSpike = hasSolidObstacleContact || dvHoriz > 0.75 || dvY > 1.25;
 
     let vx = lv.x;
     let vy = lv.y;
@@ -1273,10 +1332,10 @@ export class RapierSportsCarController {
     if (isCollisionSpike || this.collisionCooldown > 0) {
       const maxAllowedUp =
         this.preStepGrounded > 0
-          ? Math.max(0.28, this.preStepVel.y + 0.16)
+          ? Math.max(0.42, this.preStepVel.y + 0.24)
           : hasSolidObstacleContact
-            ? Math.max(0.35, this.preStepVel.y + 0.18)
-            : 2.2;
+            ? Math.max(0.45, this.preStepVel.y + 0.22)
+            : 4.5;
       if (vy > maxAllowedUp) {
         vy = maxAllowedUp;
         changedVel = true;
@@ -1296,9 +1355,9 @@ export class RapierSportsCarController {
       }
     }
 
-    // Global vertical & horizontal safety velocity bounds
-    if (vy > 3.6) {
-      vy = 3.6;
+    // Global vertical & horizontal safety velocity bounds (allows smooth high-speed mountain climbing)
+    if (vy > 11.5) {
+      vy = 11.5;
       changedVel = true;
     } else if (vy < -28) {
       vy = -28;
