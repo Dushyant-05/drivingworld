@@ -1202,6 +1202,14 @@ export default function FoliageInstanced({
     };
   }, [gl, isMobile]);
 
+  const pendingLodQueueRef = useRef<{
+    tasks: number[];
+    px: number;
+    pz: number;
+    quality: GraphicsQuality;
+    mobile: boolean;
+  } | null>(null);
+
   useEffect(() => {
     windUniformRef.current = windUniform;
     return () => {
@@ -1209,306 +1217,354 @@ export default function FoliageInstanced({
     };
   }, [windUniform]);
 
+  const runLodTask = useMemo(
+    () =>
+      (
+        taskId: number,
+        px: number,
+        pz: number,
+        quality: GraphicsQuality,
+        mobile: boolean,
+      ) => {
+        const nearTreeDist = mobile
+          ? quality === 'low'
+            ? 145
+            : quality === 'medium'
+              ? 200
+              : quality === 'high'
+                ? 280
+                : 380
+          : quality === 'low'
+            ? 320
+            : quality === 'medium'
+              ? 500
+              : quality === 'high'
+                ? 680
+                : 850;
+        const farTreeDist = mobile
+          ? quality === 'low'
+            ? 560
+            : quality === 'medium'
+              ? 780
+              : quality === 'high'
+                ? 1050
+                : 1400
+          : quality === 'low'
+            ? 980
+            : quality === 'medium'
+              ? 1420
+              : quality === 'high'
+                ? 1850
+                : 2300;
+        const midFloraDist = mobile
+          ? quality === 'low'
+            ? 155
+            : quality === 'medium'
+              ? 220
+              : quality === 'high'
+                ? 300
+                : 420
+          : quality === 'low'
+            ? 340
+            : quality === 'medium'
+              ? 520
+              : quality === 'high'
+                ? 740
+                : 920;
+        const teaDist = mobile
+          ? quality === 'low'
+            ? 140
+            : quality === 'medium'
+              ? 200
+              : quality === 'high'
+                ? 270
+                : 380
+          : quality === 'low'
+            ? 280
+            : quality === 'medium'
+              ? 420
+              : quality === 'high'
+                ? 580
+                : 720;
+        const shrubDist = mobile
+          ? quality === 'low'
+            ? 85
+            : quality === 'medium'
+              ? 125
+              : quality === 'high'
+                ? 175
+                : 240
+          : quality === 'low'
+            ? 200
+            : quality === 'medium'
+              ? 320
+              : quality === 'high'
+                ? 460
+                : 580;
+        const grassDist = mobile
+          ? quality === 'low'
+            ? 60
+            : quality === 'medium'
+              ? 90
+              : quality === 'high'
+                ? 128
+                : 180
+          : quality === 'low'
+            ? 145
+            : quality === 'medium'
+              ? 225
+              : quality === 'high'
+                ? 320
+                : 400;
+        const baseTreeDensity =
+          quality === 'low'
+            ? 0.62
+            : quality === 'medium'
+              ? 0.85
+              : quality === 'high'
+                ? 1.0
+                : 1.15;
+        const baseDetailDensity =
+          quality === 'low'
+            ? 0.5
+            : quality === 'medium'
+              ? 0.78
+              : quality === 'high'
+                ? 1.0
+                : 1.15;
+        const treeDensity = mobile ? baseTreeDensity * 0.85 : baseTreeDensity;
+        const detailDensity = mobile ? baseDetailDensity * 0.72 : baseDetailDensity;
+
+        switch (taskId) {
+          case 0:
+            updateInstancedRange(
+              spatial.broadleaf,
+              px,
+              pz,
+              0,
+              nearTreeDist,
+              treeDensity,
+              broadleafTrunkRef.current,
+              broadleafCanopyRef.current,
+            );
+            break;
+          case 1:
+            updateInstancedRange(
+              spatial.jungleCanopy,
+              px,
+              pz,
+              0,
+              nearTreeDist,
+              treeDensity,
+              jungleTrunkRef.current,
+              jungleCanopyRef.current,
+            );
+            break;
+          case 2:
+            updateInstancedRange(
+              spatial.albizia,
+              px,
+              pz,
+              0,
+              nearTreeDist,
+              treeDensity,
+              albiziaTrunkRef.current,
+              albiziaCanopyRef.current,
+            );
+            break;
+          case 3:
+            updateInstancedRange(
+              spatial.hillTree,
+              px,
+              pz,
+              0,
+              nearTreeDist,
+              treeDensity,
+              hillTrunkRef.current,
+              hillCanopyRef.current,
+            );
+            break;
+          case 4:
+            updateInstancedRange(
+              spatial.hillPine,
+              px,
+              pz,
+              0,
+              nearTreeDist,
+              treeDensity,
+              pineTrunkRef.current,
+              pineCanopyRef.current,
+            );
+            break;
+          case 5:
+            updateInstancedRange(
+              spatial.broadleaf,
+              px,
+              pz,
+              nearTreeDist,
+              farTreeDist,
+              treeDensity,
+              broadleafFarRef.current,
+              null,
+            );
+            break;
+          case 6:
+            updateInstancedRange(
+              spatial.jungleCanopy,
+              px,
+              pz,
+              nearTreeDist,
+              farTreeDist,
+              treeDensity,
+              jungleFarRef.current,
+              null,
+            );
+            break;
+          case 7:
+            updateInstancedRange(
+              spatial.albizia,
+              px,
+              pz,
+              nearTreeDist,
+              farTreeDist,
+              treeDensity,
+              albiziaFarRef.current,
+              null,
+            );
+            break;
+          case 8:
+            updateInstancedRange(
+              spatial.hillTree,
+              px,
+              pz,
+              nearTreeDist,
+              farTreeDist,
+              treeDensity,
+              hillFarRef.current,
+              null,
+            );
+            break;
+          case 9:
+            updateInstancedRange(
+              spatial.hillPine,
+              px,
+              pz,
+              nearTreeDist,
+              farTreeDist,
+              treeDensity,
+              pineFarRef.current,
+              null,
+            );
+            break;
+          case 10:
+            updateInstancedRange(
+              spatial.bamboo,
+              px,
+              pz,
+              0,
+              midFloraDist,
+              treeDensity,
+              bambooStalkRef.current,
+              bambooLeafRef.current,
+            );
+            break;
+          case 11:
+            updateInstancedRange(
+              spatial.betel,
+              px,
+              pz,
+              0,
+              midFloraDist,
+              treeDensity,
+              betelTrunkRef.current,
+              betelCrownRef.current,
+            );
+            break;
+          case 12:
+            updateInstancedRange(
+              spatial.coconut,
+              px,
+              pz,
+              0,
+              midFloraDist,
+              treeDensity,
+              coconutTrunkRef.current,
+              coconutCrownRef.current,
+            );
+            break;
+          case 13:
+            updateInstancedRange(
+              spatial.banana,
+              px,
+              pz,
+              0,
+              midFloraDist * 0.72,
+              detailDensity,
+              bananaStemRef.current,
+              bananaLeafRef.current,
+            );
+            break;
+          case 14:
+            updateInstancedRange(
+              spatial.teaBush,
+              px,
+              pz,
+              0,
+              teaDist,
+              detailDensity,
+              teaBushRef.current,
+              null,
+            );
+            break;
+          case 15:
+            updateInstancedRange(
+              spatial.shrub,
+              px,
+              pz,
+              0,
+              shrubDist,
+              detailDensity,
+              shrubRef.current,
+              null,
+            );
+            break;
+          case 16:
+            updateInstancedRange(
+              spatial.reed,
+              px,
+              pz,
+              0,
+              shrubDist,
+              detailDensity,
+              reedRef.current,
+              null,
+            );
+            break;
+          case 17:
+            updateInstancedRange(
+              spatial.grass,
+              px,
+              pz,
+              0,
+              grassDist,
+              detailDensity,
+              grassRef.current,
+              null,
+            );
+            break;
+        }
+      },
+    [spatial],
+  );
+
   const syncDistanceLOD = useMemo(
     () => (px: number, pz: number, quality: GraphicsQuality, mobile: boolean) => {
-      const nearTreeDist = mobile
-        ? quality === 'low'
-          ? 145
-          : quality === 'medium'
-            ? 200
-            : quality === 'high'
-              ? 280
-              : 380
-        : quality === 'low'
-          ? 320
-          : quality === 'medium'
-            ? 500
-            : quality === 'high'
-              ? 680
-              : 850;
-      const farTreeDist = mobile
-        ? quality === 'low'
-          ? 560
-          : quality === 'medium'
-            ? 780
-            : quality === 'high'
-              ? 1050
-              : 1400
-        : quality === 'low'
-          ? 980
-          : quality === 'medium'
-            ? 1420
-            : quality === 'high'
-              ? 1850
-              : 2300;
-      const midFloraDist = mobile
-        ? quality === 'low'
-          ? 155
-          : quality === 'medium'
-            ? 220
-            : quality === 'high'
-              ? 300
-              : 420
-        : quality === 'low'
-          ? 340
-          : quality === 'medium'
-            ? 520
-            : quality === 'high'
-              ? 740
-              : 920;
-      const teaDist = mobile
-        ? quality === 'low'
-          ? 140
-          : quality === 'medium'
-            ? 200
-            : quality === 'high'
-              ? 270
-              : 380
-        : quality === 'low'
-          ? 280
-          : quality === 'medium'
-            ? 420
-            : quality === 'high'
-              ? 580
-              : 720;
-      const shrubDist = mobile
-        ? quality === 'low'
-          ? 85
-          : quality === 'medium'
-            ? 125
-            : quality === 'high'
-              ? 175
-              : 240
-        : quality === 'low'
-          ? 200
-          : quality === 'medium'
-            ? 320
-            : quality === 'high'
-              ? 460
-              : 580;
-      const grassDist = mobile
-        ? quality === 'low'
-          ? 60
-          : quality === 'medium'
-            ? 90
-            : quality === 'high'
-              ? 128
-              : 180
-        : quality === 'low'
-          ? 145
-          : quality === 'medium'
-            ? 225
-            : quality === 'high'
-              ? 320
-              : 400;
-      const baseTreeDensity =
-        quality === 'low'
-          ? 0.62
-          : quality === 'medium'
-            ? 0.85
-            : quality === 'high'
-              ? 1.0
-              : 1.15;
-      const baseDetailDensity =
-        quality === 'low'
-          ? 0.5
-          : quality === 'medium'
-            ? 0.78
-            : quality === 'high'
-              ? 1.0
-              : 1.15;
-      const treeDensity = mobile ? baseTreeDensity * 0.85 : baseTreeDensity;
-      const detailDensity = mobile ? baseDetailDensity * 0.72 : baseDetailDensity;
-
-      // Near high-detail trees (trunk + multi-card canopy)
-      updateInstancedRange(
-        spatial.broadleaf,
-        px,
-        pz,
-        0,
-        nearTreeDist,
-        treeDensity,
-        broadleafTrunkRef.current,
-        broadleafCanopyRef.current,
-      );
-      updateInstancedRange(
-        spatial.jungleCanopy,
-        px,
-        pz,
-        0,
-        nearTreeDist,
-        treeDensity,
-        jungleTrunkRef.current,
-        jungleCanopyRef.current,
-      );
-      updateInstancedRange(
-        spatial.albizia,
-        px,
-        pz,
-        0,
-        nearTreeDist,
-        treeDensity,
-        albiziaTrunkRef.current,
-        albiziaCanopyRef.current,
-      );
-      updateInstancedRange(
-        spatial.hillTree,
-        px,
-        pz,
-        0,
-        nearTreeDist,
-        treeDensity,
-        hillTrunkRef.current,
-        hillCanopyRef.current,
-      );
-      updateInstancedRange(
-        spatial.hillPine,
-        px,
-        pz,
-        0,
-        nearTreeDist,
-        treeDensity,
-        pineTrunkRef.current,
-        pineCanopyRef.current,
-      );
-
-      // Far lightweight canopy LOD trees extending cleanly toward distant mountains
-      updateInstancedRange(
-        spatial.broadleaf,
-        px,
-        pz,
-        nearTreeDist,
-        farTreeDist,
-        treeDensity,
-        broadleafFarRef.current,
-        null,
-      );
-      updateInstancedRange(
-        spatial.jungleCanopy,
-        px,
-        pz,
-        nearTreeDist,
-        farTreeDist,
-        treeDensity,
-        jungleFarRef.current,
-        null,
-      );
-      updateInstancedRange(
-        spatial.albizia,
-        px,
-        pz,
-        nearTreeDist,
-        farTreeDist,
-        treeDensity,
-        albiziaFarRef.current,
-        null,
-      );
-      updateInstancedRange(
-        spatial.hillTree,
-        px,
-        pz,
-        nearTreeDist,
-        farTreeDist,
-        treeDensity,
-        hillFarRef.current,
-        null,
-      );
-      updateInstancedRange(
-        spatial.hillPine,
-        px,
-        pz,
-        nearTreeDist,
-        farTreeDist,
-        treeDensity,
-        pineFarRef.current,
-        null,
-      );
-
-      // Palms, Bamboo, Banana & Tea Estates
-      updateInstancedRange(
-        spatial.bamboo,
-        px,
-        pz,
-        0,
-        midFloraDist,
-        treeDensity,
-        bambooStalkRef.current,
-        bambooLeafRef.current,
-      );
-      updateInstancedRange(
-        spatial.betel,
-        px,
-        pz,
-        0,
-        midFloraDist,
-        treeDensity,
-        betelTrunkRef.current,
-        betelCrownRef.current,
-      );
-      updateInstancedRange(
-        spatial.coconut,
-        px,
-        pz,
-        0,
-        midFloraDist,
-        treeDensity,
-        coconutTrunkRef.current,
-        coconutCrownRef.current,
-      );
-      updateInstancedRange(
-        spatial.banana,
-        px,
-        pz,
-        0,
-        midFloraDist * 0.72,
-        detailDensity,
-        bananaStemRef.current,
-        bananaLeafRef.current,
-      );
-      updateInstancedRange(
-        spatial.teaBush,
-        px,
-        pz,
-        0,
-        teaDist,
-        detailDensity,
-        teaBushRef.current,
-        null,
-      );
-
-      // Undergrowth, River Reeds & Wild Grass
-      updateInstancedRange(
-        spatial.shrub,
-        px,
-        pz,
-        0,
-        shrubDist,
-        detailDensity,
-        shrubRef.current,
-        null,
-      );
-      updateInstancedRange(
-        spatial.reed,
-        px,
-        pz,
-        0,
-        shrubDist,
-        detailDensity,
-        reedRef.current,
-        null,
-      );
-      updateInstancedRange(
-        spatial.grass,
-        px,
-        pz,
-        0,
-        grassDist,
-        detailDensity,
-        grassRef.current,
-        null,
-      );
+      for (let t = 0; t < 18; t++) {
+        runLodTask(t, px, pz, quality, mobile);
+      }
+      pendingLodQueueRef.current = null;
     },
-    [spatial],
+    [runLodTask],
   );
 
   // Initial sync & rock population on mount or graphics quality change
@@ -1534,11 +1590,31 @@ export default function FoliageInstanced({
       if (
         !prev ||
         prev.quality !== graphicsQuality ||
-        prev.isMobile !== isMobile ||
-        Math.hypot(px - prev.x, pz - prev.z) >= UPDATE_STEP_METERS
+        prev.isMobile !== isMobile
       ) {
         lastSyncPosRef.current = { x: px, z: pz, quality: graphicsQuality, isMobile };
         syncDistanceLOD(px, pz, graphicsQuality, isMobile);
+      } else if (Math.hypot(px - prev.x, pz - prev.z) >= UPDATE_STEP_METERS) {
+        lastSyncPosRef.current = { x: px, z: pz, quality: graphicsQuality, isMobile };
+        pendingLodQueueRef.current = {
+          tasks: [0, 1, 2, 3, 4, 15, 16, 17, 10, 11, 12, 13, 14, 5, 6, 7, 8, 9],
+          px,
+          pz,
+          quality: graphicsQuality,
+          mobile: isMobile,
+        };
+      }
+    }
+
+    const queue = pendingLodQueueRef.current;
+    if (queue && queue.tasks.length > 0) {
+      const batch = isMobile ? 3 : 4;
+      for (let i = 0; i < batch && queue.tasks.length > 0; i++) {
+        const taskId = queue.tasks.shift()!;
+        runLodTask(taskId, queue.px, queue.pz, queue.quality, queue.mobile);
+      }
+      if (queue.tasks.length === 0) {
+        pendingLodQueueRef.current = null;
       }
     }
   });

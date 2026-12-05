@@ -43,10 +43,10 @@ export interface WheelTelemetry {
 export interface VehicleTelemetry {
   speedKmh: number;
   speedMph: number;
-  rpm: number; // 900 - 8000
+  rpm: number; // 800 - 5200
   maxRpm: number;
   gearMode: GearboxState; // P, R, N, D
-  gear: number; // -1 = R, 0 = P/N, 1..6 = forward step inside D
+  gear: number; // -1 = R, 0 = P/N, 1..5 = forward step inside D
   throttle: number; // 0..1
   brake: number; // 0..1
   handbrake: boolean;

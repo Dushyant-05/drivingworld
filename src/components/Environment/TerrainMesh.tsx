@@ -13,7 +13,10 @@ import {
 } from '@/src/world/riverMath';
 import {
   WORLD_BOUNDS,
+  type IncrementalTerrainChunkBuilder,
   buildTerrainChunkGeometry,
+  createIncrementalTerrainChunkBuilder,
+  stepIncrementalTerrainChunkBuilder,
 } from '@/src/world/terrainGeometry';
 import { ASSAM_PONDS } from '@/src/world/terrainMath';
 import { createTerrainTextureSet } from '@/src/systems/proceduralTextures';
@@ -279,6 +282,7 @@ export default function TerrainMesh({
   const playerChunkRef = useRef<[number, number] | null>(null);
   const hasPendingChunksRef = useRef(false);
   const chunkCacheRef = useRef<Map<string, THREE.Mesh>>(new Map());
+  const activeBuilderRef = useRef<IncrementalTerrainChunkBuilder | null>(null);
 
   const activeChunkRadius = isMobile && graphicsQuality === 'low' ? 1 : 2;
   const chunkSegs = isMobile ? 48 : 72;
@@ -498,7 +502,7 @@ export default function TerrainMesh({
     };
   }, [gl, isMobile]);
 
-  // Helper to attach/evict active terrain chunk meshes imperatively with amortized 1-chunk/frame streaming
+  // Helper to attach/evict active terrain chunk meshes imperatively with time-sliced incremental streaming
   const syncTerrainChunks = useMemo(
     () => (pcx: number, pcz: number, immediateCoreOnly = false) => {
       const group = chunksGroupRef.current;
@@ -506,7 +510,7 @@ export default function TerrainMesh({
       const cache = chunkCacheRef.current;
       const maxC = WORLD_BOUNDS.chunksPerAxis - 1;
       const activeSet = new Set<string>();
-      const missing: { cx: number; cz: number; distSq: number }[] = [];
+      const missing: { cx: number; cz: number; distSq: number; key: string }[] = [];
 
       for (let dz = -activeChunkRadius; dz <= activeChunkRadius; dz++) {
         for (let dx = -activeChunkRadius; dx <= activeChunkRadius; dx++) {
@@ -528,32 +532,71 @@ export default function TerrainMesh({
             }
             mesh.visible = true;
           } else {
-            missing.push({ cx, cz, distSq: dx * dx + dz * dz });
+            missing.push({ cx, cz, distSq: dx * dx + dz * dz, key });
           }
         }
       }
 
+      // Drop stale incremental builder if it moved outside active window or wrong detail
+      if (
+        activeBuilderRef.current &&
+        (!activeSet.has(activeBuilderRef.current.key) ||
+          activeBuilderRef.current.segsPerChunk !== chunkSegs ||
+          cache.has(activeBuilderRef.current.key))
+      ) {
+        activeBuilderRef.current = null;
+      }
+
       if (missing.length > 0) {
         missing.sort((a, b) => a.distSq - b.distSq);
-        let built = 0;
-        for (let i = 0; i < missing.length; i++) {
-          const item = missing[i];
-          const shouldBuildNow = immediateCoreOnly ? item.distSq <= 2 : i === 0;
-          if (!shouldBuildNow) continue;
-          const key = `${item.cx}_${item.cz}`;
-          const geo = buildTerrainChunkGeometry(item.cx, item.cz, chunkSegs);
-          const mesh = new THREE.Mesh(geo, terrainMaterial);
-          mesh.receiveShadow = true;
-          mesh.name = `terrain_chunk_${key}`;
-          cache.set(key, mesh);
-          if (mesh.parent !== group) {
-            group.add(mesh);
+        if (immediateCoreOnly) {
+          let built = 0;
+          for (let i = 0; i < missing.length; i++) {
+            const item = missing[i];
+            if (item.distSq > 2) continue;
+            const geo = buildTerrainChunkGeometry(item.cx, item.cz, chunkSegs);
+            const mesh = new THREE.Mesh(geo, terrainMaterial);
+            mesh.receiveShadow = true;
+            mesh.name = `terrain_chunk_${item.key}`;
+            cache.set(item.key, mesh);
+            if (mesh.parent !== group) {
+              group.add(mesh);
+            }
+            mesh.visible = true;
+            built++;
           }
-          mesh.visible = true;
-          built++;
+          hasPendingChunksRef.current = built < missing.length;
+        } else {
+          if (!activeBuilderRef.current) {
+            const next = missing[0];
+            activeBuilderRef.current = createIncrementalTerrainChunkBuilder(
+              next.cx,
+              next.cz,
+              chunkSegs,
+            );
+          }
+          const builder = activeBuilderRef.current;
+          const geo = stepIncrementalTerrainChunkBuilder(
+            builder,
+            isMobile ? 1.8 : 2.6,
+          );
+          if (geo) {
+            const mesh = new THREE.Mesh(geo, terrainMaterial);
+            mesh.receiveShadow = true;
+            mesh.name = `terrain_chunk_${builder.key}`;
+            cache.set(builder.key, mesh);
+            if (mesh.parent !== group) {
+              group.add(mesh);
+            }
+            mesh.visible = true;
+            activeBuilderRef.current = null;
+            hasPendingChunksRef.current = missing.length > 1;
+          } else {
+            hasPendingChunksRef.current = true;
+          }
         }
-        hasPendingChunksRef.current = built < missing.length;
       } else {
+        activeBuilderRef.current = null;
         hasPendingChunksRef.current = false;
       }
 
@@ -576,7 +619,7 @@ export default function TerrainMesh({
         cache.delete(oldestKey);
       }
     },
-    [terrainMaterial, activeChunkRadius, chunkSegs],
+    [terrainMaterial, activeChunkRadius, chunkSegs, isMobile],
   );
 
   // Initialize core chunks immediately on mount & stream outer ring 1-per-frame

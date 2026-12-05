@@ -2,6 +2,7 @@ import { RIVER_WATER_Y, queryRiver } from './riverMath';
 import {
   LANDMARK_T,
   ROAD_SHOULDER_WIDTH,
+  createRoadQueryResult,
   type WorldRegionId,
   roadSpline,
 } from './roadSpline';
@@ -188,8 +189,31 @@ export interface TerrainSample {
   isRiverBank: boolean;
 }
 
-export function sampleTerrain(x: number, z: number): TerrainSample {
-  const roadInfo = roadSpline.queryXZ(x, z);
+const _roadQueryScratch = createRoadQueryResult();
+
+export function createTerrainSample(): TerrainSample {
+  return {
+    height: 0,
+    roadDist: 0,
+    signedLateral: 0,
+    halfWidth: 5.4,
+    regionId: 'assam-countryside',
+    isRoadBed: false,
+    isPaddyPlot: false,
+    isPaddyBund: false,
+    isTeaZone: false,
+    isPond: false,
+    isRiverBed: false,
+    isRiverBank: false,
+  };
+}
+
+export function sampleTerrainInto(
+  x: number,
+  z: number,
+  out: TerrainSample,
+): TerrainSample {
+  const roadInfo = roadSpline.queryXZInto(x, z, _roadQueryScratch);
   const absLat = Math.abs(roadInfo.signedLateral);
   const dist = Math.max(absLat, roadInfo.distance * 0.96);
   const hw = roadInfo.halfWidth;
@@ -336,24 +360,29 @@ export function sampleTerrain(x: number, z: number): TerrainSample {
     }
   }
 
-  return {
-    height,
-    roadDist: dist,
-    signedLateral: roadInfo.signedLateral,
-    halfWidth: hw,
-    regionId: roadInfo.regionId,
-    isRoadBed,
-    isPaddyPlot,
-    isPaddyBund,
-    isTeaZone,
-    isPond,
-    isRiverBed,
-    isRiverBank,
-  };
+  out.height = height;
+  out.roadDist = dist;
+  out.signedLateral = roadInfo.signedLateral;
+  out.halfWidth = hw;
+  out.regionId = roadInfo.regionId;
+  out.isRoadBed = isRoadBed;
+  out.isPaddyPlot = isPaddyPlot;
+  out.isPaddyBund = isPaddyBund;
+  out.isTeaZone = isTeaZone;
+  out.isPond = isPond;
+  out.isRiverBed = isRiverBed;
+  out.isRiverBank = isRiverBank;
+  return out;
+}
+
+const _heightSampleScratch = createTerrainSample();
+
+export function sampleTerrain(x: number, z: number): TerrainSample {
+  return sampleTerrainInto(x, z, createTerrainSample());
 }
 
 export function getTerrainHeight(x: number, z: number): number {
-  return sampleTerrain(x, z).height;
+  return sampleTerrainInto(x, z, _heightSampleScratch).height;
 }
 
 export function getTerrainSlope(x: number, z: number): number {

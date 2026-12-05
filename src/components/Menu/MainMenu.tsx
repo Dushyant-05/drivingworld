@@ -45,7 +45,7 @@ export default function MainMenu({
       ref={containerRef}
       className="fixed inset-0 z-30 flex items-center pointer-events-none"
     >
-      {/* Measured contrast scrim on the left leaving the 3D sports car crystal-clear on the right */}
+      {/* Measured contrast scrim on the left leaving the 3D off-road Jeep crystal-clear on the right */}
       <div className="absolute inset-0 bg-gradient-to-r from-[#090C12]/90 via-[#090C12]/52 to-transparent" />
 
       <div

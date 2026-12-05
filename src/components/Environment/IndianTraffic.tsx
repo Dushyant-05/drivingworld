@@ -586,6 +586,9 @@ export default function IndianTraffic({
   const shadowCullStateRef = useRef<boolean[]>(
     Array.from({ length: unitCount }, () => true),
   );
+  const shadowMeshesRef = useRef<THREE.Mesh[][]>(
+    Array.from({ length: unitCount }, () => []),
+  );
   const rapierHandlesRef = useRef<RapierTrafficHandle[]>([]);
 
   const shared = useMemo<SharedTrafficResources>(() => {
@@ -823,6 +826,24 @@ export default function IndianTraffic({
     };
   }, [shared]);
 
+  // Cache shadow-casting mesh lists once on mount so useFrame never calls grp.traverse
+  useEffect(() => {
+    const meshesByUnit = shadowMeshesRef.current;
+    for (let i = 0; i < unitCount; i++) {
+      const grp = groupRefs.current[i];
+      const list: THREE.Mesh[] = [];
+      if (grp) {
+        const contact = contactShadowRefs.current[i];
+        grp.traverse((obj) => {
+          if ('isMesh' in obj && obj.isMesh && obj !== contact && obj.castShadow) {
+            list.push(obj as THREE.Mesh);
+          }
+        });
+      }
+      meshesByUnit[i] = list;
+    }
+  }, [unitCount]);
+
   // Register kinematic Rapier bodies (distance-culled per frame so distant cars consume zero broadphase cost)
   useEffect(() => {
     if (!physicsReady) return;
@@ -912,16 +933,17 @@ export default function IndianTraffic({
       }
 
       if (isVisible) {
-        // Distance-culled shadow casting (budgeted per frame to avoid traversal spikes)
+        // Distance-culled shadow casting (budgeted per frame using pre-cached mesh lists)
         const wantsShadow = distSq < shadowRadiusSq;
-        if (shadowCullStateRef.current[i] !== wantsShadow && grp && shadowTogglesLeft > 0) {
+        if (shadowCullStateRef.current[i] !== wantsShadow && shadowTogglesLeft > 0) {
           shadowCullStateRef.current[i] = wantsShadow;
           shadowTogglesLeft--;
-          grp.traverse((obj) => {
-            if ('isMesh' in obj && obj.isMesh && obj !== contactShadowRefs.current[i]) {
-              obj.castShadow = wantsShadow;
+          const list = shadowMeshesRef.current[i];
+          if (list) {
+            for (let k = 0; k < list.length; k++) {
+              list[k].castShadow = wantsShadow;
             }
-          });
+          }
         }
 
         // Contact shadow visibility

@@ -30,7 +30,7 @@ const CREDITS = [
   {
     role: 'Vehicle Dynamics',
     name: 'Suspension & Tire Simulation',
-    detail: 'Four-wheel raycast suspension, 6-speed gearbox & Pacejka lateral grip',
+    detail: 'Four-wheel raycast suspension, 5-speed 4x4 gearbox & all-terrain tire grip',
   },
   {
     role: 'Traffic & Atmosphere',

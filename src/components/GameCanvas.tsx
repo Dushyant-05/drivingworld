@@ -26,11 +26,12 @@ import FoliageInstanced from './Environment/FoliageInstanced';
 import IndianStructures from './Environment/IndianStructures';
 import LivingWorldDetails from './Environment/LivingWorldDetails';
 import IndianTraffic from './Environment/IndianTraffic';
-import SportsCar from './Vehicle/SportsCar';
+import MahindraJeep from './Vehicle/MahindraJeep';
 import CameraRig from './Camera/CameraRig';
 
 interface PhysicsLoopProps {
   gameMode: GameMode;
+  isMobile: boolean;
   settings: GameSettings;
   getControlInputs: () => ControlInputs;
   telemetryRef: React.MutableRefObject<VehicleTelemetry | null>;
@@ -55,6 +56,7 @@ interface HudSnapshot {
 
 function PhysicsSimulation({
   gameMode,
+  isMobile,
   settings,
   getControlInputs,
   telemetryRef,
@@ -73,7 +75,7 @@ function PhysicsSimulation({
   useEffect(() => {
     let cancelled = false;
 
-    createPhysicsWorld()
+    createPhysicsWorld(isMobile ? 48 : 72)
       .then((env) => {
         if (cancelled) {
           env.dispose();
@@ -300,6 +302,27 @@ function RenderConfigSync({
   return null;
 }
 
+function SceneShaderWarmup({ ready }: { ready: boolean }) {
+  const { gl, scene, camera } = useThree();
+  const warmedRef = useRef(false);
+
+  useEffect(() => {
+    if (!ready || warmedRef.current) return;
+    warmedRef.current = true;
+    // Compile visible material shader programs once during startup rather than mid-drive
+    const timer = window.setTimeout(() => {
+      try {
+        gl.compile(scene, camera);
+      } catch {
+        // Ignore non-fatal warmup warnings on restricted drivers
+      }
+    }, 60);
+    return () => window.clearTimeout(timer);
+  }, [ready, gl, scene, camera]);
+
+  return null;
+}
+
 interface GameCanvasProps {
   gameMode: GameMode;
   cameraMode: CameraMode;
@@ -332,8 +355,8 @@ const GameCanvas = memo(function GameCanvas({
   const telemetryRef = useRef<VehicleTelemetry | null>({
     speedKmh: 0,
     speedMph: 0,
-    rpm: 900,
-    maxRpm: 8000,
+    rpm: 800,
+    maxRpm: 5200,
     gearMode: 'P',
     gear: 0,
     throttle: 0,
@@ -347,7 +370,7 @@ const GameCanvas = memo(function GameCanvas({
     regionName: 'Assam Countryside',
     position: [
       initialSpawn.position[0],
-      initialSpawn.position[1] - 0.50,
+      initialSpawn.position[1] - 0.485,
       initialSpawn.position[2],
     ],
     quaternion: [...initialSpawn.quaternion],
@@ -356,10 +379,10 @@ const GameCanvas = memo(function GameCanvas({
     lateralG: 0,
     impactIntensity: 0,
     wheels: [
-      { suspensionOffset: -0.099, spinAngle: 0, steerAngle: 0, grounded: true, slip: 0 },
-      { suspensionOffset: -0.099, spinAngle: 0, steerAngle: 0, grounded: true, slip: 0 },
-      { suspensionOffset: -0.099, spinAngle: 0, steerAngle: 0, grounded: true, slip: 0 },
-      { suspensionOffset: -0.099, spinAngle: 0, steerAngle: 0, grounded: true, slip: 0 },
+      { suspensionOffset: -0.135, spinAngle: 0, steerAngle: 0, grounded: true, slip: 0 },
+      { suspensionOffset: -0.135, spinAngle: 0, steerAngle: 0, grounded: true, slip: 0 },
+      { suspensionOffset: -0.135, spinAngle: 0, steerAngle: 0, grounded: true, slip: 0 },
+      { suspensionOffset: -0.135, spinAngle: 0, steerAngle: 0, grounded: true, slip: 0 },
     ],
   });
 
@@ -472,7 +495,7 @@ const GameCanvas = memo(function GameCanvas({
           isMobile={isMobile}
         />
 
-        <SportsCar
+        <MahindraJeep
           telemetryRef={telemetryRef}
           paintColor={settings.paintColor}
           isMobile={isMobile}
@@ -490,9 +513,11 @@ const GameCanvas = memo(function GameCanvas({
           targetDpr={effectiveMaxDpr}
           frameRateLimit={settings.frameRateLimit}
         />
+        <SceneShaderWarmup ready={physicsReady} />
 
         <PhysicsSimulation
           gameMode={gameMode}
+          isMobile={isMobile}
           settings={settings}
           getControlInputs={getControlInputs}
           telemetryRef={telemetryRef}

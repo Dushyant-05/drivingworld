@@ -82,8 +82,8 @@ export default function CameraRig({
       if (_horizForward.lengthSq() > 0.01) {
         smoothedDirRef.current.copy(_horizForward);
       }
-      smoothedCamYRef.current = _carPos.y + 2.08;
-      smoothedHoodYRef.current = _carPos.y + 0.98;
+      smoothedCamYRef.current = _carPos.y + 2.15;
+      smoothedHoodYRef.current = _carPos.y + 1.10;
       smoothedCamGRef.current = 0;
       smoothedTurnLeadRef.current = 0;
       smoothedImpactRef.current = 0;
@@ -166,8 +166,8 @@ export default function CameraRig({
 
       _desiredPos
         .copy(_carPos)
-        .addScaledVector(_forward, 0.42)
-        .addScaledVector(_up, 0.98);
+        .addScaledVector(_forward, 0.48)
+        .addScaledVector(_up, 1.10);
 
       smoothedHoodYRef.current = THREE.MathUtils.damp(
         smoothedHoodYRef.current,

@@ -298,9 +298,9 @@ export class EngineAudioSystem {
     }
 
     const now = this.ctx.currentTime;
-    const rpmNorm = Math.max(0, Math.min(1, (rpm - 900) / 7000));
-    const speedRatio = Math.max(0, Math.min(1, speedKmh / 240));
-    const baseFreq = 36 + rpmNorm * 150;
+    const rpmNorm = Math.max(0, Math.min(1, (rpm - 800) / 4400));
+    const speedRatio = Math.max(0, Math.min(1, speedKmh / 135));
+    const baseFreq = 29 + rpmNorm * 102;
 
     this.oscSub.frequency.setTargetAtTime(baseFreq * 0.5, now, 0.035);
     this.oscPrimary.frequency.setTargetAtTime(baseFreq, now, 0.035);
@@ -308,9 +308,9 @@ export class EngineAudioSystem {
     this.oscHarmonic.frequency.setTargetAtTime(baseFreq * 2.01, now, 0.035);
 
     this.harmonicGain.gain.setTargetAtTime(0.18 + throttle * 0.28 + rpmNorm * 0.12, now, 0.05);
-    this.exhaustFormant.frequency.setTargetAtTime(280 + rpmNorm * 480, now, 0.05);
+    this.exhaustFormant.frequency.setTargetAtTime(230 + rpmNorm * 380, now, 0.05);
     this.engineFilter.frequency.setTargetAtTime(
-      175 + rpmNorm * 980 + throttle * 520,
+      155 + rpmNorm * 820 + throttle * 460,
       now,
       0.045,
     );

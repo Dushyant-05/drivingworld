@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import {
   LANDMARK_T,
   SPEED_BREAKER_T_LIST,
+  createRoadQueryResult,
   type RoadBranch,
   type RoadId,
   type RoadJunction,
@@ -100,6 +101,10 @@ const VEHICLE_EXTENTS: Record<TrafficVehicleKind, [number, number, number]> = {
   motorcycle: [0.35, 0.65, 0.96],
   scooter: [0.34, 0.62, 0.88],
 };
+
+const _curvInfoScratch = { value: 0, isBridge: false };
+const _junctionRoadScratch = createRoadQueryResult();
+const LOOKAHEAD_METERS = [8, 22, 42, 60] as const;
 
 // Balanced 44-vehicle Indian open-world roster rich in cars, SUVs, buses & trucks
 // plus authentic local autos and two-wheelers across the Grand Loop and branch roads
@@ -423,7 +428,8 @@ export class IndianTrafficManager {
     lateralVel: number,
     slerpAlpha: number,
   ) {
-    const curvInfo = { value: 0, isBridge: false };
+    _curvInfoScratch.value = 0;
+    _curvInfoScratch.isBridge = false;
     this.sampleRoadPose(
       unit.roadId,
       unit.t,
@@ -432,7 +438,7 @@ export class IndianTrafficManager {
       _p0,
       _fwd,
       _roadRight,
-      curvInfo,
+      _curvInfoScratch,
     );
 
     unit.position.copy(_p0);
@@ -475,7 +481,7 @@ export class IndianTrafficManager {
       unit.forwardXZ.normalize();
     }
 
-    const signedKappa = curvInfo.value * travelSign;
+    const signedKappa = _curvInfoScratch.value * travelSign;
     const rawSteer =
       Math.atan(2.8 * signedKappa) - latAngle * 0.85 * travelSign;
     return THREE.MathUtils.clamp(rawSteer, -0.48, 0.48);
@@ -567,7 +573,11 @@ export class IndianTrafficManager {
     );
 
     // Snap elevation seamlessly onto road/junction apron surface so tires never float or sink
-    const rq = roadSpline.queryXZ(_hermitePos.x, _hermitePos.z);
+    const rq = roadSpline.queryXZInto(
+      _hermitePos.x,
+      _hermitePos.z,
+      _junctionRoadScratch,
+    );
     if (rq.distance < rq.halfWidth + 5.0) {
       _hermitePos.y = rq.roadY;
     }
@@ -628,7 +638,8 @@ export class IndianTrafficManager {
 
     // 2. Lookahead curvature braking (look 14m, 32m, 52m ahead so vehicles slow BEFORE entering hairpins)
     let maxKappa = 0;
-    for (const lookMeters of [8, 22, 42, 60]) {
+    for (let li = 0; li < LOOKAHEAD_METERS.length; li++) {
+      const lookMeters = LOOKAHEAD_METERS[li];
       const lookT = unit.t + (lookMeters / totalLen) * unit.dir;
       if (!road.closed && (lookT < 0 || lookT > 1)) continue;
       const sample = roadSpline.getSampleAtT(road.closed ? wrapT(lookT) : lookT, unit.roadId);

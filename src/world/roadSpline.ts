@@ -211,9 +211,31 @@ export function getRoadHalfWidthAtT(t: number): number {
 
 const GRID_CELL_SIZE = 44;
 
+function gridCellKey(gx: number, gz: number): number {
+  return (gx + 2048) * 4096 + (gz + 2048);
+}
+
 interface SpatialEntry {
   roadIdx: number;
   sampleIdx: number;
+}
+
+export function createRoadQueryResult(): RoadQueryResult {
+  return {
+    distance: 0,
+    signedLateral: 0,
+    roadY: 0,
+    halfWidth: ROAD_HALF_WIDTH,
+    sampleIndex: 0,
+    t: 0,
+    roadId: 'main',
+    roadKind: 'highway-2lane',
+    isBridge: false,
+    regionId: 'assam-countryside',
+    regionName: 'Assam Countryside',
+    tangent: new THREE.Vector3(0, 0, -1),
+    point: new THREE.Vector3(),
+  };
 }
 
 function buildBranchSamples(
@@ -295,7 +317,7 @@ class IndianRoadNetwork {
   public readonly junctions: RoadJunction[] = [];
 
   private readonly roadById = new Map<RoadId, RoadBranch>();
-  private readonly spatialGrid = new Map<string, SpatialEntry[]>();
+  private readonly spatialGrid = new Map<number, SpatialEntry[]>();
   private readonly coarseEntries: SpatialEntry[] = [];
   private cachedMapData: WorldMapData | null = null;
 
@@ -551,7 +573,7 @@ class IndianRoadNetwork {
         const p = samples[sIdx].point;
         const gx = Math.floor(p.x / GRID_CELL_SIZE);
         const gz = Math.floor(p.z / GRID_CELL_SIZE);
-        const key = `${gx},${gz}`;
+        const key = gridCellKey(gx, gz);
         let list = this.spatialGrid.get(key);
         if (!list) {
           list = [];
@@ -583,7 +605,7 @@ class IndianRoadNetwork {
     return road.samples[idx];
   }
 
-  public queryXZ(x: number, z: number): RoadQueryResult {
+  public queryXZInto(x: number, z: number, out: RoadQueryResult): RoadQueryResult {
     const gx = Math.floor(x / GRID_CELL_SIZE);
     const gz = Math.floor(z / GRID_CELL_SIZE);
 
@@ -596,8 +618,9 @@ class IndianRoadNetwork {
 
     // Fast 3x3 spatial cell lookup (covers ~132m square around query point)
     for (let ox = -1; ox <= 1; ox++) {
+      const cx = gx + ox;
       for (let oz = -1; oz <= 1; oz++) {
-        const bucket = this.spatialGrid.get(`${gx + ox},${gz + oz}`);
+        const bucket = this.spatialGrid.get(gridCellKey(cx, gz + oz));
         if (!bucket) continue;
         for (let i = 0; i < bucket.length; i++) {
           const entry = bucket[i];
@@ -692,21 +715,24 @@ class IndianRoadNetwork {
 
     const signedLateral = dx * sample.right.x + dz * sample.right.z;
 
-    return {
-      distance: Math.sqrt(bestDistSq),
-      signedLateral,
-      roadY,
-      halfWidth: sample.halfWidth,
-      sampleIndex: bestSampleIdx,
-      t: sample.t,
-      roadId: road.id,
-      roadKind: sample.roadKind,
-      isBridge: sample.isBridge,
-      regionId: sample.regionId,
-      regionName: sample.regionName,
-      tangent: sample.tangent,
-      point: sample.point,
-    };
+    out.distance = Math.sqrt(bestDistSq);
+    out.signedLateral = signedLateral;
+    out.roadY = roadY;
+    out.halfWidth = sample.halfWidth;
+    out.sampleIndex = bestSampleIdx;
+    out.t = sample.t;
+    out.roadId = road.id;
+    out.roadKind = sample.roadKind;
+    out.isBridge = sample.isBridge;
+    out.regionId = sample.regionId;
+    out.regionName = sample.regionName;
+    out.tangent = sample.tangent;
+    out.point = sample.point;
+    return out;
+  }
+
+  public queryXZ(x: number, z: number): RoadQueryResult {
+    return this.queryXZInto(x, z, createRoadQueryResult());
   }
 
   public getSpawnTransform(

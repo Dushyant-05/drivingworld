@@ -172,20 +172,32 @@ function RiverBoatModel({
   );
 }
 
-function RoadsidePropModel({ p }: { p: RoadsidePropPlacement }) {
+function RoadsidePropModel({
+  p,
+  getStdMat,
+}: {
+  p: RoadsidePropPlacement;
+  getStdMat: (color: string, roughness?: number, metalness?: number) => THREE.MeshStandardMaterial;
+}) {
   if (p.kind === 'bamboo-fence') {
+    const postMat = getStdMat('#8c6d3f', 0.9);
+    const railMat = getStdMat('#a68450', 0.88);
     return (
       <group position={p.position} rotation={[0, p.rotationY, 0]} scale={p.scale}>
         {[-1.5, -0.5, 0.5, 1.5].map((px, i) => (
-          <mesh key={`fp-${i}`} position={[px, 0.52, 0]} castShadow>
+          <mesh key={`fp-${i}`} position={[px, 0.52, 0]} material={postMat} castShadow>
             <cylinderGeometry args={[0.045, 0.055, 1.15, 6]} />
-            <meshStandardMaterial color="#8c6d3f" roughness={0.9} />
           </mesh>
         ))}
         {[0.36, 0.78].map((ry, i) => (
-          <mesh key={`fr-${i}`} position={[0, ry, 0]} rotation={[0, 0, Math.PI * 0.5]} castShadow>
+          <mesh
+            key={`fr-${i}`}
+            position={[0, ry, 0]}
+            rotation={[0, 0, Math.PI * 0.5]}
+            material={railMat}
+            castShadow
+          >
             <cylinderGeometry args={[0.035, 0.035, 3.25, 6]} />
-            <meshStandardMaterial color="#a68450" roughness={0.88} />
           </mesh>
         ))}
       </group>
@@ -194,22 +206,21 @@ function RoadsidePropModel({ p }: { p: RoadsidePropPlacement }) {
   if (p.kind === 'haystack') {
     return (
       <group position={p.position} rotation={[0, p.rotationY, 0]} scale={p.scale}>
-        <mesh position={[0, 1.15, 0]} castShadow>
+        <mesh position={[0, 1.15, 0]} material={getStdMat('#6b4423', 0.92)} castShadow>
           <cylinderGeometry args={[0.06, 0.07, 2.6, 6]} />
-          <meshStandardMaterial color="#6b4423" roughness={0.92} />
         </mesh>
-        <mesh position={[0, 0.65, 0]} castShadow receiveShadow>
+        <mesh position={[0, 0.65, 0]} material={getStdMat('#b59449', 0.95)} castShadow receiveShadow>
           <cylinderGeometry args={[0.92, 1.08, 1.2, 10]} />
-          <meshStandardMaterial color="#b59449" roughness={0.95} />
         </mesh>
-        <mesh position={[0, 1.65, 0]} castShadow>
+        <mesh position={[0, 1.65, 0]} material={getStdMat('#c4a254', 0.95)} castShadow>
           <coneGeometry args={[1.04, 1.05, 10]} />
-          <meshStandardMaterial color="#c4a254" roughness={0.95} />
         </mesh>
       </group>
     );
   }
   if (p.kind === 'wood-stack') {
+    const logMatA = getStdMat('#6e472b', 0.93);
+    const logMatB = getStdMat('#57361f', 0.93);
     return (
       <group position={p.position} rotation={[0, p.rotationY, 0]} scale={p.scale}>
         {[
@@ -220,39 +231,43 @@ function RoadsidePropModel({ p }: { p: RoadsidePropPlacement }) {
           [0.14, 0.36],
           [0, 0.58],
         ].map(([lx, ly], i) => (
-          <mesh key={`lg-${i}`} position={[lx, ly, 0]} rotation={[Math.PI * 0.5, 0, 0]} castShadow>
+          <mesh
+            key={`lg-${i}`}
+            position={[lx, ly, 0]}
+            rotation={[Math.PI * 0.5, 0, 0]}
+            material={i % 2 === 0 ? logMatA : logMatB}
+            castShadow
+          >
             <cylinderGeometry args={[0.11, 0.12, 1.35, 7]} />
-            <meshStandardMaterial color={i % 2 === 0 ? '#6e472b' : '#57361f'} roughness={0.93} />
           </mesh>
         ))}
       </group>
     );
   }
   if (p.kind === 'village-well') {
+    const woodMat = getStdMat('#5c3a21', 0.9);
     return (
       <group position={p.position} rotation={[0, p.rotationY, 0]} scale={p.scale}>
-        <mesh position={[0, 0.45, 0]} castShadow receiveShadow>
+        <mesh position={[0, 0.45, 0]} material={getStdMat('#cbd5e1', 0.9)} castShadow receiveShadow>
           <cylinderGeometry args={[0.92, 0.98, 0.96, 14]} />
-          <meshStandardMaterial color="#cbd5e1" roughness={0.9} />
         </mesh>
-        <mesh position={[0, 0.94, 0]}>
+        <mesh position={[0, 0.94, 0]} material={getStdMat('#1e3a3a', 0.25)}>
           <cylinderGeometry args={[0.68, 0.68, 0.06, 14]} />
-          <meshStandardMaterial color="#1e3a3a" roughness={0.25} />
         </mesh>
         {[-0.75, 0.75].map((px, i) => (
-          <mesh key={`wp-${i}`} position={[px, 1.45, 0]} castShadow>
+          <mesh key={`wp-${i}`} position={[px, 1.45, 0]} material={woodMat} castShadow>
             <cylinderGeometry args={[0.055, 0.06, 1.25, 6]} />
-            <meshStandardMaterial color="#5c3a21" roughness={0.9} />
           </mesh>
         ))}
-        <mesh position={[0, 2.02, 0]} rotation={[0, 0, Math.PI * 0.5]} castShadow>
+        <mesh position={[0, 2.02, 0]} rotation={[0, 0, Math.PI * 0.5]} material={woodMat} castShadow>
           <cylinderGeometry args={[0.055, 0.055, 1.65, 6]} />
-          <meshStandardMaterial color="#5c3a21" roughness={0.88} />
         </mesh>
       </group>
     );
   }
   if (p.kind === 'tea-baskets') {
+    const basketMat = getStdMat('#a67c46', 0.92);
+    const leafMat = getStdMat('#3f7d20', 0.88);
     return (
       <group position={p.position} rotation={[0, p.rotationY, 0]} scale={p.scale}>
         {[
@@ -261,13 +276,11 @@ function RoadsidePropModel({ p }: { p: RoadsidePropPlacement }) {
           [0.0, 0.38, 0.45],
         ].map(([bx, by, bz], i) => (
           <group key={`tb-${i}`} position={[bx, by, bz]}>
-            <mesh castShadow>
+            <mesh material={basketMat} castShadow>
               <cylinderGeometry args={[0.32, 0.18, 0.72, 9]} />
-              <meshStandardMaterial color="#a67c46" roughness={0.92} />
             </mesh>
-            <mesh position={[0, 0.34, 0]}>
+            <mesh position={[0, 0.34, 0]} material={leafMat}>
               <sphereGeometry args={[0.26, 8, 6]} />
-              <meshStandardMaterial color="#3f7d20" roughness={0.88} />
             </mesh>
           </group>
         ))}
@@ -275,15 +288,17 @@ function RoadsidePropModel({ p }: { p: RoadsidePropPlacement }) {
     );
   }
   // Festive temple bunting flags
+  const flagCols = ['#f97316', '#facc15', '#dc2626'] as const;
   return (
     <group position={p.position} rotation={[0, p.rotationY, 0]} scale={p.scale}>
       {[-1.4, -0.7, 0, 0.7, 1.4].map((fx, i) => (
-        <mesh key={`bn-${i}`} position={[fx, 0, 2.1]} rotation={[0, 0, Math.PI]}>
+        <mesh
+          key={`bn-${i}`}
+          position={[fx, 0, 2.1]}
+          rotation={[0, 0, Math.PI]}
+          material={getStdMat(flagCols[i % 3], 0.6)}
+        >
           <coneGeometry args={[0.16, 0.28, 3]} />
-          <meshStandardMaterial
-            color={['#f97316', '#facc15', '#dc2626'][i % 3]}
-            roughness={0.6}
-          />
         </mesh>
       ))}
     </group>
@@ -522,32 +537,35 @@ function ParkedVehicleModel({
 
 function WildlifeModel({
   w,
+  getStdMat,
   registerHead,
 }: {
   w: WildlifePlacement;
+  getStdMat: (color: string, roughness?: number, metalness?: number) => THREE.MeshStandardMaterial;
   registerHead?: (g: THREE.Group | null) => void;
 }) {
   if (w.kind === 'egret') {
+    const bodyMat = getStdMat(w.colorHex, 0.75);
     return (
       <group position={w.position} rotation={[0, w.rotationY, 0]} scale={w.scale}>
         {[-0.08, 0.08].map((lx, i) => (
-          <mesh key={`el-${i}`} position={[lx, 0.25, 0]}>
+          <mesh key={`el-${i}`} position={[lx, 0.25, 0]} material={getStdMat('#1f2937', 0.8)}>
             <cylinderGeometry args={[0.02, 0.02, 0.52, 5]} />
-            <meshStandardMaterial color="#1f2937" roughness={0.8} />
           </mesh>
         ))}
-        <mesh position={[0, 0.55, 0]} rotation={[0.22, 0, 0]} castShadow>
+        <mesh position={[0, 0.55, 0]} rotation={[0.22, 0, 0]} material={bodyMat} castShadow>
           <capsuleGeometry args={[0.14, 0.32, 4, 8]} />
-          <meshStandardMaterial color={w.colorHex} roughness={0.75} />
         </mesh>
         <group ref={registerHead} position={[0, 0.64, 0.18]}>
-          <mesh position={[0, 0.24, 0.06]} rotation={[0.18, 0, 0]}>
+          <mesh position={[0, 0.24, 0.06]} rotation={[0.18, 0, 0]} material={bodyMat}>
             <cylinderGeometry args={[0.035, 0.048, 0.46, 6]} />
-            <meshStandardMaterial color={w.colorHex} roughness={0.75} />
           </mesh>
-          <mesh position={[0, 0.45, 0.22]} rotation={[Math.PI * 0.5, 0, 0]}>
+          <mesh
+            position={[0, 0.45, 0.22]}
+            rotation={[Math.PI * 0.5, 0, 0]}
+            material={getStdMat('#f59e0b', 0.5)}
+          >
             <coneGeometry args={[0.032, 0.22, 5]} />
-            <meshStandardMaterial color="#f59e0b" roughness={0.5} />
           </mesh>
         </group>
       </group>
@@ -555,11 +573,12 @@ function WildlifeModel({
   }
 
   if (w.kind === 'cattle') {
+    const coatMat = getStdMat(w.colorHex, 0.88);
+    const hornMat = getStdMat('#e7e5e4', 0.65);
     return (
       <group position={w.position} rotation={[0, w.rotationY, 0]} scale={w.scale}>
-        <mesh position={[0, 0.88, 0]} castShadow receiveShadow>
+        <mesh position={[0, 0.88, 0]} material={coatMat} castShadow receiveShadow>
           <boxGeometry args={[0.68, 0.68, 1.48]} />
-          <meshStandardMaterial color={w.colorHex} roughness={0.88} />
         </mesh>
         {[
           [-0.22, -0.52],
@@ -567,20 +586,22 @@ function WildlifeModel({
           [-0.22, 0.52],
           [0.22, 0.52],
         ].map(([lx, lz], i) => (
-          <mesh key={`cl-${i}`} position={[lx, 0.32, lz]} castShadow>
+          <mesh key={`cl-${i}`} position={[lx, 0.32, lz]} material={coatMat} castShadow>
             <cylinderGeometry args={[0.075, 0.065, 0.66, 6]} />
-            <meshStandardMaterial color={w.colorHex} roughness={0.9} />
           </mesh>
         ))}
         <group ref={registerHead} position={[0, 0.96, 0.82]}>
-          <mesh position={[0, -0.05, 0.14]} rotation={[0.38, 0, 0]} castShadow>
+          <mesh position={[0, -0.05, 0.14]} rotation={[0.38, 0, 0]} material={coatMat} castShadow>
             <boxGeometry args={[0.38, 0.42, 0.44]} />
-            <meshStandardMaterial color={w.colorHex} roughness={0.88} />
           </mesh>
           {[-0.22, 0.22].map((hx, i) => (
-            <mesh key={`hn-${i}`} position={[hx, 0.18, 0.1]} rotation={[0, 0, hx < 0 ? 0.45 : -0.45]}>
+            <mesh
+              key={`hn-${i}`}
+              position={[hx, 0.18, 0.1]}
+              rotation={[0, 0, hx < 0 ? 0.45 : -0.45]}
+              material={hornMat}
+            >
               <coneGeometry args={[0.045, 0.24, 5]} />
-              <meshStandardMaterial color="#e7e5e4" roughness={0.65} />
             </mesh>
           ))}
         </group>
@@ -589,16 +610,15 @@ function WildlifeModel({
   }
 
   if (w.kind === 'rhino') {
+    const hideMat = getStdMat(w.colorHex, 0.92);
     return (
       <group position={w.position} rotation={[0, w.rotationY, 0]} scale={w.scale}>
-        <mesh position={[0, 1.05, 0]} castShadow receiveShadow>
+        <mesh position={[0, 1.05, 0]} material={hideMat} castShadow receiveShadow>
           <boxGeometry args={[1.15, 1.05, 2.35]} />
-          <meshStandardMaterial color={w.colorHex} roughness={0.92} />
         </mesh>
         {/* Armor-fold shoulder & hip plates */}
-        <mesh position={[0, 1.1, 0.6]} castShadow>
+        <mesh position={[0, 1.1, 0.6]} material={getStdMat('#3f3f46', 0.94)} castShadow>
           <boxGeometry args={[1.22, 1.02, 0.55]} />
-          <meshStandardMaterial color="#3f3f46" roughness={0.94} />
         </mesh>
         {[
           [-0.38, -0.78],
@@ -606,20 +626,17 @@ function WildlifeModel({
           [-0.38, 0.78],
           [0.38, 0.78],
         ].map(([lx, lz], i) => (
-          <mesh key={`rl-${i}`} position={[lx, 0.36, lz]} castShadow>
+          <mesh key={`rl-${i}`} position={[lx, 0.36, lz]} material={hideMat} castShadow>
             <cylinderGeometry args={[0.16, 0.14, 0.76, 7]} />
-            <meshStandardMaterial color={w.colorHex} roughness={0.94} />
           </mesh>
         ))}
         <group ref={registerHead} position={[0, 0.96, 1.38]}>
-          <mesh position={[0, 0, 0.22]} rotation={[0.25, 0, 0]} castShadow>
+          <mesh position={[0, 0, 0.22]} rotation={[0.25, 0, 0]} material={hideMat} castShadow>
             <boxGeometry args={[0.62, 0.62, 0.78]} />
-            <meshStandardMaterial color={w.colorHex} roughness={0.92} />
           </mesh>
           {/* Iconic Single Indian Rhino Horn */}
-          <mesh position={[0, 0.38, 0.48]} rotation={[0.2, 0, 0]}>
+          <mesh position={[0, 0.38, 0.48]} rotation={[0.2, 0, 0]} material={getStdMat('#27272a', 0.75)}>
             <coneGeometry args={[0.09, 0.42, 7]} />
-            <meshStandardMaterial color="#27272a" roughness={0.75} />
           </mesh>
         </group>
       </group>
@@ -627,11 +644,13 @@ function WildlifeModel({
   }
 
   // Wild Assam Elephant
+  const eleMat = getStdMat(w.colorHex, 0.92);
+  const tuskMat = getStdMat('#fef3c7', 0.4);
+  const earMat = getStdMat('#374151', 0.92);
   return (
     <group position={w.position} rotation={[0, w.rotationY, 0]} scale={w.scale}>
-      <mesh position={[0, 1.85, 0]} castShadow receiveShadow>
+      <mesh position={[0, 1.85, 0]} material={eleMat} castShadow receiveShadow>
         <boxGeometry args={[1.55, 1.48, 2.85]} />
-        <meshStandardMaterial color={w.colorHex} roughness={0.92} />
       </mesh>
       {[
         [-0.52, -0.95],
@@ -639,32 +658,32 @@ function WildlifeModel({
         [-0.52, 0.95],
         [0.52, 0.95],
       ].map(([lx, lz], i) => (
-        <mesh key={`el-${i}`} position={[lx, 0.68, lz]} castShadow>
+        <mesh key={`el-${i}`} position={[lx, 0.68, lz]} material={eleMat} castShadow>
           <cylinderGeometry args={[0.24, 0.22, 1.38, 8]} />
-          <meshStandardMaterial color={w.colorHex} roughness={0.94} />
         </mesh>
       ))}
       <group ref={registerHead} position={[0, 2.02, 1.65]}>
-        <mesh position={[0, 0, 0.15]} castShadow>
+        <mesh position={[0, 0, 0.15]} material={eleMat} castShadow>
           <boxGeometry args={[1.1, 1.15, 0.95]} />
-          <meshStandardMaterial color={w.colorHex} roughness={0.92} />
         </mesh>
         {[-0.78, 0.78].map((ex, i) => (
-          <mesh key={`ea-${i}`} position={[ex, 0.05, 0.05]} rotation={[0, ex < 0 ? 0.25 : -0.25, 0]}>
+          <mesh
+            key={`ea-${i}`}
+            position={[ex, 0.05, 0.05]}
+            rotation={[0, ex < 0 ? 0.25 : -0.25, 0]}
+            material={earMat}
+          >
             <boxGeometry args={[0.52, 0.92, 0.08]} />
-            <meshStandardMaterial color="#374151" roughness={0.92} />
           </mesh>
         ))}
         {/* Curved Ivory Tusks & Trunk */}
         {[-0.32, 0.32].map((tx, i) => (
-          <mesh key={`tk-${i}`} position={[tx, -0.35, 0.78]} rotation={[1.1, 0, 0]}>
+          <mesh key={`tk-${i}`} position={[tx, -0.35, 0.78]} rotation={[1.1, 0, 0]} material={tuskMat}>
             <coneGeometry args={[0.06, 0.72, 6]} />
-            <meshStandardMaterial color="#fef3c7" roughness={0.4} />
           </mesh>
         ))}
-        <mesh position={[0, -0.82, 0.62]} rotation={[0.18, 0, 0]} castShadow>
+        <mesh position={[0, -0.82, 0.62]} rotation={[0.18, 0, 0]} material={eleMat} castShadow>
           <cylinderGeometry args={[0.16, 0.09, 1.45, 7]} />
-          <meshStandardMaterial color={w.colorHex} roughness={0.92} />
         </mesh>
       </group>
     </group>
@@ -962,10 +981,11 @@ export default function LivingWorldDetails({
 
     const pooledPaintMats = new Map<string, THREE.Material>();
     const getPaintMat = (color: string, glossy = false): THREE.Material => {
-      const key = `${color}_${glossy ? 'g' : 'm'}`;
+      const usePhysical = glossy && !isMobile;
+      const key = `${color}_${usePhysical ? 'gp' : glossy ? 'gs' : 'm'}`;
       const existing = pooledPaintMats.get(key);
       if (existing) return existing;
-      const mat = glossy
+      const mat = usePhysical
         ? new THREE.MeshPhysicalMaterial({
             color,
             roughness: 0.24,
@@ -976,10 +996,24 @@ export default function LivingWorldDetails({
           })
         : new THREE.MeshStandardMaterial({
             color,
-            roughness: 0.48,
-            metalness: 0.2,
+            roughness: glossy ? 0.28 : 0.48,
+            metalness: glossy ? 0.45 : 0.2,
           });
       pooledPaintMats.set(key, mat);
+      return mat;
+    };
+
+    const pooledStdMats = new Map<string, THREE.MeshStandardMaterial>();
+    const getStdMat = (
+      color: string,
+      roughness = 0.85,
+      metalness = 0.0,
+    ): THREE.MeshStandardMaterial => {
+      const key = `${color}_${roughness}_${metalness}`;
+      const existing = pooledStdMats.get(key);
+      if (existing) return existing;
+      const mat = new THREE.MeshStandardMaterial({ color, roughness, metalness });
+      pooledStdMats.set(key, mat);
       return mat;
     };
 
@@ -1022,6 +1056,7 @@ export default function LivingWorldDetails({
         contactShadowMat,
         getPaintMat,
       },
+      getStdMat,
       dispose: () => {
         birdGeo.dispose();
         birdMat.dispose();
@@ -1056,9 +1091,10 @@ export default function LivingWorldDetails({
         shadowTex.dispose();
         contactShadowMat.dispose();
         pooledPaintMats.forEach((m) => m.dispose());
+        pooledStdMats.forEach((m) => m.dispose());
       },
     };
-  }, [birdUnits]);
+  }, [birdUnits, isMobile]);
 
   useEffect(() => {
     birdTimeUniformRef.current = resources.birdTimeUniform;
@@ -1295,7 +1331,7 @@ export default function LivingWorldDetails({
           }}
         >
           {bucket.props.map(({ item, idx }) => (
-            <RoadsidePropModel key={`rp-${idx}`} p={item} />
+            <RoadsidePropModel key={`rp-${idx}`} p={item} getStdMat={resources.getStdMat} />
           ))}
           {bucket.vehicles.map(({ item, idx }) => (
             <ParkedVehicleModel
@@ -1309,6 +1345,7 @@ export default function LivingWorldDetails({
             <WildlifeModel
               key={`wl-${idx}`}
               w={item}
+              getStdMat={resources.getStdMat}
               registerHead={(g) => {
                 wildlifeHeadRefs.current[idx] = g;
               }}

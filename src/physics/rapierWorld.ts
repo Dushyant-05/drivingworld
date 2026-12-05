@@ -4,7 +4,7 @@ import {
   buildRoadVergeGeometry,
   getWorldPropsData,
 } from '@/src/world/worldData';
-import { roadSpline } from '@/src/world/roadSpline';
+import { createRoadQueryResult, roadSpline } from '@/src/world/roadSpline';
 import {
   WORLD_BOUNDS,
   buildGuardrailColliderData,
@@ -57,7 +57,9 @@ function rotateLocalXZ(
   ];
 }
 
-export async function createPhysicsWorld(): Promise<PhysicsEnvironment> {
+export async function createPhysicsWorld(
+  terrainSegs = 72,
+): Promise<PhysicsEnvironment> {
   const rapier = await ensureRapierInitialized();
   const world = new rapier.World({ x: 0.0, y: -9.81, z: 0.0 });
   world.timestep = 1 / 60;
@@ -145,7 +147,11 @@ export async function createPhysicsWorld(): Promise<PhysicsEnvironment> {
       for (let i = 0; i < buildCount; i++) {
         const { cx, cz } = missingChunks[i];
         const key = `${cx}_${cz}`;
-        const { vertices, indices } = buildTerrainChunkPhysicsBuffers(cx, cz, 72);
+        const { vertices, indices } = buildTerrainChunkPhysicsBuffers(
+          cx,
+          cz,
+          terrainSegs,
+        );
         const desc = rapier.ColliderDesc.trimesh(vertices, indices)
           .setFriction(0.78)
           .setRestitution(0.0);
@@ -293,9 +299,10 @@ export async function createPhysicsWorld(): Promise<PhysicsEnvironment> {
     { items: worldProps.coconutPalms, baseR: 0.24 },
     { items: worldProps.bambooClumps, baseR: 0.40 },
   ];
+  const rqScratch = createRoadQueryResult();
   for (const grp of treeGroups) {
     for (const item of grp.items) {
-      const rq = roadSpline.queryXZ(item.position[0], item.position[2]);
+      const rq = roadSpline.queryXZInto(item.position[0], item.position[2], rqScratch);
       if (rq.distance > rq.halfWidth + 60) continue;
       addCylinderCollider(
         item.position[0],
@@ -310,7 +317,7 @@ export async function createPhysicsWorld(): Promise<PhysicsEnvironment> {
 
   // 2. Granite boulders near drivable corridor (vertical-walled cylinder so car never launches up a ramp face)
   for (const rock of worldProps.rocks) {
-    const rq = roadSpline.queryXZ(rock.position[0], rock.position[2]);
+    const rq = roadSpline.queryXZInto(rock.position[0], rock.position[2], rqScratch);
     if (rq.distance > rq.halfWidth + 85) continue;
     const rad = Math.max(0.5, (rock.scale[0] + rock.scale[2]) * 0.42);
     const halfH = Math.max(1.2, rock.scale[1] * 0.95);

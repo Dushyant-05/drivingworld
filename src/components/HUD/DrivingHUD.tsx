@@ -28,6 +28,11 @@ interface DrivingHUDProps {
 const MINIMAP_SIZE = 132;
 const MINIMAP_SCALE = 0.092;
 
+const MINIMAP_OFFSCREEN_SCALE = 0.25;
+const MINIMAP_WORLD_MIN_X = -1300;
+const MINIMAP_WORLD_MIN_Z = -1750;
+const MINIMAP_WORLD_SIZE = 3200;
+
 function MinimapCanvas({
   liveTelemetryRef,
   regionName,
@@ -50,8 +55,64 @@ function MinimapCanvas({
     canvas.width = MINIMAP_SIZE * dpr;
     canvas.height = MINIMAP_SIZE * dpr;
 
+    // Pre-render static river & road network once onto an offscreen canvas
+    const offscreen = document.createElement('canvas');
+    const offPx = Math.ceil(MINIMAP_WORLD_SIZE * MINIMAP_OFFSCREEN_SCALE);
+    offscreen.width = offPx;
+    offscreen.height = offPx;
+    const offCtx = offscreen.getContext('2d');
+    if (offCtx) {
+      const toOffX = (wx: number) => (wx - MINIMAP_WORLD_MIN_X) * MINIMAP_OFFSCREEN_SCALE;
+      const toOffY = (wz: number) => (wz - MINIMAP_WORLD_MIN_Z) * MINIMAP_OFFSCREEN_SCALE;
+
+      if (mapData.riverPoints.length > 1) {
+        offCtx.save();
+        offCtx.lineCap = 'round';
+        offCtx.lineJoin = 'round';
+        offCtx.strokeStyle = 'rgba(56, 189, 248, 0.28)';
+        offCtx.lineWidth = Math.max(4, 32 * MINIMAP_OFFSCREEN_SCALE);
+        offCtx.beginPath();
+        for (let i = 0; i < mapData.riverPoints.length; i++) {
+          const rp = mapData.riverPoints[i];
+          const cx = toOffX(rp.x);
+          const cy = toOffY(rp.z);
+          if (i === 0) offCtx.moveTo(cx, cy);
+          else offCtx.lineTo(cx, cy);
+        }
+        offCtx.stroke();
+        offCtx.restore();
+      }
+
+      offCtx.save();
+      offCtx.lineCap = 'round';
+      offCtx.lineJoin = 'round';
+      const scaleRatio = MINIMAP_OFFSCREEN_SCALE / MINIMAP_SCALE;
+      for (let r = 0; r < mapData.roads.length; r++) {
+        const road = mapData.roads[r];
+        if (road.points.length < 2) continue;
+        const isMain = road.id === 'main';
+        offCtx.strokeStyle = isMain ? 'rgba(255, 255, 255, 0.72)' : 'rgba(255, 255, 255, 0.38)';
+        offCtx.lineWidth = (isMain ? 2.8 : 1.7) * scaleRatio;
+
+        offCtx.beginPath();
+        for (let i = 0; i < road.points.length; i++) {
+          const [rx, rz] = road.points[i];
+          const cx = toOffX(rx);
+          const cy = toOffY(rz);
+          if (i === 0) offCtx.moveTo(cx, cy);
+          else offCtx.lineTo(cx, cy);
+        }
+        if (road.closed) offCtx.closePath();
+        offCtx.stroke();
+      }
+      offCtx.restore();
+    }
+
     let rafId = 0;
     let lastDraw = 0;
+    const blitScale = MINIMAP_SCALE / MINIMAP_OFFSCREEN_SCALE;
+    const offOriginX = MINIMAP_WORLD_MIN_X * MINIMAP_OFFSCREEN_SCALE;
+    const offOriginY = MINIMAP_WORLD_MIN_Z * MINIMAP_OFFSCREEN_SCALE;
 
     const draw = (now: number) => {
       rafId = window.requestAnimationFrame(draw);
@@ -74,52 +135,17 @@ function MinimapCanvas({
       ctx.clearRect(0, 0, MINIMAP_SIZE, MINIMAP_SIZE);
 
       const half = MINIMAP_SIZE * 0.5;
-      const toCanvasX = (wx: number) => half + (wx - px) * MINIMAP_SCALE;
-      const toCanvasY = (wz: number) => half + (wz - pz) * MINIMAP_SCALE;
 
-      ctx.fillStyle = 'rgba(10, 14, 22, 0.72)';
+      ctx.fillStyle = 'rgba(10, 14, 22, 0.85)';
       ctx.fillRect(0, 0, MINIMAP_SIZE, MINIMAP_SIZE);
 
-      if (mapData.riverPoints.length > 1) {
+      if (offCtx) {
         ctx.save();
-        ctx.lineCap = 'round';
-        ctx.lineJoin = 'round';
-        ctx.strokeStyle = 'rgba(56, 189, 248, 0.28)';
-        ctx.lineWidth = Math.max(3, 32 * MINIMAP_SCALE);
-        ctx.beginPath();
-        for (let i = 0; i < mapData.riverPoints.length; i++) {
-          const rp = mapData.riverPoints[i];
-          const cx = toCanvasX(rp.x);
-          const cy = toCanvasY(rp.z);
-          if (i === 0) ctx.moveTo(cx, cy);
-          else ctx.lineTo(cx, cy);
-        }
-        ctx.stroke();
+        ctx.translate(half - px * MINIMAP_SCALE, half - pz * MINIMAP_SCALE);
+        ctx.scale(blitScale, blitScale);
+        ctx.drawImage(offscreen, offOriginX, offOriginY);
         ctx.restore();
       }
-
-      ctx.save();
-      ctx.lineCap = 'round';
-      ctx.lineJoin = 'round';
-      for (let r = 0; r < mapData.roads.length; r++) {
-        const road = mapData.roads[r];
-        if (road.points.length < 2) continue;
-        const isMain = road.id === 'main';
-        ctx.strokeStyle = isMain ? 'rgba(255, 255, 255, 0.72)' : 'rgba(255, 255, 255, 0.38)';
-        ctx.lineWidth = isMain ? 2.8 : 1.7;
-
-        ctx.beginPath();
-        for (let i = 0; i < road.points.length; i++) {
-          const [rx, rz] = road.points[i];
-          const cx = toCanvasX(rx);
-          const cy = toCanvasY(rz);
-          if (i === 0) ctx.moveTo(cx, cy);
-          else ctx.lineTo(cx, cy);
-        }
-        if (road.closed) ctx.closePath();
-        ctx.stroke();
-      }
-      ctx.restore();
 
       ctx.save();
       ctx.translate(half, half);
@@ -156,7 +182,7 @@ function MinimapCanvas({
     <div
       className={`${
         compact ? 'w-[90px] sm:w-[108px] md:w-[126px]' : 'w-[140px]'
-      } rounded-2xl bg-slate-950/75 backdrop-blur-md border border-white/[0.16] p-1 shadow-[0_8px_32px_rgba(0,0,0,0.4)] overflow-hidden`}
+      } rounded-2xl bg-slate-950/90 border border-white/[0.16] p-1 shadow-[0_8px_32px_rgba(0,0,0,0.4)] overflow-hidden`}
     >
       <div className="relative rounded-xl overflow-hidden border border-white/10">
         <canvas
@@ -217,7 +243,7 @@ export default function DrivingHUD({
               e.currentTarget.blur();
               onToggleHud();
             }}
-            className="pointer-events-auto flex items-center justify-center w-10 h-10 rounded-full bg-slate-950/80 backdrop-blur-md border border-white/20 text-slate-100 hover:bg-slate-900 transition-all cursor-pointer shadow-xl"
+            className="pointer-events-auto flex items-center justify-center w-10 h-10 rounded-full bg-slate-950/90 border border-white/20 text-slate-100 hover:bg-slate-900 transition-all cursor-pointer shadow-xl"
             title="Show HUD (H)"
             aria-label="Show HUD"
           >
@@ -240,8 +266,8 @@ export default function DrivingHUD({
   }
 
   const actionButtonClass = isTouchDevice
-    ? 'touch-manipulation select-none flex items-center justify-center w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-slate-950/75 backdrop-blur-md border border-white/18 text-slate-100 active:scale-95 transition-all cursor-pointer shadow-xl'
-    : 'flex items-center justify-center w-10 h-10 rounded-full bg-slate-950/75 backdrop-blur-md border border-white/18 text-slate-100 hover:bg-slate-900 hover:border-white/30 transition-all cursor-pointer shadow-xl';
+    ? 'touch-manipulation select-none flex items-center justify-center w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-slate-950/90 border border-white/18 text-slate-100 active:scale-95 transition-all cursor-pointer shadow-xl'
+    : 'flex items-center justify-center w-10 h-10 rounded-full bg-slate-950/90 border border-white/18 text-slate-100 hover:bg-slate-900 hover:border-white/30 transition-all cursor-pointer shadow-xl';
 
   const actionButtons = (
     <div className="pointer-events-auto flex items-center gap-1.5 sm:gap-2 shrink-0">
@@ -325,8 +351,8 @@ export default function DrivingHUD({
             />
           </div>
 
-          {/* Top-Center: Compact Liquid Glass Speedometer Pod */}
-          <div className="pointer-events-auto flex items-center gap-2.5 sm:gap-3.5 px-3 py-1.5 sm:px-4 sm:py-2 rounded-2xl bg-slate-950/80 backdrop-blur-md border border-white/20 shadow-[0_8px_32px_rgba(0,0,0,0.45)] shrink-0">
+          {/* Top-Center: Compact High-Contrast Speedometer Pod */}
+          <div className="pointer-events-auto flex items-center gap-2.5 sm:gap-3.5 px-3 py-1.5 sm:px-4 sm:py-2 rounded-2xl bg-slate-950/90 border border-white/20 shadow-[0_8px_32px_rgba(0,0,0,0.45)] shrink-0">
             <div className="flex items-baseline gap-1">
               <span className="font-[family-name:var(--font-display)] text-2xl sm:text-4xl md:text-5xl font-bold leading-none tracking-tight text-white tabular-nums drop-shadow-md">
                 {speed}
@@ -413,8 +439,8 @@ export default function DrivingHUD({
           />
         </div>
 
-        {/* High-Contrast Liquid Glass Instrument Pod */}
-        <div className="pointer-events-auto flex items-center gap-4 px-5 py-3 rounded-2xl bg-slate-950/82 backdrop-blur-md border border-white/20 shadow-[0_8px_32px_rgba(0,0,0,0.45)]">
+        {/* High-Contrast Instrument Pod */}
+        <div className="pointer-events-auto flex items-center gap-4 px-5 py-3 rounded-2xl bg-slate-950/90 border border-white/20 shadow-[0_8px_32px_rgba(0,0,0,0.45)]">
           {/* Speed & Unit */}
           <div className="flex items-baseline gap-1.5">
             <span className="font-[family-name:var(--font-display)] text-5xl sm:text-6xl font-bold leading-none tracking-tight text-white tabular-nums drop-shadow-md">

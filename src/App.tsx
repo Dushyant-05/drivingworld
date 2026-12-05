@@ -21,8 +21,8 @@ import AboutModal from './components/Menu/AboutModal';
 const INITIAL_TELEMETRY: VehicleTelemetry = {
   speedKmh: 0,
   speedMph: 0,
-  rpm: 900,
-  maxRpm: 8000,
+  rpm: 800,
+  maxRpm: 5200,
   gearMode: 'P',
   gear: 0,
   throttle: 0,
@@ -41,10 +41,10 @@ const INITIAL_TELEMETRY: VehicleTelemetry = {
   lateralG: 0,
   impactIntensity: 0,
   wheels: [
-    { suspensionOffset: -0.11, spinAngle: 0, steerAngle: 0, grounded: true, slip: 0 },
-    { suspensionOffset: -0.11, spinAngle: 0, steerAngle: 0, grounded: true, slip: 0 },
-    { suspensionOffset: -0.11, spinAngle: 0, steerAngle: 0, grounded: true, slip: 0 },
-    { suspensionOffset: -0.11, spinAngle: 0, steerAngle: 0, grounded: true, slip: 0 },
+    { suspensionOffset: -0.135, spinAngle: 0, steerAngle: 0, grounded: true, slip: 0 },
+    { suspensionOffset: -0.135, spinAngle: 0, steerAngle: 0, grounded: true, slip: 0 },
+    { suspensionOffset: -0.135, spinAngle: 0, steerAngle: 0, grounded: true, slip: 0 },
+    { suspensionOffset: -0.135, spinAngle: 0, steerAngle: 0, grounded: true, slip: 0 },
   ],
 };
 
@@ -97,7 +97,7 @@ const DEFAULT_SETTINGS: GameSettings = {
   speedUnit: 'kmh',
   stabilityControl: true,
   tractionControl: true,
-  paintColor: '#b91c1c',
+  paintColor: '#efe8d8',
 };
 
 export default function App() {

@@ -65,12 +65,12 @@ const CATEGORIES: {
 ];
 
 const PAINT_FINISHES = [
-  { name: 'Crimson Ember', hex: '#b91c1c' },
-  { name: 'Alpine Silver', hex: '#cbd5e1' },
-  { name: 'Cobalt Sapphire', hex: '#1d4ed8' },
-  { name: 'Solar Amber', hex: '#d97706' },
-  { name: 'Verdant Racing', hex: '#15803d' },
-  { name: 'Obsidian Slate', hex: '#1e293b' },
+  { name: 'Ivory Cream', hex: '#efe8d8' },
+  { name: 'Desert Sand', hex: '#d8c5a0' },
+  { name: 'Army Olive', hex: '#4b553b' },
+  { name: 'Deep Maroon', hex: '#7f1d1d' },
+  { name: 'Charcoal Slate', hex: '#282d35' },
+  { name: 'Heritage Blue', hex: '#3a5d7c' },
 ];
 
 const KEYBOARD_BINDINGS = [

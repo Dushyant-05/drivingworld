@@ -6,7 +6,13 @@ import {
   type RoadBranch,
   roadSpline,
 } from './roadSpline';
-import { fbm2D, getTerrainHeight, sampleTerrain, type TerrainSample } from './terrainMath';
+import {
+  createTerrainSample,
+  fbm2D,
+  getTerrainHeight,
+  sampleTerrainInto,
+  type TerrainSample,
+} from './terrainMath';
 
 export const WORLD_BOUNDS = {
   minX: -1300,
@@ -187,9 +193,173 @@ export function buildTerrainChunkPhysicsBuffers(
   };
 }
 
+const _chunkSampleScratch = createTerrainSample();
+
+function computeChunkNormalsAndBorder(
+  cx: number,
+  cz: number,
+  segsPerChunk: number,
+  cachedHeights: Float32Array,
+  normals: Float32Array,
+  rStart: number,
+  rEnd: number,
+) {
+  const { minX, minZ, chunkSize } = WORLD_BOUNDS;
+  const x0 = minX + cx * chunkSize;
+  const z0 = minZ + cz * chunkSize;
+  const cols = segsPerChunk + 1;
+  const step = chunkSize / segsPerChunk;
+  const twoStep = 2 * step;
+  const normEps = 2.6;
+  const twoEps = 2 * normEps;
+
+  for (let r = rStart; r <= rEnd; r++) {
+    const z = z0 + (r / segsPerChunk) * chunkSize;
+    const isRowEdge = r === 0 || r === segsPerChunk;
+    for (let c = 0; c < cols; c++) {
+      const idx = r * cols + c;
+      const isEdge = isRowEdge || c === 0 || c === segsPerChunk;
+      let nx: number;
+      let ny: number;
+      let nz: number;
+      if (isEdge) {
+        const x = x0 + (c / segsPerChunk) * chunkSize;
+        const hL = getTerrainHeight(x - normEps, z);
+        const hR = getTerrainHeight(x + normEps, z);
+        const hD = getTerrainHeight(x, z - normEps);
+        const hU = getTerrainHeight(x, z + normEps);
+        nx = hL - hR;
+        ny = twoEps;
+        nz = hD - hU;
+      } else {
+        const hL = cachedHeights[idx - 1];
+        const hR = cachedHeights[idx + 1];
+        const hD = cachedHeights[idx - cols];
+        const hU = cachedHeights[idx + cols];
+        nx = hL - hR;
+        ny = twoStep;
+        nz = hD - hU;
+      }
+      const invN = 1 / Math.hypot(nx, ny, nz);
+      normals[idx * 3] = nx * invN;
+      normals[idx * 3 + 1] = ny * invN;
+      normals[idx * 3 + 2] = nz * invN;
+    }
+  }
+}
+
+export interface IncrementalTerrainChunkBuilder {
+  cx: number;
+  cz: number;
+  key: string;
+  segsPerChunk: number;
+  cols: number;
+  positions: Float32Array;
+  normals: Float32Array;
+  colors: Float32Array;
+  uvs: Float32Array;
+  cachedHeights: Float32Array;
+  sampleRow: number;
+  normalRow: number;
+}
+
+export function createIncrementalTerrainChunkBuilder(
+  cx: number,
+  cz: number,
+  segsPerChunk = 48,
+): IncrementalTerrainChunkBuilder {
+  const cols = segsPerChunk + 1;
+  const vertCount = cols * cols;
+  return {
+    cx,
+    cz,
+    key: `${cx}_${cz}`,
+    segsPerChunk,
+    cols,
+    positions: new Float32Array(vertCount * 3),
+    normals: new Float32Array(vertCount * 3),
+    colors: new Float32Array(vertCount * 3),
+    uvs: new Float32Array(vertCount * 2),
+    cachedHeights: new Float32Array(vertCount),
+    sampleRow: 0,
+    normalRow: 0,
+  };
+}
+
+export function stepIncrementalTerrainChunkBuilder(
+  b: IncrementalTerrainChunkBuilder,
+  budgetMs = 2.2,
+): THREE.BufferGeometry | null {
+  const { minX, minZ, chunkSize, size } = WORLD_BOUNDS;
+  const x0 = minX + b.cx * chunkSize;
+  const z0 = minZ + b.cz * chunkSize;
+  const cols = b.cols;
+  const invSpan = 1 / size;
+  const tStart = performance.now();
+
+  while (b.sampleRow < cols) {
+    const r = b.sampleRow;
+    const z = z0 + (r / b.segsPerChunk) * chunkSize;
+    const v = (z - minZ) * invSpan;
+    for (let c = 0; c < cols; c++) {
+      const x = x0 + (c / b.segsPerChunk) * chunkSize;
+      const u = (x - minX) * invSpan;
+      const idx = r * cols + c;
+      const sample = sampleTerrainInto(x, z, _chunkSampleScratch);
+      const y = sample.height;
+      b.cachedHeights[idx] = y;
+
+      b.positions[idx * 3] = x;
+      b.positions[idx * 3 + 1] = y;
+      b.positions[idx * 3 + 2] = z;
+
+      b.uvs[idx * 2] = u;
+      b.uvs[idx * 2 + 1] = v;
+
+      paintTerrainVertexColor(sample, x, y, z, tmpColor);
+      b.colors[idx * 3] = tmpColor.r;
+      b.colors[idx * 3 + 1] = tmpColor.g;
+      b.colors[idx * 3 + 2] = tmpColor.b;
+    }
+    b.sampleRow++;
+    if (b.sampleRow < cols && (b.sampleRow & 3) === 0 && performance.now() - tStart >= budgetMs) {
+      return null;
+    }
+  }
+
+  while (b.normalRow < cols) {
+    const rEnd = Math.min(cols - 1, b.normalRow + 7);
+    computeChunkNormalsAndBorder(
+      b.cx,
+      b.cz,
+      b.segsPerChunk,
+      b.cachedHeights,
+      b.normals,
+      b.normalRow,
+      rEnd,
+    );
+    b.normalRow = rEnd + 1;
+    if (b.normalRow < cols && performance.now() - tStart >= budgetMs) {
+      return null;
+    }
+  }
+
+  chunkHeightCache.set(`${b.cx}_${b.cz}_${b.segsPerChunk}`, b.cachedHeights);
+  const indices = getSharedChunkIndices(b.segsPerChunk);
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.BufferAttribute(b.positions, 3));
+  geometry.setAttribute('normal', new THREE.BufferAttribute(b.normals, 3));
+  geometry.setAttribute('color', new THREE.BufferAttribute(b.colors, 3));
+  geometry.setAttribute('uv', new THREE.BufferAttribute(b.uvs, 2));
+  geometry.setIndex(new THREE.BufferAttribute(indices, 1));
+  geometry.computeBoundingBox();
+  geometry.computeBoundingSphere();
+  return geometry;
+}
+
 /**
- * Builds a single seamless 400m x 400m visual terrain chunk with analytical finite-difference
- * normals so adjacent chunk boundaries have zero height, UV, color, or lighting seams.
+ * Builds a single seamless 400m x 400m visual terrain chunk with zero height,
+ * UV, color, or lighting seams. Interior normals reuse cached grid heights.
  */
 export function buildTerrainChunkGeometry(
   cx: number,
@@ -210,7 +380,6 @@ export function buildTerrainChunkGeometry(
   const uvs = new Float32Array(vertCount * 2);
   const cachedHeights = new Float32Array(vertCount);
 
-  const normEps = 2.6;
   const invSpan = 1 / WORLD_BOUNDS.size;
 
   for (let r = 0; r < rows; r++) {
@@ -221,7 +390,7 @@ export function buildTerrainChunkGeometry(
       const u = (x - minX) * invSpan;
 
       const idx = r * cols + c;
-      const sample = sampleTerrain(x, z);
+      const sample = sampleTerrainInto(x, z, _chunkSampleScratch);
       const y = sample.height;
       cachedHeights[idx] = y;
 
@@ -232,25 +401,14 @@ export function buildTerrainChunkGeometry(
       uvs[idx * 2] = u;
       uvs[idx * 2 + 1] = v;
 
-      // Analytical seamless normal across chunk edges
-      const hL = getTerrainHeight(x - normEps, z);
-      const hR = getTerrainHeight(x + normEps, z);
-      const hD = getTerrainHeight(x, z - normEps);
-      const hU = getTerrainHeight(x, z + normEps);
-      const nx = hL - hR;
-      const ny = 2 * normEps;
-      const nz = hD - hU;
-      const invN = 1 / Math.hypot(nx, ny, nz);
-      normals[idx * 3] = nx * invN;
-      normals[idx * 3 + 1] = ny * invN;
-      normals[idx * 3 + 2] = nz * invN;
-
       paintTerrainVertexColor(sample, x, y, z, tmpColor);
       colors[idx * 3] = tmpColor.r;
       colors[idx * 3 + 1] = tmpColor.g;
       colors[idx * 3 + 2] = tmpColor.b;
     }
   }
+
+  computeChunkNormalsAndBorder(cx, cz, segsPerChunk, cachedHeights, normals, 0, rows - 1);
 
   chunkHeightCache.set(`${cx}_${cz}_${segsPerChunk}`, cachedHeights);
 
@@ -261,7 +419,7 @@ export function buildTerrainChunkGeometry(
   geometry.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
   geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
   geometry.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
-  geometry.setIndex(new THREE.BufferAttribute(new Uint32Array(indices), 1));
+  geometry.setIndex(new THREE.BufferAttribute(indices, 1));
   geometry.computeBoundingBox();
   geometry.computeBoundingSphere();
   return geometry;
