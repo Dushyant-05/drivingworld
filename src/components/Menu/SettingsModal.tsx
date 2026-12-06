@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { motion } from 'motion/react';
 import {
   ArrowLeft,
@@ -213,13 +213,51 @@ function RangeSlider({
         disabled={disabled}
         value={value}
         onChange={(e) => onChange(parseFloat(e.target.value))}
-        className="flex-1 h-1.5 bg-white/15 appearance-none cursor-pointer accent-amber-500 disabled:opacity-40 disabled:cursor-not-allowed"
+        className="flex-1 h-1.5 bg-white/15 appearance-none cursor-pointer accent-amber-500 text-base touch-none disabled:opacity-40 disabled:cursor-not-allowed"
       />
       <span className="w-12 text-right font-mono text-xs text-slate-200 tabular-nums shrink-0">
         {displayValue}
       </span>
     </div>
   );
+}
+
+function readViewportState() {
+  if (typeof window === 'undefined') {
+    return {
+      width: 1440,
+      height: 900,
+      nativeDpr: 1,
+      fullscreenSupported: false,
+      isFullscreen: false,
+    };
+  }
+  const doc = document as Document & {
+    webkitFullscreenElement?: Element;
+    webkitFullscreenEnabled?: boolean;
+  };
+  const docEl = document.documentElement as HTMLElement & {
+    webkitRequestFullscreen?: () => Promise<void> | void;
+  };
+  const hasMethod =
+    typeof docEl.requestFullscreen === 'function' ||
+    typeof docEl.webkitRequestFullscreen === 'function';
+  const policyEnabled =
+    typeof document.fullscreenEnabled === 'boolean'
+      ? document.fullscreenEnabled
+      : typeof doc.webkitFullscreenEnabled === 'boolean'
+        ? doc.webkitFullscreenEnabled
+        : true;
+  const supported = Boolean(hasMethod && policyEnabled);
+  const active = Boolean(document.fullscreenElement || doc.webkitFullscreenElement);
+
+  return {
+    width: window.innerWidth,
+    height: window.innerHeight,
+    nativeDpr: Number((window.devicePixelRatio || 1).toFixed(2)),
+    fullscreenSupported: supported,
+    isFullscreen: active,
+  };
 }
 
 export default function SettingsModal({
@@ -232,62 +270,36 @@ export default function SettingsModal({
   onClose,
 }: SettingsModalProps) {
   const [activeCategory, setActiveCategory] = useState<SettingsCategory>('display');
-  const [viewportInfo, setViewportInfo] = useState<{
-    width: number;
-    height: number;
-    nativeDpr: number;
-    fullscreenSupported: boolean;
-    isFullscreen: boolean;
-  }>({
-    width: 1440,
-    height: 900,
-    nativeDpr: 1,
-    fullscreenSupported: false,
-    isFullscreen: false,
-  });
+  const backButtonRef = useRef<HTMLButtonElement | null>(null);
+  const [viewportInfo, setViewportInfo] = useState(readViewportState);
 
   const syncViewportState = useCallback(() => {
-    if (typeof window === 'undefined') return;
-    const doc = document as Document & {
-      webkitFullscreenElement?: Element;
-      webkitFullscreenEnabled?: boolean;
-    };
-    const docEl = document.documentElement as HTMLElement & {
-      webkitRequestFullscreen?: () => Promise<void> | void;
-    };
-    const hasMethod =
-      typeof docEl.requestFullscreen === 'function' ||
-      typeof docEl.webkitRequestFullscreen === 'function';
-    const policyEnabled =
-      typeof document.fullscreenEnabled === 'boolean'
-        ? document.fullscreenEnabled
-        : typeof doc.webkitFullscreenEnabled === 'boolean'
-          ? doc.webkitFullscreenEnabled
-          : true;
-    const supported = Boolean(hasMethod && policyEnabled);
-    const active = Boolean(document.fullscreenElement || doc.webkitFullscreenElement);
-
-    setViewportInfo({
-      width: window.innerWidth,
-      height: window.innerHeight,
-      nativeDpr: Number((window.devicePixelRatio || 1).toFixed(2)),
-      fullscreenSupported: supported,
-      isFullscreen: active,
-    });
+    setViewportInfo(readViewportState());
   }, []);
 
   useEffect(() => {
-    const rafId = window.requestAnimationFrame(syncViewportState);
     window.addEventListener('resize', syncViewportState);
     document.addEventListener('fullscreenchange', syncViewportState);
     document.addEventListener('webkitfullscreenchange', syncViewportState);
     return () => {
-      window.cancelAnimationFrame(rafId);
       window.removeEventListener('resize', syncViewportState);
       document.removeEventListener('fullscreenchange', syncViewportState);
       document.removeEventListener('webkitfullscreenchange', syncViewportState);
     };
   }, [syncViewportState]);
+
+  useEffect(() => {
+    const previousFocus =
+      typeof document !== 'undefined' && document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
+    backButtonRef.current?.focus({ preventScroll: true });
+    return () => {
+      if (previousFocus && previousFocus.isConnected) {
+        previousFocus.focus({ preventScroll: true });
+      }
+    };
+  }, []);
 
   const handleToggleFullscreen = async () => {
     const doc = document as Document & {
@@ -333,11 +345,10 @@ export default function SettingsModal({
       role="dialog"
       aria-modal="true"
       aria-labelledby="settings-heading"
-      initial={{ opacity: 0, y: 8 }}
-      animate={{ opacity: 1, y: 0 }}
-      exit={{ opacity: 0, y: 6 }}
-      transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
-      className="fixed inset-0 z-40 w-screen h-dvh overflow-hidden flex flex-col bg-[#080A0F]/92 backdrop-blur-xl text-slate-100 select-none"
+      initial={{ opacity: 0.01 }}
+      animate={{ opacity: 1 }}
+      transition={{ duration: 0.14, ease: 'easeOut' }}
+      className="fixed inset-0 z-40 w-full h-dvh overflow-hidden flex flex-col bg-[#080A0F]/[0.98] text-slate-100 select-none touch-manipulation"
       style={{
         paddingTop: 'env(safe-area-inset-top)',
         paddingBottom: 'env(safe-area-inset-bottom)',
@@ -346,12 +357,13 @@ export default function SettingsModal({
       }}
     >
       {/* Top Bar */}
-      <header className="shrink-0 flex items-center justify-between gap-4 px-5 sm:px-8 lg:px-12 h-16 sm:h-20 border-b border-white/[0.08] bg-[#080A0F]/60">
+      <header className="shrink-0 flex items-center justify-between gap-4 px-5 sm:px-8 lg:px-12 h-16 sm:h-20 border-b border-white/[0.08] bg-[#080A0F]">
         <div className="flex items-center gap-4 sm:gap-6 min-w-0">
           <button
+            ref={backButtonRef}
             type="button"
             onClick={onClose}
-            className="min-h-[44px] px-3 sm:px-4 -ml-2 inline-flex items-center gap-2.5 text-xs sm:text-sm font-medium tracking-wider text-slate-200 hover:text-amber-400 hover:bg-white/[0.04] transition-colors cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
+            className="min-h-[44px] px-3 sm:px-4 -ml-2 inline-flex items-center gap-2.5 text-xs sm:text-sm font-medium tracking-wider text-slate-200 hover:text-amber-400 hover:bg-white/[0.04] transition-colors cursor-pointer touch-manipulation whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
           >
             <ArrowLeft className="w-4 h-4" />
             <span>Back</span>

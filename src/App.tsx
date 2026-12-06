@@ -13,11 +13,11 @@ import type {
   VehicleTelemetry,
 } from '@/src/types/game';
 import MainMenu from './components/Menu/MainMenu';
+import SettingsModal from './components/Menu/SettingsModal';
+import AboutModal from './components/Menu/AboutModal';
 
 const GameCanvas = dynamic(() => import('./components/GameCanvas'), { ssr: false });
 const DrivingHUD = dynamic(() => import('./components/HUD/DrivingHUD'), { ssr: false });
-const SettingsModal = dynamic(() => import('./components/Menu/SettingsModal'), { ssr: false });
-const AboutModal = dynamic(() => import('./components/Menu/AboutModal'), { ssr: false });
 
 const INITIAL_TELEMETRY: VehicleTelemetry = {
   speedKmh: 0,
@@ -125,6 +125,7 @@ export default function App() {
   const showPortraitOverlay = gameMode === 'playing' && isTouchDevice && isPortrait;
 
   const [settings, setSettings] = useState<GameSettings>(DEFAULT_SETTINGS);
+  const [committedSettings, setCommittedSettings] = useState<GameSettings>(DEFAULT_SETTINGS);
 
   const [audioSystem] = useState(() => new EngineAudioSystem());
 
@@ -184,14 +185,40 @@ export default function App() {
 
   const handleToggleMenu = useCallback(() => {
     if (activeModal !== 'none') {
+      if (activeModal === 'settings') {
+        setCommittedSettings(settings);
+      }
       setActiveModal('none');
       return;
     }
     setGameMode((prev) => (prev === 'playing' ? 'menu' : 'playing'));
-  }, [activeModal]);
+  }, [activeModal, settings]);
 
   const handleToggleHud = useCallback(() => {
     setHudHidden((prev) => !prev);
+  }, []);
+
+  const handleOpenSettings = useCallback(() => {
+    setActiveModal('settings');
+  }, []);
+
+  const handleOpenAbout = useCallback(() => {
+    setActiveModal('about');
+  }, []);
+
+  const handleCloseModal = useCallback(() => {
+    if (activeModal === 'settings') {
+      setCommittedSettings(settings);
+    }
+    setActiveModal('none');
+  }, [activeModal, settings]);
+
+  const handleResetDefaults = useCallback(() => {
+    setSettings(DEFAULT_SETTINGS);
+  }, []);
+
+  const handleOpenMenu = useCallback(() => {
+    setGameMode('menu');
   }, []);
 
   const handlePhysicsReady = useCallback(() => {
@@ -265,39 +292,47 @@ export default function App() {
       settings.engineVolume,
       settings.environmentVolume,
     );
+    setCommittedSettings(settings);
     setActiveModal('none');
     setGameMode('playing');
   }, [
     audioSystem,
     isTouchDevice,
-    settings.audioEnabled,
-    settings.audioVolume,
-    settings.engineVolume,
-    settings.environmentVolume,
+    settings,
   ]);
 
+  const isModalOpen = activeModal !== 'none';
+
   useEffect(() => {
-    if (typeof document === 'undefined') return;
+    if (typeof document === 'undefined' || typeof window === 'undefined') return;
     const html = document.documentElement;
     const body = document.body;
-    if (gameMode === 'playing') {
+    const shouldLock = gameMode === 'playing' || isModalOpen;
+
+    if (shouldLock) {
+      const scrollbarWidth = Math.max(0, window.innerWidth - html.clientWidth);
       html.style.overflow = 'hidden';
       body.style.overflow = 'hidden';
       html.style.touchAction = 'none';
       body.style.touchAction = 'none';
+      body.style.paddingRight =
+        gameMode === 'menu' && scrollbarWidth > 0 ? `${scrollbarWidth}px` : '';
     } else {
       html.style.overflow = '';
       body.style.overflow = '';
       html.style.touchAction = '';
       body.style.touchAction = '';
+      body.style.paddingRight = '';
     }
+
     return () => {
       html.style.overflow = '';
       body.style.overflow = '';
       html.style.touchAction = '';
       body.style.touchAction = '';
+      body.style.paddingRight = '';
     };
-  }, [gameMode]);
+  }, [gameMode, isModalOpen]);
 
   const controlsEnabled =
     gameMode === 'playing' && activeModal === 'none' && !showPortraitOverlay;
@@ -317,59 +352,66 @@ export default function App() {
       className={
         gameMode === 'playing'
           ? 'fixed inset-0 z-40 w-full h-full overflow-hidden bg-[#090C12] select-none touch-none'
-          : 'relative w-full h-screen min-h-dvh overflow-hidden bg-[#090C12] select-none touch-pan-y'
+          : 'relative w-full h-dvh min-h-dvh overflow-hidden bg-[#090C12] select-none touch-pan-y'
       }
     >
-      <GameCanvas
-        gameMode={gameMode}
-        cameraMode={cameraMode}
-        settings={settings}
-        getControlInputs={getControlInputs}
-        liveTelemetryRef={liveTelemetryRef}
-        onHudTick={setTelemetry}
-        resetSignal={resetSignal}
-        audioSystem={audioSystem}
-        onReady={handlePhysicsReady}
-        onStageChange={setLoadingStage}
-      />
-
-      {gameMode === 'menu' && (
-        <MainMenu
-          physicsReady={physicsReady}
-          loadingStage={loadingStage}
-          isTouchDevice={isTouchDevice}
-          onStartDriving={handleStartDriving}
-          onOpenSettings={() => setActiveModal('settings')}
-          onOpenAbout={() => setActiveModal('about')}
-        />
-      )}
-
-      {gameMode === 'playing' && (
-        <DrivingHUD
-          telemetry={telemetry}
-          liveTelemetryRef={liveTelemetryRef}
+      <div
+        className="contents"
+        inert={isModalOpen}
+        aria-hidden={isModalOpen}
+      >
+        <GameCanvas
+          gameMode={gameMode}
           cameraMode={cameraMode}
-          speedUnit={settings.speedUnit}
-          hudHidden={hudHidden}
-          isTouchDevice={isTouchDevice}
-          touchControlScale={settings.touchControlScale}
-          touchControlOpacity={settings.touchControlOpacity}
-          controlsDisabled={!controlsEnabled}
-          onTouchControlChange={setTouchControl}
-          onTouchSteerChange={setTouchSteer}
-          onToggleCamera={handleToggleCamera}
-          onResetVehicle={handleResetVehicle}
-          onOpenMenu={() => setGameMode('menu')}
-          onToggleHud={handleToggleHud}
+          settings={committedSettings}
+          paused={isModalOpen}
+          getControlInputs={getControlInputs}
+          liveTelemetryRef={liveTelemetryRef}
+          onHudTick={setTelemetry}
+          resetSignal={resetSignal}
+          audioSystem={audioSystem}
+          onReady={handlePhysicsReady}
+          onStageChange={setLoadingStage}
         />
-      )}
 
-      {showPortraitOverlay && (
+        {gameMode === 'menu' && (
+          <MainMenu
+            physicsReady={physicsReady}
+            loadingStage={loadingStage}
+            isTouchDevice={isTouchDevice}
+            onStartDriving={handleStartDriving}
+            onOpenSettings={handleOpenSettings}
+            onOpenAbout={handleOpenAbout}
+          />
+        )}
+
+        {gameMode === 'playing' && (
+          <DrivingHUD
+            telemetry={telemetry}
+            liveTelemetryRef={liveTelemetryRef}
+            cameraMode={cameraMode}
+            speedUnit={settings.speedUnit}
+            hudHidden={hudHidden}
+            isTouchDevice={isTouchDevice}
+            touchControlScale={settings.touchControlScale}
+            touchControlOpacity={settings.touchControlOpacity}
+            controlsDisabled={!controlsEnabled}
+            onTouchControlChange={setTouchControl}
+            onTouchSteerChange={setTouchSteer}
+            onToggleCamera={handleToggleCamera}
+            onResetVehicle={handleResetVehicle}
+            onOpenMenu={handleOpenMenu}
+            onToggleHud={handleToggleHud}
+          />
+        )}
+      </div>
+
+      {showPortraitOverlay && !isModalOpen && (
         <div
           role="dialog"
           aria-modal="true"
           aria-label="Rotate device to landscape"
-          className="fixed inset-0 z-50 flex flex-col items-center justify-center p-6 bg-[#090C12]/92 backdrop-blur-md text-center text-slate-100 select-none"
+          className="fixed inset-0 z-50 flex flex-col items-center justify-center p-6 bg-[#090C12]/96 text-center text-slate-100 select-none touch-manipulation"
         >
           <div className="relative flex items-center justify-center w-20 h-20 rounded-2xl bg-slate-900/90 border border-amber-400/35 shadow-[0_0_32px_rgba(245,158,11,0.2)] mb-5">
             <Smartphone className="w-9 h-9 text-amber-400 -rotate-90" />
@@ -384,8 +426,8 @@ export default function App() {
           </p>
           <button
             type="button"
-            onClick={() => setGameMode('menu')}
-            className="mt-6 px-5 py-2.5 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-xs font-semibold tracking-wider text-slate-200 uppercase transition-colors cursor-pointer"
+            onClick={handleOpenMenu}
+            className="mt-6 px-5 py-2.5 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-xs font-semibold tracking-wider text-slate-200 uppercase transition-colors cursor-pointer touch-manipulation"
           >
             Back to Menu
           </button>
@@ -400,8 +442,8 @@ export default function App() {
           isTouchDevice={isTouchDevice}
           onChange={setSettings}
           onCameraModeChange={setCameraMode}
-          onResetDefaults={() => setSettings(DEFAULT_SETTINGS)}
-          onClose={() => setActiveModal('none')}
+          onResetDefaults={handleResetDefaults}
+          onClose={handleCloseModal}
         />
       )}
 
@@ -409,7 +451,7 @@ export default function App() {
         <AboutModal
           key="about-screen"
           isTouchDevice={isTouchDevice}
-          onClose={() => setActiveModal('none')}
+          onClose={handleCloseModal}
         />
       )}
     </section>

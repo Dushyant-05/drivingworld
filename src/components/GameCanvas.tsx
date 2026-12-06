@@ -32,6 +32,7 @@ import CameraRig from './Camera/CameraRig';
 
 interface PhysicsLoopProps {
   gameMode: GameMode;
+  paused: boolean;
   isMobile: boolean;
   settings: GameSettings;
   getControlInputs: () => ControlInputs;
@@ -66,6 +67,7 @@ const MENU_CONTROL_INPUTS: ControlInputs = {
 
 function PhysicsSimulation({
   gameMode,
+  paused,
   isMobile,
   settings,
   getControlInputs,
@@ -162,7 +164,23 @@ function PhysicsSimulation({
     }
   }, [resetSignal, onHudTick, telemetryRef, liveTelemetryRef, physicsEnvRef]);
 
+  useEffect(() => {
+    if (!paused) return;
+    const tel = telemetryRef.current;
+    audioSystem.update(
+      tel?.rpm ?? 800,
+      0,
+      0,
+      0,
+      false,
+      false,
+      tel?.regionName ?? 'Assam Countryside',
+      999,
+    );
+  }, [paused, audioSystem, telemetryRef]);
+
   useFrame((_, rawDelta) => {
+    if (paused) return;
     const ctrl = controllerRef.current;
     if (!ctrl) return;
 
@@ -232,24 +250,36 @@ function PhysicsSimulation({
   return null;
 }
 
-function ViewportResizeSync() {
-  const { camera, setSize, invalidate } = useThree();
+function ViewportResizeSync({ paused }: { paused: boolean }) {
+  const { gl, setSize, invalidate, size } = useThree();
+  const sizeRef = useRef(size);
+  const pausedRef = useRef(paused);
+
+  useEffect(() => {
+    sizeRef.current = size;
+  }, [size]);
+
+  useEffect(() => {
+    pausedRef.current = paused;
+  }, [paused]);
 
   useEffect(() => {
     let timer1 = 0;
     let timer2 = 0;
 
     const syncSize = () => {
-      const w = window.innerWidth;
-      const h = window.innerHeight;
-      if (w > 0 && h > 0) {
+      const parent = gl.domElement.parentElement;
+      const rect = parent ? parent.getBoundingClientRect() : null;
+      const w = Math.round(rect && rect.width > 0 ? rect.width : window.innerWidth);
+      const h = Math.round(rect && rect.height > 0 ? rect.height : window.innerHeight);
+      if (w <= 0 || h <= 0) return;
+
+      const cur = sizeRef.current;
+      if (cur.width !== w || cur.height !== h) {
         setSize(w, h);
-        if ('aspect' in camera) {
-          const persp = camera as THREE.PerspectiveCamera;
-          persp.aspect = w / h;
-          persp.updateProjectionMatrix();
+        if (!pausedRef.current) {
+          invalidate();
         }
-        invalidate();
       }
     };
 
@@ -261,6 +291,7 @@ function ViewportResizeSync() {
       timer2 = window.setTimeout(syncSize, 320);
     };
 
+    syncSize();
     window.addEventListener('resize', handleDelayedSync);
     window.addEventListener('orientationchange', handleDelayedSync);
     document.addEventListener('fullscreenchange', handleDelayedSync);
@@ -276,7 +307,7 @@ function ViewportResizeSync() {
       document.removeEventListener('webkitfullscreenchange', handleDelayedSync);
       document.removeEventListener('mozfullscreenchange', handleDelayedSync);
     };
-  }, [camera, setSize, invalidate]);
+  }, [gl, setSize, invalidate]);
 
   return null;
 }
@@ -284,18 +315,24 @@ function ViewportResizeSync() {
 function RenderConfigSync({
   targetDpr,
   frameRateLimit,
+  paused,
 }: {
   targetDpr: number;
   frameRateLimit: FrameRateLimit;
+  paused: boolean;
 }) {
   const { setDpr, invalidate } = useThree();
 
   useEffect(() => {
     setDpr(targetDpr);
-    invalidate();
-  }, [setDpr, invalidate, targetDpr]);
+    if (!paused) {
+      invalidate();
+    }
+  }, [setDpr, invalidate, targetDpr, paused]);
 
   useEffect(() => {
+    if (paused) return;
+
     if (frameRateLimit === 'native') {
       invalidate();
       return;
@@ -315,7 +352,7 @@ function RenderConfigSync({
 
     rafId = window.requestAnimationFrame(tick);
     return () => window.cancelAnimationFrame(rafId);
-  }, [frameRateLimit, invalidate]);
+  }, [frameRateLimit, invalidate, paused]);
 
   return null;
 }
@@ -324,6 +361,7 @@ interface GameCanvasProps {
   gameMode: GameMode;
   cameraMode: CameraMode;
   settings: GameSettings;
+  paused?: boolean;
   getControlInputs: () => ControlInputs;
   liveTelemetryRef?: React.MutableRefObject<VehicleTelemetry | null>;
   onHudTick: (tel: VehicleTelemetry) => void;
@@ -337,6 +375,7 @@ const GameCanvas = memo(function GameCanvas({
   gameMode,
   cameraMode,
   settings,
+  paused = false,
   getControlInputs,
   liveTelemetryRef,
   onHudTick,
@@ -444,10 +483,13 @@ const GameCanvas = memo(function GameCanvas({
           : settings.graphicsQuality === 'high'
             ? renderProfile.dpr[1]
             : Math.min(renderProfile.dpr[1], 1.4);
-  const effectiveMaxDpr = Math.max(
+  const rawMaxDpr = Math.max(
     0.5,
     Math.min(2.5, Number((baseMaxDpr * settings.resolutionScale).toFixed(2))),
   );
+  const effectiveMaxDpr = renderProfile.isSoftwareGl
+    ? Math.min(1, rawMaxDpr)
+    : rawMaxDpr;
   const dpr: [number, number] = [Math.min(1, effectiveMaxDpr), effectiveMaxDpr];
 
   return (
@@ -466,8 +508,8 @@ const GameCanvas = memo(function GameCanvas({
       )}
 
       <Canvas
-        frameloop={settings.frameRateLimit === 'native' ? 'always' : 'demand'}
-        shadows={shadowsEnabled}
+        frameloop={paused ? 'demand' : settings.frameRateLimit === 'native' ? 'always' : 'demand'}
+        shadows={renderProfile.shadowsEnabled}
         dpr={dpr}
         camera={{ fov: 50, near: 0.15, far: 3800, position: [6, 15, 7] }}
         gl={{
@@ -503,6 +545,7 @@ const GameCanvas = memo(function GameCanvas({
           shadowMapSize={shadowMapSize}
           graphicsQuality={settings.graphicsQuality}
           isMobile={isMobile}
+          isSoftwareGl={renderProfile.isSoftwareGl}
         />
 
         <TerrainMesh
@@ -567,14 +610,16 @@ const GameCanvas = memo(function GameCanvas({
           sensitivity={settings.cameraSensitivity}
         />
 
-        <ViewportResizeSync />
+        <ViewportResizeSync paused={paused} />
         <RenderConfigSync
           targetDpr={effectiveMaxDpr}
           frameRateLimit={settings.frameRateLimit}
+          paused={paused}
         />
 
         <PhysicsSimulation
           gameMode={gameMode}
+          paused={paused}
           isMobile={isMobile}
           settings={settings}
           getControlInputs={getControlInputs}

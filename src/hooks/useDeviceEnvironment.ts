@@ -53,9 +53,12 @@ export function useDeviceEnvironment(): DeviceEnvironment {
       }
     };
 
+    let delayTimer = 0;
+
     const handleDelayedSync = () => {
       sync();
-      window.setTimeout(sync, 100);
+      window.clearTimeout(delayTimer);
+      delayTimer = window.setTimeout(sync, 100);
     };
 
     const pointerMedia = window.matchMedia('(pointer: coarse)');
@@ -71,6 +74,7 @@ export function useDeviceEnvironment(): DeviceEnvironment {
 
     return () => {
       window.cancelAnimationFrame(rafId);
+      window.clearTimeout(delayTimer);
       window.removeEventListener('resize', sync);
       window.removeEventListener('orientationchange', handleDelayedSync);
       document.removeEventListener('fullscreenchange', handleDelayedSync);

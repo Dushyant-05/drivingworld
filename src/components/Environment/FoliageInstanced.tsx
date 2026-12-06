@@ -2713,17 +2713,20 @@ export default function FoliageInstanced({
     [runLodTask],
   );
 
-  // Initial sync & rock population on mount or graphics quality change
   useEffect(() => {
     populateStaticRocks(worldProps.rocks, rockRef.current);
     populateStaticRocks(worldProps.rockOutcrops, rockOutcropRef.current);
     populateStaticRocks(worldProps.smallStones, smallStoneRef.current);
+  }, [worldProps]);
+
+  // Initial sync on mount or graphics quality change
+  useEffect(() => {
     const tel = telemetryRef.current;
     const px = tel ? tel.position[0] : 0;
     const pz = tel ? tel.position[2] : 0;
     lastSyncPosRef.current = { x: px, z: pz, quality: graphicsQuality, isMobile };
     syncCoreMountLOD(px, pz, graphicsQuality, isMobile);
-  }, [graphicsQuality, isMobile, syncCoreMountLOD, telemetryRef, worldProps]);
+  }, [graphicsQuality, isMobile, syncCoreMountLOD, telemetryRef]);
 
   useFrame((_, delta) => {
     if (graphicsQuality !== 'low' && windUniformRef.current) {

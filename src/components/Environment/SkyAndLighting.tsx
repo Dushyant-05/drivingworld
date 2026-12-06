@@ -18,6 +18,7 @@ interface SkyAndLightingProps {
   shadowMapSize: number;
   graphicsQuality: GraphicsQuality;
   isMobile?: boolean;
+  isSoftwareGl?: boolean;
 }
 
 const _sunRight = new THREE.Vector3().crossVectors(new THREE.Vector3(0, 1, 0), SUN_DIR).normalize();
@@ -162,6 +163,7 @@ export default function SkyAndLighting({
   shadowMapSize,
   graphicsQuality,
   isMobile = false,
+  isSoftwareGl = false,
 }: SkyAndLightingProps) {
   const shadowFrustumHalf = isMobile
     ? SHADOW_FRUSTUM_HALF_MOBILE
@@ -274,17 +276,7 @@ export default function SkyAndLighting({
 
       {/* Balanced Late-Afternoon Sky & Sun IBL Reflection Dome */}
       <Environment
-        resolution={
-          isMobile
-            ? graphicsQuality === 'low' || graphicsQuality === 'medium'
-              ? 64
-              : 128
-            : graphicsQuality === 'low'
-              ? 128
-              : graphicsQuality === 'ultra'
-                ? 512
-                : 256
-        }
+        resolution={isSoftwareGl ? 64 : isMobile ? 128 : 256}
         frames={1}
         environmentIntensity={0.90}
       >

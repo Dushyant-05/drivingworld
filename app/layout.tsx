@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from 'next';
 import { Chakra_Petch, JetBrains_Mono, Plus_Jakarta_Sans } from 'next/font/google';
+import { Analytics } from '@vercel/analytics/next';
 import './globals.css';
 
 const chakraPetch = Chakra_Petch({
@@ -97,6 +98,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         suppressHydrationWarning
       >
         {children}
+        <Analytics />
       </body>
     </html>
   );

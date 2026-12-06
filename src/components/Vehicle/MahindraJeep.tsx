@@ -407,7 +407,7 @@ export default function MahindraJeep({
   const paintMat = useMemo(
     () =>
       new THREE.MeshPhysicalMaterial({
-        color: paintColor,
+        color: '#efe8d8',
         metalness: 0.10,
         roughness: 0.30,
         roughnessMap: assets.paintTex.roughnessMap,
@@ -417,8 +417,12 @@ export default function MahindraJeep({
         clearcoatRoughness: 0.11,
         envMapIntensity: 1.25,
       }),
-    [paintColor, isMobile, assets],
+    [isMobile, assets],
   );
+
+  useEffect(() => {
+    paintMat.color.set(paintColor);
+  }, [paintMat, paintColor]);
 
   useEffect(() => {
     const spot = headlightSpotRef.current;
