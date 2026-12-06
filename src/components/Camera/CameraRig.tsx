@@ -4,7 +4,7 @@ import { useRef } from 'react';
 import * as THREE from 'three';
 import { useFrame } from '@react-three/fiber';
 import { getTerrainHeight } from '@/src/world/terrainMath';
-import { roadSpline } from '@/src/world/roadSpline';
+import { createRoadQueryResult, roadSpline } from '@/src/world/roadSpline';
 import type { CameraMode, GameMode, VehicleTelemetry } from '@/src/types/game';
 
 interface CameraRigProps {
@@ -29,6 +29,7 @@ const _driverForward = new THREE.Vector3();
 const _driverRight = new THREE.Vector3();
 const _driverUp = new THREE.Vector3();
 const _worldUp = new THREE.Vector3(0, 1, 0);
+const _roadQueryScratch = createRoadQueryResult();
 
 const EQ_SUSP_OFFSET = -0.135;
 
@@ -124,7 +125,7 @@ export default function CameraRig({
 
       const terrainFloor = Math.max(
         getTerrainHeight(_desiredPos.x, _desiredPos.z),
-        roadSpline.queryXZ(_desiredPos.x, _desiredPos.z).roadY,
+        roadSpline.queryXZInto(_desiredPos.x, _desiredPos.z, _roadQueryScratch).roadY,
       );
       _desiredPos.y = Math.max(_desiredPos.y, terrainFloor + 0.9);
 
@@ -335,7 +336,7 @@ export default function CameraRig({
     // Anti-clipping terrain clamp
     const groundAtCam = Math.max(
       getTerrainHeight(_desiredPos.x, _desiredPos.z),
-      roadSpline.queryXZ(_desiredPos.x, _desiredPos.z).roadY,
+      roadSpline.queryXZInto(_desiredPos.x, _desiredPos.z, _roadQueryScratch).roadY,
     );
     if (_desiredPos.y < groundAtCam + 0.95) {
       _desiredPos.y = groundAtCam + 0.95;

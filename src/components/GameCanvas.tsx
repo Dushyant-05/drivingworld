@@ -195,34 +195,25 @@ function PhysicsSimulation({
     if (gameMode !== 'playing') return;
 
     hudTimerRef.current += rawDelta;
-    if (hudTimerRef.current >= 0.05) {
-      hudTimerRef.current = 0;
-      const t = ctrl.telemetry;
-      const prev = lastHudSnapshotRef.current;
-      const changed =
-        !prev ||
-        prev.speedKmh !== t.speedKmh ||
-        prev.gearMode !== t.gearMode ||
-        prev.gear !== t.gear ||
-        prev.isBraking !== t.isBraking ||
-        prev.isReversing !== t.isReversing ||
-        prev.handbrake !== t.handbrake ||
-        prev.regionName !== t.regionName ||
-        Math.abs(prev.rpm - t.rpm) >= 20;
+    const t = ctrl.telemetry;
+    const prev = lastHudSnapshotRef.current;
+    const regionChanged = !prev || prev.regionName !== t.regionName;
+    const reversingChanged = !prev || prev.isReversing !== t.isReversing;
+    const heartbeat = hudTimerRef.current >= 2.0;
 
-      if (changed) {
-        lastHudSnapshotRef.current = {
-          speedKmh: t.speedKmh,
-          rpm: t.rpm,
-          gearMode: t.gearMode,
-          gear: t.gear,
-          isBraking: t.isBraking,
-          isReversing: t.isReversing,
-          handbrake: t.handbrake,
-          regionName: t.regionName,
-        };
-        onHudTick({ ...t });
-      }
+    if (regionChanged || reversingChanged || heartbeat) {
+      hudTimerRef.current = 0;
+      lastHudSnapshotRef.current = {
+        speedKmh: t.speedKmh,
+        rpm: t.rpm,
+        gearMode: t.gearMode,
+        gear: t.gear,
+        isBraking: t.isBraking,
+        isReversing: t.isReversing,
+        handbrake: t.handbrake,
+        regionName: t.regionName,
+      };
+      onHudTick({ ...t });
     }
   }, -2);
 

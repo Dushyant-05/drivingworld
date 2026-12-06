@@ -150,6 +150,7 @@ export class RapierSportsCarController {
   private prevLateralSpeed = 0;
   private smoothedLongG = 0;
   private smoothedLatG = 0;
+  private smoothedSpeedKmh = 0;
   private impactIntensity = 0;
   private accumulator = 0;
   private regionNameCache = 'Assam Countryside';
@@ -385,6 +386,7 @@ export class RapierSportsCarController {
     this.prevLateralSpeed = 0;
     this.smoothedLongG = 0;
     this.smoothedLatG = 0;
+    this.smoothedSpeedKmh = 0;
     this.impactIntensity = 0;
     this.accumulator = 0;
     this.collisionCooldown = 0;
@@ -482,6 +484,11 @@ export class RapierSportsCarController {
         alpha,
       );
     }
+
+    const liveVel = this.chassisBody.linvel();
+    this.telemetry.velocity[0] = liveVel.x;
+    this.telemetry.velocity[1] = liveVel.y;
+    this.telemetry.velocity[2] = liveVel.z;
   }
 
   private stepPhysics(dt: number, inputs: ControlInputs) {
@@ -504,11 +511,11 @@ export class RapierSportsCarController {
     const lateralSpeed =
       linVel.x * _right.x + linVel.y * _right.y + linVel.z * _right.z;
     const horizSpeedSq = linVel.x * linVel.x + linVel.z * linVel.z;
-    const speedMs = Math.sqrt(
-      linVel.x * linVel.x + linVel.y * linVel.y + linVel.z * linVel.z,
-    );
     const horizSpeed = Math.sqrt(horizSpeedSq);
-    const speedKmh = horizSpeed * 3.6;
+    // True 3D world-space velocity magnitude (preserves true travel speed on Assam's hill climbs/descents)
+    const speedMs = Math.hypot(linVel.x, linVel.y, linVel.z);
+    const trueSpeedKmh = speedMs * 3.6;
+    const speedKmh = trueSpeedKmh;
 
     const rawLongG = THREE.MathUtils.clamp(
       (forwardSpeed - this.prevForwardSpeed) / (dt * 9.81),
@@ -572,7 +579,7 @@ export class RapierSportsCarController {
     );
 
     // 2. Automatic Gearbox State Machine (P / R / N / D)
-    const isStopped = horizSpeed < 0.40 && Math.abs(forwardSpeed) < 0.40;
+    const isStopped = speedMs < 0.16 && Math.abs(forwardSpeed) < 0.18;
     const noPedals = inputs.throttle < 0.05 && inputs.brake < 0.05;
 
     if (inputs.throttle > 0.05) {
@@ -725,7 +732,7 @@ export class RapierSportsCarController {
         } else if (this.currentRpm < downshiftRpm && this.currentGear > 1) {
           this.currentGear--;
           this.shiftCooldown = 0.34;
-          this.currentRpm = Math.min(REDLINE_RPM - 250, this.currentRpm + 380);
+          this.shiftBlendTimer = 0.20;
         }
       }
     }
@@ -1238,7 +1245,16 @@ export class RapierSportsCarController {
     this.driftFactor = THREE.MathUtils.damp(this.driftFactor, maxSlip, 7.5, dt);
 
     // 9. Update Telemetry Snapshot
-    const displaySpeedKmh = speedKmh < 0.6 ? 0 : Math.round(speedKmh);
+    if (speedMs < 0.08 || (isStopped && noPedals)) {
+      this.smoothedSpeedKmh = THREE.MathUtils.damp(this.smoothedSpeedKmh, 0, 20.0, dt);
+      if (this.smoothedSpeedKmh < 0.15) {
+        this.smoothedSpeedKmh = 0;
+      }
+    } else {
+      this.smoothedSpeedKmh = THREE.MathUtils.damp(this.smoothedSpeedKmh, trueSpeedKmh, 20.0, dt);
+    }
+
+    const displaySpeedKmh = this.smoothedSpeedKmh < 0.25 ? 0 : Math.round(this.smoothedSpeedKmh);
     this.telemetry.speedKmh = displaySpeedKmh;
     this.telemetry.speedMph = Math.round(displaySpeedKmh * 0.621371);
     this.telemetry.rpm = Math.round(this.currentRpm);
@@ -1254,7 +1270,7 @@ export class RapierSportsCarController {
     this.telemetry.handbrake = inputs.handbrake;
     this.telemetry.steering = this.smoothSteerInput;
     this.telemetry.steerAngle = this.steerAngle;
-    this.telemetry.isReversing = this.gearMode === 'R';
+    this.telemetry.isReversing = this.gearMode === 'R' || (forwardSpeed < -0.35 && speedMs > 0.25);
     this.telemetry.isBraking = isBrakingFlag;
     this.telemetry.driftFactor = this.driftFactor;
     this.telemetry.regionName = this.regionNameCache;

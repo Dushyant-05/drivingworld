@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Camera, Eye, EyeOff, MapPin, RotateCcw, SlidersHorizontal } from 'lucide-react';
 import { roadSpline } from '@/src/world/roadSpline';
 import type { TouchControlAction } from '@/src/hooks/useControls';
@@ -43,6 +43,7 @@ function MinimapCanvas({
   compact?: boolean;
 }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const regionLabelRef = useRef<HTMLSpanElement | null>(null);
   const mapData = useMemo(() => roadSpline.getMapData(), []);
 
   useEffect(() => {
@@ -127,6 +128,10 @@ function MinimapCanvas({
       const qz = tel?.quaternion[2] ?? 0;
       const qw = tel?.quaternion[3] ?? 1;
 
+      if (tel?.regionName && regionLabelRef.current && regionLabelRef.current.textContent !== tel.regionName) {
+        regionLabelRef.current.textContent = tel.regionName;
+      }
+
       const fx = -2 * (qx * qz + qw * qy);
       const fz = 2 * (qx * qx + qy * qy) - 1;
       const heading = Math.atan2(fx, -fz);
@@ -196,7 +201,218 @@ function MinimapCanvas({
         }`}
       >
         <MapPin className="w-2.5 h-2.5 text-amber-400 shrink-0" />
-        <span className="truncate">{regionName}</span>
+        <span ref={regionLabelRef} className="truncate">{regionName}</span>
+      </div>
+    </div>
+  );
+}
+
+function InstrumentPod({
+  liveTelemetryRef,
+  speedUnit,
+  compact = false,
+}: {
+  liveTelemetryRef: React.MutableRefObject<VehicleTelemetry | null>;
+  speedUnit: SpeedUnit;
+  compact?: boolean;
+}) {
+  const speedValRef = useRef<HTMLSpanElement | null>(null);
+  const gearModeRef = useRef<HTMLSpanElement | null>(null);
+  const gearSubRef = useRef<HTMLSpanElement | null>(null);
+  const rpmBarRef = useRef<HTMLDivElement | null>(null);
+  const rpmTextRef = useRef<HTMLSpanElement | null>(null);
+  const hbBadgeRef = useRef<HTMLSpanElement | null>(null);
+
+  useEffect(() => {
+    let rafId = 0;
+    let lastSpeed = -1;
+    let lastGearMode = '';
+    let lastGearSub = '';
+    let lastRpm = -1;
+    let lastHb = false;
+    let lastRpmTier = '';
+
+    const update = () => {
+      rafId = window.requestAnimationFrame(update);
+      const tel = liveTelemetryRef.current;
+      if (!tel) return;
+
+      // 1. Precise Speedometer Numerical Display
+      const speedVal = speedUnit === 'kmh' ? tel.speedKmh : tel.speedMph;
+      if (speedVal !== lastSpeed && speedValRef.current) {
+        speedValRef.current.textContent = String(speedVal);
+        lastSpeed = speedVal;
+      }
+
+      // 2. Transmission Gear Mode
+      if (tel.gearMode !== lastGearMode && gearModeRef.current) {
+        gearModeRef.current.textContent = tel.gearMode;
+        if (tel.gearMode === 'R') {
+          gearModeRef.current.className = `font-[family-name:var(--font-display)] ${
+            compact ? 'text-xl sm:text-2xl md:text-3xl' : 'text-3xl'
+          } font-bold leading-none tabular-nums drop-shadow-sm text-sky-400`;
+        } else if (tel.gearMode === 'P' || tel.gearMode === 'N') {
+          gearModeRef.current.className = `font-[family-name:var(--font-display)] ${
+            compact ? 'text-xl sm:text-2xl md:text-3xl' : 'text-3xl'
+          } font-bold leading-none tabular-nums drop-shadow-sm text-slate-100`;
+        } else {
+          gearModeRef.current.className = `font-[family-name:var(--font-display)] ${
+            compact ? 'text-xl sm:text-2xl md:text-3xl' : 'text-3xl'
+          } font-bold leading-none tabular-nums drop-shadow-sm text-amber-400`;
+        }
+        lastGearMode = tel.gearMode;
+      }
+
+      // 3. Gear Sub-Number (1, 2, 3...)
+      const gearSub = tel.gearMode === 'D' && tel.gear > 0 ? String(tel.gear) : '';
+      if (gearSub !== lastGearSub && gearSubRef.current) {
+        gearSubRef.current.textContent = gearSub;
+        lastGearSub = gearSub;
+      }
+
+      // 4. Smooth RPM Progress Bar & Color Tier
+      const rpmRatio = Math.max(0, Math.min(1, tel.rpm / (tel.maxRpm || 5200)));
+      if (rpmBarRef.current) {
+        rpmBarRef.current.style.width = `${(rpmRatio * 100).toFixed(1)}%`;
+        const tier = rpmRatio > 0.85 ? 'red' : rpmRatio > 0.7 ? 'amber' : 'white';
+        if (tier !== lastRpmTier) {
+          if (tier === 'red') {
+            rpmBarRef.current.className =
+              'h-full rounded-full bg-red-500 shadow-[0_0_8px_rgba(239,68,68,0.6)]';
+          } else if (tier === 'amber') {
+            rpmBarRef.current.className =
+              'h-full rounded-full bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.6)]';
+          } else {
+            rpmBarRef.current.className = 'h-full rounded-full bg-white';
+          }
+          lastRpmTier = tier;
+        }
+      }
+
+      // 5. Numerical RPM Text
+      if (Math.abs(tel.rpm - lastRpm) >= 4 && rpmTextRef.current) {
+        rpmTextRef.current.textContent = compact ? String(tel.rpm) : `${tel.rpm} RPM`;
+        lastRpm = tel.rpm;
+      }
+
+      // 6. Handbrake Badge
+      if (tel.handbrake !== lastHb && hbBadgeRef.current) {
+        hbBadgeRef.current.style.display = tel.handbrake ? 'inline' : 'none';
+        lastHb = tel.handbrake;
+      }
+    };
+
+    rafId = window.requestAnimationFrame(update);
+    return () => window.cancelAnimationFrame(rafId);
+  }, [liveTelemetryRef, speedUnit, compact]);
+
+  if (compact) {
+    return (
+      <div className="pointer-events-auto flex items-center gap-2.5 sm:gap-3.5 px-3 py-1.5 sm:px-4 sm:py-2 rounded-2xl bg-slate-950/90 border border-white/20 shadow-[0_8px_32px_rgba(0,0,0,0.45)] shrink-0">
+        <div className="flex items-baseline gap-1">
+          <span
+            ref={speedValRef}
+            className="font-[family-name:var(--font-display)] text-2xl sm:text-4xl md:text-5xl font-bold leading-none tracking-tight text-white tabular-nums drop-shadow-md"
+          >
+            0
+          </span>
+          <span className="text-[9px] sm:text-[10px] font-bold tracking-widest text-amber-300/90">
+            {speedUnit === 'kmh' ? 'KM/H' : 'MPH'}
+          </span>
+        </div>
+
+        <div className="w-px h-6 sm:h-7 bg-white/20" />
+
+        <div className="flex flex-col items-center justify-center min-w-[22px] sm:min-w-[28px]">
+          <span
+            ref={gearModeRef}
+            className="font-[family-name:var(--font-display)] text-xl sm:text-2xl md:text-3xl font-bold leading-none tabular-nums drop-shadow-sm text-slate-100"
+          >
+            P
+          </span>
+          <span
+            ref={gearSubRef}
+            className="text-[9px] sm:text-[10px] font-bold text-slate-200 tabular-nums -mt-0.5"
+          />
+        </div>
+
+        <div className="w-px h-6 sm:h-7 bg-white/20" />
+
+        <div className="w-16 sm:w-22 md:w-24 flex flex-col justify-center gap-1">
+          <div className="w-full h-1.5 sm:h-2 rounded-full bg-white/12 overflow-hidden shadow-inner">
+            <div
+              ref={rpmBarRef}
+              className="h-full rounded-full bg-white"
+              style={{ width: '15%' }}
+            />
+          </div>
+          <div className="flex items-center justify-between text-[8.5px] sm:text-[9.5px] font-mono text-slate-300 font-semibold tracking-wide uppercase tabular-nums">
+            <span ref={rpmTextRef}>800</span>
+            <span
+              ref={hbBadgeRef}
+              className="text-amber-400 font-bold"
+              style={{ display: 'none' }}
+            >
+              HB
+            </span>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="pointer-events-auto flex items-center gap-4 px-5 py-3 rounded-2xl bg-slate-950/90 border border-white/20 shadow-[0_8px_32px_rgba(0,0,0,0.45)]">
+      {/* Speed & Unit */}
+      <div className="flex items-baseline gap-1.5">
+        <span
+          ref={speedValRef}
+          className="font-[family-name:var(--font-display)] text-5xl sm:text-6xl font-bold leading-none tracking-tight text-white tabular-nums drop-shadow-md"
+        >
+          0
+        </span>
+        <span className="text-[11px] font-bold tracking-widest text-amber-300/90">
+          {speedUnit === 'kmh' ? 'KM/H' : 'MPH'}
+        </span>
+      </div>
+
+      <div className="w-px h-8 bg-white/20" />
+
+      {/* Gear Indicator */}
+      <div className="flex flex-col items-center justify-center min-w-[32px]">
+        <span
+          ref={gearModeRef}
+          className="font-[family-name:var(--font-display)] text-3xl font-bold leading-none tabular-nums drop-shadow-sm text-slate-100"
+        >
+          P
+        </span>
+        <span
+          ref={gearSubRef}
+          className="text-[11px] font-bold text-slate-200 tabular-nums -mt-0.5"
+        />
+      </div>
+
+      <div className="w-px h-8 bg-white/20" />
+
+      {/* Sharp RPM Indicator */}
+      <div className="w-24 sm:w-28 flex flex-col justify-center gap-1.5">
+        <div className="w-full h-2 rounded-full bg-white/12 overflow-hidden shadow-inner">
+          <div
+            ref={rpmBarRef}
+            className="h-full rounded-full bg-white"
+            style={{ width: '15%' }}
+          />
+        </div>
+        <div className="flex items-center justify-between text-[10px] font-mono text-slate-300 font-semibold tracking-wide uppercase tabular-nums">
+          <span ref={rpmTextRef}>800 RPM</span>
+          <span
+            ref={hbBadgeRef}
+            className="text-amber-400 font-bold"
+            style={{ display: 'none' }}
+          >
+            HB
+          </span>
+        </div>
       </div>
     </div>
   );
@@ -219,12 +435,22 @@ export default function DrivingHUD({
   onOpenMenu,
   onToggleHud,
 }: DrivingHUDProps) {
-  const speed = speedUnit === 'kmh' ? telemetry.speedKmh : telemetry.speedMph;
-  const unitLabel = speedUnit === 'kmh' ? 'KM/H' : 'MPH';
-  const gearMode = telemetry.gearMode;
-  const gearSubLabel = gearMode === 'D' && telemetry.gear > 0 ? String(telemetry.gear) : '';
+  const [isReversing, setIsReversing] = useState(telemetry.isReversing);
 
-  const rpmRatio = Math.max(0, Math.min(1, telemetry.rpm / telemetry.maxRpm));
+  useEffect(() => {
+    let rafId = 0;
+    let prevRev = telemetry.isReversing;
+    const checkRev = () => {
+      rafId = window.requestAnimationFrame(checkRev);
+      const tel = liveTelemetryRef.current;
+      if (tel && tel.isReversing !== prevRev) {
+        prevRev = tel.isReversing;
+        setIsReversing(prevRev);
+      }
+    };
+    rafId = window.requestAnimationFrame(checkRev);
+    return () => window.cancelAnimationFrame(rafId);
+  }, [liveTelemetryRef, telemetry.isReversing]);
 
   if (hudHidden) {
     return (
@@ -256,7 +482,7 @@ export default function DrivingHUD({
             onTouchControlChange={onTouchControlChange}
             onTouchSteerChange={onTouchSteerChange}
             disabled={controlsDisabled}
-            isReversing={telemetry.isReversing}
+            isReversing={isReversing}
             scale={touchControlScale}
             opacity={touchControlOpacity}
           />
@@ -352,58 +578,11 @@ export default function DrivingHUD({
           </div>
 
           {/* Top-Center: Compact High-Contrast Speedometer Pod */}
-          <div className="pointer-events-auto flex items-center gap-2.5 sm:gap-3.5 px-3 py-1.5 sm:px-4 sm:py-2 rounded-2xl bg-slate-950/90 border border-white/20 shadow-[0_8px_32px_rgba(0,0,0,0.45)] shrink-0">
-            <div className="flex items-baseline gap-1">
-              <span className="font-[family-name:var(--font-display)] text-2xl sm:text-4xl md:text-5xl font-bold leading-none tracking-tight text-white tabular-nums drop-shadow-md">
-                {speed}
-              </span>
-              <span className="text-[9px] sm:text-[10px] font-bold tracking-widest text-amber-300/90">
-                {unitLabel}
-              </span>
-            </div>
-
-            <div className="w-px h-6 sm:h-7 bg-white/20" />
-
-            <div className="flex flex-col items-center justify-center min-w-[22px] sm:min-w-[28px]">
-              <span
-                className={`font-[family-name:var(--font-display)] text-xl sm:text-2xl md:text-3xl font-bold leading-none tabular-nums drop-shadow-sm ${
-                  gearMode === 'R'
-                    ? 'text-sky-400'
-                    : gearMode === 'P' || gearMode === 'N'
-                      ? 'text-slate-100'
-                      : 'text-amber-400'
-                }`}
-              >
-                {gearMode}
-              </span>
-              {gearSubLabel && (
-                <span className="text-[9px] sm:text-[10px] font-bold text-slate-200 tabular-nums -mt-0.5">
-                  {gearSubLabel}
-                </span>
-              )}
-            </div>
-
-            <div className="w-px h-6 sm:h-7 bg-white/20" />
-
-            <div className="w-16 sm:w-22 md:w-24 flex flex-col justify-center gap-1">
-              <div className="w-full h-1.5 sm:h-2 rounded-full bg-white/12 overflow-hidden shadow-inner">
-                <div
-                  className={`h-full transition-all duration-75 rounded-full ${
-                    rpmRatio > 0.85
-                      ? 'bg-red-500 shadow-[0_0_8px_rgba(239,68,68,0.6)]'
-                      : rpmRatio > 0.7
-                        ? 'bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.6)]'
-                        : 'bg-white'
-                  }`}
-                  style={{ width: `${rpmRatio * 100}%` }}
-                />
-              </div>
-              <div className="flex items-center justify-between text-[8.5px] sm:text-[9.5px] font-mono text-slate-300 font-semibold tracking-wide uppercase tabular-nums">
-                <span>{telemetry.rpm}</span>
-                {telemetry.handbrake && <span className="text-amber-400 font-bold">HB</span>}
-              </div>
-            </div>
-          </div>
+          <InstrumentPod
+            liveTelemetryRef={liveTelemetryRef}
+            speedUnit={speedUnit}
+            compact
+          />
 
           {/* Top-Right: Compact Action Buttons */}
           {actionButtons}
@@ -413,7 +592,7 @@ export default function DrivingHUD({
           onTouchControlChange={onTouchControlChange}
           onTouchSteerChange={onTouchSteerChange}
           disabled={controlsDisabled}
-          isReversing={telemetry.isReversing}
+          isReversing={isReversing}
           scale={touchControlScale}
           opacity={touchControlOpacity}
         />
@@ -440,57 +619,10 @@ export default function DrivingHUD({
         </div>
 
         {/* High-Contrast Instrument Pod */}
-        <div className="pointer-events-auto flex items-center gap-4 px-5 py-3 rounded-2xl bg-slate-950/90 border border-white/20 shadow-[0_8px_32px_rgba(0,0,0,0.45)]">
-          {/* Speed & Unit */}
-          <div className="flex items-baseline gap-1.5">
-            <span className="font-[family-name:var(--font-display)] text-5xl sm:text-6xl font-bold leading-none tracking-tight text-white tabular-nums drop-shadow-md">
-              {speed}
-            </span>
-            <span className="text-[11px] font-bold tracking-widest text-amber-300/90">
-              {unitLabel}
-            </span>
-          </div>
-
-          <div className="w-px h-8 bg-white/20" />
-
-          {/* Gear Indicator */}
-          <div className="flex flex-col items-center justify-center min-w-[32px]">
-            <span
-              className={`font-[family-name:var(--font-display)] text-3xl font-bold leading-none tabular-nums drop-shadow-sm ${
-                gearMode === 'R'
-                  ? 'text-sky-400'
-                  : gearMode === 'P' || gearMode === 'N'
-                    ? 'text-slate-100'
-                    : 'text-amber-400'
-              }`}
-            >
-              {gearMode}
-            </span>
-            {gearSubLabel && (
-              <span className="text-[11px] font-bold text-slate-200 tabular-nums -mt-0.5">
-                {gearSubLabel}
-              </span>
-            )}
-          </div>
-
-          <div className="w-px h-8 bg-white/20" />
-
-          {/* Sharp RPM Indicator */}
-          <div className="w-24 sm:w-28 flex flex-col justify-center gap-1.5">
-            <div className="w-full h-2 rounded-full bg-white/12 overflow-hidden shadow-inner">
-              <div
-                className={`h-full transition-all duration-75 rounded-full ${
-                  rpmRatio > 0.85 ? 'bg-red-500 shadow-[0_0_8px_rgba(239,68,68,0.6)]' : rpmRatio > 0.7 ? 'bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.6)]' : 'bg-white'
-                }`}
-                style={{ width: `${rpmRatio * 100}%` }}
-              />
-            </div>
-            <div className="flex items-center justify-between text-[10px] font-mono text-slate-300 font-semibold tracking-wide uppercase tabular-nums">
-              <span>{telemetry.rpm} RPM</span>
-              {telemetry.handbrake && <span className="text-amber-400 font-bold">HB</span>}
-            </div>
-          </div>
-        </div>
+        <InstrumentPod
+          liveTelemetryRef={liveTelemetryRef}
+          speedUnit={speedUnit}
+        />
       </div>
     </div>
   );
