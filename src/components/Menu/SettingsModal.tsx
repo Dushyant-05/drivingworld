@@ -359,12 +359,12 @@ export default function SettingsModal({
 
           <span className="h-5 w-px bg-white/12 hidden sm:block" aria-hidden="true" />
 
-          <h1
+          <h2
             id="settings-heading"
             className="font-[family-name:var(--font-display)] text-xl sm:text-2xl font-semibold tracking-wider text-white uppercase truncate"
           >
             Settings
-          </h1>
+          </h2>
         </div>
 
         <div className="flex items-center gap-3 sm:gap-5 shrink-0">

@@ -1438,15 +1438,19 @@ function applyFoliageShader(
   canopyTop = 6.5,
   translucency = 0.28,
 ) {
-  mat.customProgramCacheKey = () =>
-    `foliage_${swayScale}_${heightScale}_${canopyTop}_${translucency}`;
+  const foliageParams = {
+    value: new THREE.Vector4(swayScale, heightScale, canopyTop, translucency),
+  };
+  mat.customProgramCacheKey = () => 'foliage_v2';
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uWindTime = windUniform;
+    shader.uniforms.uFoliageParams = foliageParams;
     shader.vertexShader = shader.vertexShader
       .replace(
         '#include <common>',
         `#include <common>
          uniform float uWindTime;
+         uniform vec4 uFoliageParams;
          varying float vCanopyHeight;
          varying vec3 vFoliageWorldPos;
          varying vec3 vFoliageWorldNorm;`,
@@ -1454,7 +1458,7 @@ function applyFoliageShader(
       .replace(
         '#include <begin_vertex>',
         `#include <begin_vertex>
-         vCanopyHeight = clamp(position.y / ${canopyTop.toFixed(2)}, 0.0, 1.0);
+         vCanopyHeight = clamp(position.y / max(0.001, uFoliageParams.z), 0.0, 1.0);
          #ifdef USE_INSTANCING
            vec4 instOrigin = instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0);
            float instanceSeed = fract(sin(instOrigin.x * 12.9898 + instOrigin.z * 78.233) * 43758.5453);
@@ -1466,8 +1470,8 @@ function applyFoliageShader(
            float gustWave = 0.85 + 0.3 * sin(uWindTime * 0.58);
            float microVortex = 0.0;
          #endif
-         float heightWeight = clamp(position.y * ${heightScale.toFixed(3)}, 0.0, 1.0);
-         float swayAmt = heightWeight * heightWeight * ${swayScale.toFixed(3)} * (gustWave + microVortex);
+         float heightWeight = clamp(position.y * uFoliageParams.y, 0.0, 1.0);
+         float swayAmt = heightWeight * heightWeight * uFoliageParams.x * (gustWave + microVortex);
          float leafFlutter = sin(swayPhase * 2.8 + position.y * 1.9) * 0.28 * swayAmt;
          transformed.x += sin(swayPhase) * swayAmt + leafFlutter;
          transformed.z += cos(swayPhase * 0.78) * swayAmt * 0.78 + leafFlutter * 0.65;`,
@@ -1489,6 +1493,7 @@ function applyFoliageShader(
         '#include <common>',
         `#include <common>
          uniform float uWindTime;
+         uniform vec4 uFoliageParams;
          varying float vCanopyHeight;
          varying vec3 vFoliageWorldPos;
          varying vec3 vFoliageWorldNorm;
@@ -1529,7 +1534,7 @@ function applyFoliageShader(
          vec3 fViewDir = normalize(cameraPosition - vFoliageWorldPos);
          float fBackLight = pow(max(0.0, dot(-fViewDir, ATMOS_SUN_DIR)), 2.6);
          float fCrownRim = smoothstep(0.12, 0.85, vCanopyHeight);
-         totalEmissiveRadiance += diffuseColor.rgb * fBackLight * fCrownRim * vec3(0.46, 0.54, 0.20) * ${translucency.toFixed(2)};`,
+         totalEmissiveRadiance += diffuseColor.rgb * fBackLight * fCrownRim * vec3(0.46, 0.54, 0.20) * uFoliageParams.w;`,
       )
       .replace(
         '#include <fog_fragment>',
@@ -1552,13 +1557,16 @@ function applyTrunkShader(
   trunkTop = 8.0,
   isFallenLog = false,
 ) {
-  mat.customProgramCacheKey = () => `trunk_${trunkTop}_${isFallenLog ? 'log' : 'tree'}`;
+  const trunkTopUniform = { value: trunkTop };
+  mat.customProgramCacheKey = () => (isFallenLog ? 'trunk_log_v2' : 'trunk_tree_v2');
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uWindTime = windUniform;
+    shader.uniforms.uTrunkTop = trunkTopUniform;
     shader.vertexShader = shader.vertexShader
       .replace(
         '#include <common>',
         `#include <common>
+         uniform float uTrunkTop;
          varying float vTrunkHeight;
          varying vec3 vTrunkWorldPos;
          varying vec3 vTrunkWorldNorm;`,
@@ -1566,7 +1574,7 @@ function applyTrunkShader(
       .replace(
         '#include <begin_vertex>',
         `#include <begin_vertex>
-         vTrunkHeight = clamp(position.y / ${trunkTop.toFixed(2)}, 0.0, 1.0);`,
+         vTrunkHeight = clamp(position.y / max(0.001, uTrunkTop), 0.0, 1.0);`,
       )
       .replace(
         '#include <project_vertex>',
@@ -1640,12 +1648,15 @@ function applyFarOrRockShader(
   canopyTop = 7.5,
   isRock = false,
 ) {
-  mat.customProgramCacheKey = () => `farrock_${canopyTop}_${isRock ? 'rock' : 'far'}`;
+  const simpleTopUniform = { value: canopyTop };
+  mat.customProgramCacheKey = () => (isRock ? 'rock_v2' : 'far_v2');
   mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uSimpleTop = simpleTopUniform;
     shader.vertexShader = shader.vertexShader
       .replace(
         '#include <common>',
         `#include <common>
+         uniform float uSimpleTop;
          varying float vSimpleHeight;
          varying vec3 vSimpleWorldPos;
          varying vec3 vSimpleWorldNorm;`,
@@ -1653,7 +1664,7 @@ function applyFarOrRockShader(
       .replace(
         '#include <begin_vertex>',
         `#include <begin_vertex>
-         vSimpleHeight = clamp(position.y / ${canopyTop.toFixed(2)}, 0.0, 1.0);`,
+         vSimpleHeight = clamp(position.y / max(0.001, uSimpleTop), 0.0, 1.0);`,
       )
       .replace(
         '#include <project_vertex>',

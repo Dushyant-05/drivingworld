@@ -65,10 +65,17 @@ interface ArchMaterials {
   timberDark: THREE.MeshStandardMaterial;
   timberMid: THREE.MeshStandardMaterial;
   windowGlass: THREE.MeshStandardMaterial;
+  windowWarm: THREE.MeshStandardMaterial;
+  brassHandle: THREE.MeshStandardMaterial;
+  lanternGlow: THREE.MeshStandardMaterial;
+  groundShadow65: THREE.MeshBasicMaterial;
+  groundShadow70: THREE.MeshBasicMaterial;
+  groundShadow75: THREE.MeshBasicMaterial;
   stoneSill: THREE.MeshStandardMaterial;
   shutterGreen: THREE.MeshStandardMaterial;
   shutterBlue: THREE.MeshStandardMaterial;
   railingSteel: THREE.MeshStandardMaterial;
+  pool: (key: string, factory: () => THREE.Material) => THREE.Material;
 }
 
 function WindowUnit({
@@ -100,16 +107,8 @@ function WindowUnit({
         <boxGeometry args={[w, h, 0.08]} />
       </mesh>
       {/* Recessed glazed sash */}
-      <mesh position={[0, 0, 0.025]} material={emissiveWarm ? undefined : arch.windowGlass}>
+      <mesh position={[0, 0, 0.025]} material={emissiveWarm ? arch.windowWarm : arch.windowGlass}>
         <boxGeometry args={[w * 0.78, h * 0.78, 0.05]} />
-        {emissiveWarm && (
-          <meshStandardMaterial
-            color="#292524"
-            emissive="#f59e0b"
-            emissiveIntensity={0.34}
-            roughness={0.32}
-          />
-        )}
       </mesh>
       {/* Vertical & horizontal mullion bars */}
       <mesh position={[0, 0, 0.055]} material={arch.timberMid}>
@@ -169,9 +168,8 @@ function DoorUnit({
         <boxGeometry args={[w * 0.88, h * 0.94, 0.07]} />
       </mesh>
       {/* Brass handle plate */}
-      <mesh position={[w * 0.3, -0.05, 0.065]}>
+      <mesh position={[w * 0.3, -0.05, 0.065]} material={arch.brassHandle}>
         <boxGeometry args={[0.04, 0.14, 0.03]} />
-        <meshStandardMaterial color="#d97706" metalness={0.75} roughness={0.3} />
       </mesh>
       {/* Stone threshold step */}
       <mesh position={[0, -h * 0.5 - 0.04, 0.12]} material={arch.stoneSill}>
@@ -203,50 +201,49 @@ function AssamHouse({
   const baseY = isStilt ? 1.18 : 0.72;
   const bodyW = isWideBay ? 8.0 : 6.8;
   const shutterMat = s.variant % 2 === 0 ? arch.shutterGreen : arch.shutterBlue;
+  const ikraWallMat = arch.pool(`ikra:${s.colorHex}`, () => new THREE.MeshStandardMaterial({ map: ikraTex, color: s.colorHex, roughness: 0.88 }));
+  const roofMat = arch.pool(`roof:${s.accentHex}`, () => new THREE.MeshStandardMaterial({ map: roofTex, color: s.accentHex, roughness: 0.56, metalness: 0.36 }));
+  const plinthMat = arch.pool('ah-plinth', () => new THREE.MeshStandardMaterial({ map: concreteTex, normalMap: concreteNormal, normalScale: new THREE.Vector2(0.45, 0.45), color: '#8a837b', roughness: 0.92 }));
+  const postMat = arch.pool('ah-post', () => new THREE.MeshStandardMaterial({ color: '#5c3a21', roughness: 0.9 }));
 
   return (
     <group position={s.position} rotation={[0, s.rotationY, 0]} scale={s.scale}>
       {/* Ground Contact Shadow Skirt & Gravel Transition Apron */}
-      <mesh position={[0, -0.25, 0]} rotation={[-Math.PI * 0.5, 0, 0]} receiveShadow>
+      <mesh position={[0, -0.25, 0]} rotation={[-Math.PI * 0.5, 0, 0]} material={arch.groundShadow70} receiveShadow>
         <planeGeometry args={[bodyW + 2.2, 7.2]} />
-        <meshBasicMaterial color="#1a1512" transparent opacity={0.7} />
       </mesh>
       {isStilt ? (
         <>
           {/* Chang Ghar (Assamese Bamboo & Timber Stilt House) */}
-          <mesh position={[0, -0.14, 0]} receiveShadow>
+          <mesh position={[0, -0.14, 0]} material={arch.pool('ah-dirt-pad', () => new THREE.MeshStandardMaterial({ color: '#6e5c4b', roughness: 0.95 }))} receiveShadow>
             <boxGeometry args={[7.4, 0.34, 5.8]} />
-            <meshStandardMaterial color="#6e5c4b" roughness={0.95} />
           </mesh>
           {[-3.1, 0, 3.1].map((sx) =>
             [-2.2, 0.2, 2.3].map((sz) => (
               <mesh
                 key={`stilt-${sx}-${sz}`}
                 position={[sx, 0.36, sz]}
+                material={postMat}
                 castShadow
               >
                 <cylinderGeometry args={[0.1, 0.13, 1.82, 7]} />
-                <meshStandardMaterial color="#5c3a21" roughness={0.92} />
               </mesh>
             )),
           )}
           {/* Elevated Timber Platform Deck */}
-          <mesh position={[0, 1.16, 0]} castShadow receiveShadow>
+          <mesh position={[0, 1.16, 0]} material={arch.pool('ah-deck', () => new THREE.MeshStandardMaterial({ color: '#7c4a27', roughness: 0.9 }))} castShadow receiveShadow>
             <boxGeometry args={[7.4, 0.16, 5.8]} />
-            <meshStandardMaterial color="#7c4a27" roughness={0.9} />
           </mesh>
           {/* Bamboo Entry Ladder */}
           <group position={[0, 0.58, 3.25]} rotation={[-0.45, 0, 0]}>
             {[-0.48, 0.48].map((lx, i) => (
-              <mesh key={`lad-${i}`} position={[lx, 0, 0]} castShadow>
+              <mesh key={`lad-${i}`} position={[lx, 0, 0]} material={arch.pool('ah-lad', () => new THREE.MeshStandardMaterial({ color: '#856338', roughness: 0.88 }))} castShadow>
                 <cylinderGeometry args={[0.045, 0.045, 1.45, 6]} />
-                <meshStandardMaterial color="#856338" roughness={0.88} />
               </mesh>
             ))}
             {[-0.45, -0.15, 0.15, 0.45].map((ry, i) => (
-              <mesh key={`rung-${i}`} position={[0, ry, 0]} castShadow>
+              <mesh key={`rung-${i}`} position={[0, ry, 0]} material={arch.pool('ah-rung', () => new THREE.MeshStandardMaterial({ color: '#a17a45', roughness: 0.88 }))} castShadow>
                 <boxGeometry args={[0.96, 0.06, 0.08]} />
-                <meshStandardMaterial color="#a17a45" roughness={0.88} />
               </mesh>
             ))}
           </group>
@@ -254,43 +251,26 @@ function AssamHouse({
       ) : (
         <>
           {/* Deep Sub-ground Foundation Skirt (prevents floating on rolling terrain slopes) */}
-          <mesh position={[0, -0.52, 0]} receiveShadow>
+          <mesh position={[0, -0.52, 0]} material={arch.pool('ah-sub', () => new THREE.MeshStandardMaterial({ color: '#5f5852', roughness: 0.95 }))} receiveShadow>
             <boxGeometry args={[bodyW + 1.0, 1.24, 6.3]} />
-            <meshStandardMaterial color="#5f5852" roughness={0.95} />
           </mesh>
           {/* Raised Masonry & Bamboo Plinth */}
-          <mesh position={[0, 0.36, 0]} castShadow receiveShadow>
+          <mesh position={[0, 0.36, 0]} material={plinthMat} castShadow receiveShadow>
             <boxGeometry args={[bodyW + 0.8, 0.72, 6.0]} />
-            <meshStandardMaterial
-              map={concreteTex}
-              normalMap={concreteNormal}
-              normalScale={new THREE.Vector2(0.45, 0.45)}
-              color="#8a837b"
-              roughness={0.92}
-            />
           </mesh>
           {/* Tiered Front Porch Steps */}
-          <mesh position={[0, 0.14, 3.32]} receiveShadow>
+          <mesh position={[0, 0.14, 3.32]} material={arch.pool('ah-step1', () => new THREE.MeshStandardMaterial({ color: '#8c847a', roughness: 0.92 }))} receiveShadow>
             <boxGeometry args={[2.3, 0.28, 0.72]} />
-            <meshStandardMaterial color="#8c847a" roughness={0.92} />
           </mesh>
-          <mesh position={[0, 0.36, 3.12]} receiveShadow>
+          <mesh position={[0, 0.36, 3.12]} material={plinthMat} receiveShadow>
             <boxGeometry args={[2.1, 0.22, 0.48]} />
-            <meshStandardMaterial
-              map={concreteTex}
-              normalMap={concreteNormal}
-              normalScale={new THREE.Vector2(0.45, 0.45)}
-              color="#968e84"
-              roughness={0.9}
-            />
           </mesh>
         </>
       )}
 
       {/* Whitewashed Ikra Walls with Timber Battens */}
-      <mesh position={[0, baseY + 1.28, -0.3]} castShadow receiveShadow>
+      <mesh position={[0, baseY + 1.28, -0.3]} material={ikraWallMat} castShadow receiveShadow>
         <boxGeometry args={[bodyW, 2.58, 4.6]} />
-        <meshStandardMaterial map={ikraTex} color={s.colorHex} roughness={0.88} />
       </mesh>
       {/* Triangular Gable End Infill under Pitched Roof */}
       <mesh
@@ -298,59 +278,43 @@ function AssamHouse({
         rotation={[0, Math.PI * 0.5, 0]}
         scale={[4.58, 0.94, bodyW - 0.04]}
         geometry={arch.gableGeo}
+        material={ikraWallMat}
         castShadow
-      >
-        <meshStandardMaterial map={ikraTex} color={s.colorHex} roughness={0.88} />
-      </mesh>
+      />
 
       {/* Optional Projecting L-Wing Bedroom Extension */}
       {isLWing && (
         <group position={[-2.1, 0, 1.85]}>
-          <mesh position={[0, baseY + 1.18, 0]} castShadow receiveShadow>
+          <mesh position={[0, baseY + 1.18, 0]} material={ikraWallMat} castShadow receiveShadow>
             <boxGeometry args={[2.8, 2.38, 2.5]} />
-            <meshStandardMaterial map={ikraTex} color={s.colorHex} roughness={0.88} />
           </mesh>
-          <mesh position={[0, baseY + 2.66, 0]} rotation={[0.28, 0, 0]} castShadow>
+          <mesh position={[0, baseY + 2.66, 0]} rotation={[0.28, 0, 0]} material={roofMat} castShadow>
             <boxGeometry args={[3.2, 0.1, 2.95]} />
-            <meshStandardMaterial
-              map={roofTex}
-              color={s.accentHex}
-              roughness={0.56}
-              metalness={0.36}
-            />
           </mesh>
         </group>
       )}
 
       {/* Timber Verandah Posts & Bamboo Railing */}
       {(isWideBay ? [-3.3, -1.1, 1.1, 3.3] : [-2.8, -0.95, 0.95, 2.8]).map((px, i) => (
-        <mesh key={i} position={[px, baseY + 1.24, 2.62]} castShadow>
+        <mesh key={i} position={[px, baseY + 1.24, 2.62]} material={postMat} castShadow>
           <boxGeometry args={[0.14, 2.48, 0.14]} />
-          <meshStandardMaterial color="#5c3a21" roughness={0.9} />
         </mesh>
       ))}
       {[-1.88, 1.88].map((rx, i) => (
         <group key={`rail-${i}`}>
-          <mesh position={[rx, baseY + 0.72, 2.62]} castShadow>
+          <mesh position={[rx, baseY + 0.72, 2.62]} material={arch.timberMid} castShadow>
             <boxGeometry args={[1.82, 0.09, 0.08]} />
-            <meshStandardMaterial color="#6b4423" roughness={0.9} />
           </mesh>
-          <mesh position={[rx, baseY + 0.38, 2.62]} castShadow>
+          <mesh position={[rx, baseY + 0.38, 2.62]} material={arch.timberMid} castShadow>
             <boxGeometry args={[1.82, 0.07, 0.06]} />
-            <meshStandardMaterial color="#6b4423" roughness={0.9} />
           </mesh>
         </group>
       ))}
 
       {/* Paneled Door, Framed Shuttered Windows & Warm Porch Lantern */}
       <DoorUnit pos={[isLWing ? 1.1 : 0, baseY + 0.96, 2.02]} arch={arch} />
-      <mesh position={[isLWing ? 1.1 : 0, baseY + 2.05, 2.15]}>
+      <mesh position={[isLWing ? 1.1 : 0, baseY + 2.05, 2.15]} material={arch.lanternGlow}>
         <sphereGeometry args={[0.1, 8, 8]} />
-        <meshStandardMaterial
-          color="#fef3c7"
-          emissive="#f59e0b"
-          emissiveIntensity={1.4}
-        />
       </mesh>
       {(isWideBay ? [-2.75, -1.35, 1.45, 2.75] : [-1.95, 1.95]).map((wx, i) => (
         <WindowUnit
@@ -379,47 +343,23 @@ function AssamHouse({
       ))}
 
       {/* True A-Frame Pitched Corrugated Tin Roof (Chala) + Verandah Canopy + Ridge Cap */}
-      <mesh position={[0, baseY + 3.02, -1.62]} rotation={[-0.37, 0, 0]} castShadow receiveShadow>
+      <mesh position={[0, baseY + 3.02, -1.62]} rotation={[-0.37, 0, 0]} material={roofMat} castShadow receiveShadow>
         <boxGeometry args={[bodyW + 1.25, 0.1, 2.85]} />
-        <meshStandardMaterial
-          map={roofTex}
-          color={s.accentHex}
-          roughness={0.56}
-          metalness={0.36}
-        />
       </mesh>
-      <mesh position={[0, baseY + 3.02, 1.02]} rotation={[0.37, 0, 0]} castShadow receiveShadow>
+      <mesh position={[0, baseY + 3.02, 1.02]} rotation={[0.37, 0, 0]} material={roofMat} castShadow receiveShadow>
         <boxGeometry args={[bodyW + 1.25, 0.1, 2.85]} />
-        <meshStandardMaterial
-          map={roofTex}
-          color={s.accentHex}
-          roughness={0.56}
-          metalness={0.36}
-        />
       </mesh>
       {/* Front Verandah Sloped Lean-To Roof Overhang */}
-      <mesh position={[0, baseY + 2.46, 2.52]} rotation={[0.18, 0, 0]} castShadow receiveShadow>
+      <mesh position={[0, baseY + 2.46, 2.52]} rotation={[0.18, 0, 0]} material={roofMat} castShadow receiveShadow>
         <boxGeometry args={[bodyW + 1.2, 0.09, 1.45]} />
-        <meshStandardMaterial
-          map={roofTex}
-          color={s.accentHex}
-          roughness={0.58}
-          metalness={0.34}
-        />
       </mesh>
       {/* Timber & Metal Ridge Cap */}
       <mesh position={[0, baseY + 3.55, -0.3]} material={arch.timberDark} castShadow>
         <boxGeometry args={[bodyW + 1.32, 0.14, 0.24]} />
       </mesh>
       {isWideBay && (
-        <mesh position={[0, baseY + 3.68, 0.2]} castShadow>
+        <mesh position={[0, baseY + 3.68, 0.2]} material={roofMat} castShadow>
           <boxGeometry args={[2.2, 0.42, 1.1]} />
-          <meshStandardMaterial
-            map={roofTex}
-            color={s.accentHex}
-            roughness={0.58}
-            metalness={0.3}
-          />
         </mesh>
       )}
     </group>
@@ -2312,6 +2252,7 @@ export default function IndianStructures({
       '#eab308',
     );
     const infoBoards = [0, 1, 2, 3, 4].map((v) => createInfoBoardTexture(v));
+    const matPool = new Map<string, THREE.Material>();
     const arch: ArchMaterials = {
       gableGeo: createGablePrismGeo(),
       timberDark: new THREE.MeshStandardMaterial({ color: '#4a2e1a', roughness: 0.88 }),
@@ -2321,6 +2262,21 @@ export default function IndianStructures({
         roughness: 0.22,
         metalness: 0.32,
       }),
+      windowWarm: new THREE.MeshStandardMaterial({
+        color: '#292524',
+        emissive: '#f59e0b',
+        emissiveIntensity: 0.34,
+        roughness: 0.32,
+      }),
+      brassHandle: new THREE.MeshStandardMaterial({ color: '#d97706', metalness: 0.75, roughness: 0.3 }),
+      lanternGlow: new THREE.MeshStandardMaterial({
+        color: '#fef3c7',
+        emissive: '#f59e0b',
+        emissiveIntensity: 1.4,
+      }),
+      groundShadow65: new THREE.MeshBasicMaterial({ color: '#1a1512', transparent: true, opacity: 0.65 }),
+      groundShadow70: new THREE.MeshBasicMaterial({ color: '#1a1512', transparent: true, opacity: 0.7 }),
+      groundShadow75: new THREE.MeshBasicMaterial({ color: '#1a1512', transparent: true, opacity: 0.75 }),
       stoneSill: new THREE.MeshStandardMaterial({ color: '#a8a29e', roughness: 0.9 }),
       shutterGreen: new THREE.MeshStandardMaterial({ color: '#1e5638', roughness: 0.82 }),
       shutterBlue: new THREE.MeshStandardMaterial({ color: '#274c77', roughness: 0.82 }),
@@ -2329,6 +2285,14 @@ export default function IndianStructures({
         roughness: 0.45,
         metalness: 0.6,
       }),
+      pool: (key: string, factory: () => THREE.Material) => {
+        let m = matPool.get(key);
+        if (!m) {
+          m = factory();
+          matPool.set(key, m);
+        }
+        return m;
+      },
     };
 
     return {
@@ -2359,6 +2323,7 @@ export default function IndianStructures({
       restStopBanner,
       infoBoards,
       arch,
+      matPool,
     };
   }, [gl, isMobile]);
 
@@ -2390,10 +2355,18 @@ export default function IndianStructures({
       textures.arch.timberDark.dispose();
       textures.arch.timberMid.dispose();
       textures.arch.windowGlass.dispose();
+      textures.arch.windowWarm.dispose();
+      textures.arch.brassHandle.dispose();
+      textures.arch.lanternGlow.dispose();
+      textures.arch.groundShadow65.dispose();
+      textures.arch.groundShadow70.dispose();
+      textures.arch.groundShadow75.dispose();
       textures.arch.stoneSill.dispose();
       textures.arch.shutterGreen.dispose();
       textures.arch.shutterBlue.dispose();
       textures.arch.railingSteel.dispose();
+      textures.matPool.forEach((m) => m.dispose());
+      textures.matPool.clear();
     };
   }, [textures]);
 
@@ -2748,22 +2721,23 @@ export default function IndianStructures({
               );
             }
             if (s.kind === 'billboard') {
-              const banner = textures.billboards[s.variant % textures.billboards.length];
+              const bbIdx = s.variant % textures.billboards.length;
+              const banner = textures.billboards[bbIdx];
+              const bbPoleMat = textures.arch.pool('bb-pole', () => new THREE.MeshStandardMaterial({ color: '#475569', metalness: 0.7, roughness: 0.4 }));
+              const bbFrameMat = textures.arch.pool('bb-frame', () => new THREE.MeshStandardMaterial({ color: '#1e293b', roughness: 0.6 }));
+              const bbFaceMat = textures.arch.pool(`bb-face:${bbIdx}`, () => new THREE.MeshStandardMaterial({ map: banner, roughness: 0.35 }));
               return (
                 <group key={`str-${idx}`} position={s.position} rotation={[0, s.rotationY, 0]}>
                   {[-2.4, 2.4].map((px, i) => (
-                    <mesh key={i} position={[px, 2.8, 0]} castShadow>
+                    <mesh key={i} position={[px, 2.8, 0]} material={bbPoleMat} castShadow>
                       <cylinderGeometry args={[0.14, 0.16, 5.6, 8]} />
-                      <meshStandardMaterial color="#475569" metalness={0.7} roughness={0.4} />
                     </mesh>
                   ))}
-                  <mesh position={[0, 4.7, 0.1]} castShadow>
+                  <mesh position={[0, 4.7, 0.1]} material={bbFrameMat} castShadow>
                     <boxGeometry args={[7.4, 2.4, 0.18]} />
-                    <meshStandardMaterial color="#1e293b" roughness={0.6} />
                   </mesh>
-                  <mesh position={[0, 4.7, 0.21]}>
+                  <mesh position={[0, 4.7, 0.21]} material={bbFaceMat}>
                     <planeGeometry args={[7.1, 2.15]} />
-                    <meshStandardMaterial map={banner} roughness={0.35} />
                   </mesh>
                 </group>
               );

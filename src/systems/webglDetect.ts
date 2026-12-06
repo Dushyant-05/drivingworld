@@ -25,7 +25,19 @@ export function getRenderProfile(): RenderProfile {
   const isSoftwareGl = (() => {
     try {
       const probeCanvas = document.createElement('canvas');
-      const gl = probeCanvas.getContext('webgl2') || probeCanvas.getContext('webgl');
+      probeCanvas.width = 1;
+      probeCanvas.height = 1;
+      const probeOpts: WebGLContextAttributes = {
+        antialias: false,
+        depth: false,
+        stencil: false,
+        alpha: false,
+        preserveDrawingBuffer: false,
+        powerPreference: 'high-performance',
+      };
+      const gl =
+        probeCanvas.getContext('webgl2', probeOpts) ||
+        probeCanvas.getContext('webgl', probeOpts);
       if (!gl) return true;
       const ext = gl.getExtension('WEBGL_debug_renderer_info');
       const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;

@@ -998,6 +998,8 @@ export default function TerrainMesh({
   useEffect(() => {
     const dMat = distantMatRef.current;
     if (dMat) {
+      dMat.customProgramCacheKey = () =>
+        isMobile ? 'openroad_distant_m_v1' : 'openroad_distant_v1';
       dMat.onBeforeCompile = (shader) => {
         shader.vertexShader = shader.vertexShader
           .replace(

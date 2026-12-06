@@ -348,26 +348,28 @@ const GameCanvas = memo(function GameCanvas({
   const [contextLost, setContextLost] = useState(false);
   const [physicsReady, setPhysicsReady] = useState(false);
   const [canvasReady, setCanvasReady] = useState(false);
-  const [sceneStage, setSceneStage] = useState<1 | 2 | 3>(1);
+  const [sceneStage, setSceneStage] = useState<1 | 2 | 3 | 4 | 5>(1);
   const physicsEnvRef = useRef<PhysicsEnvironment | null>(null);
 
   useEffect(() => {
     if (!canvasReady) return;
-    let raf1 = 0;
-    let raf2 = 0;
-    let raf3 = 0;
-    raf1 = window.requestAnimationFrame(() => {
-      setSceneStage(2);
-      raf2 = window.requestAnimationFrame(() => {
-        raf3 = window.requestAnimationFrame(() => {
-          setSceneStage(3);
-        });
-      });
-    });
+    let cancelled = false;
+    let rafId = 0;
+    let current: 1 | 2 | 3 | 4 | 5 = 1;
+
+    const advance = () => {
+      if (cancelled) return;
+      if (current < 5) {
+        current = (current + 1) as 1 | 2 | 3 | 4 | 5;
+        setSceneStage(current);
+        rafId = window.requestAnimationFrame(advance);
+      }
+    };
+
+    rafId = window.requestAnimationFrame(advance);
     return () => {
-      window.cancelAnimationFrame(raf1);
-      window.cancelAnimationFrame(raf2);
-      window.cancelAnimationFrame(raf3);
+      cancelled = true;
+      window.cancelAnimationFrame(rafId);
     };
   }, [canvasReady]);
 
@@ -449,9 +451,15 @@ const GameCanvas = memo(function GameCanvas({
   const dpr: [number, number] = [Math.min(1, effectiveMaxDpr), effectiveMaxDpr];
 
   return (
-    <div className="absolute inset-0 w-full h-full bg-[#090C12]">
+    <div
+      className={
+        gameMode === 'menu'
+          ? 'absolute inset-0 w-full h-full bg-[#090C12] pointer-events-none'
+          : 'absolute inset-0 w-full h-full bg-[#090C12]'
+      }
+    >
       {contextLost && (
-        <div className="absolute inset-0 z-50 flex flex-col items-center justify-center bg-[#090C12] text-slate-200">
+        <div className="absolute inset-0 z-50 flex flex-col items-center justify-center bg-[#090C12] text-slate-200 pointer-events-auto">
           <p className="text-lg font-medium">WebGL rendering context paused</p>
           <p className="text-sm text-slate-400 mt-1">Restoring 3D viewport…</p>
         </div>
@@ -472,6 +480,9 @@ const GameCanvas = memo(function GameCanvas({
           toneMappingExposure: 0.95,
         }}
         onCreated={({ gl }) => {
+          if (process.env.NODE_ENV === 'production') {
+            gl.debug.checkShaderErrors = false;
+          }
           gl.outputColorSpace = THREE.SRGBColorSpace;
           gl.shadowMap.type = isMobile ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
           const canvas = gl.domElement;
@@ -501,36 +512,44 @@ const GameCanvas = memo(function GameCanvas({
         />
         <MountainRoad isMobile={isMobile} />
 
-        {/* Priority 2: Nearby Foliage, Structures, Living World & Traffic */}
+        {/* Priority 2: Nearby Structures */}
         {sceneStage >= 2 && (
+          <IndianStructures telemetryRef={telemetryRef} isMobile={isMobile} />
+        )}
+
+        {/* Priority 3: Foliage & Tea Shrubs */}
+        {sceneStage >= 3 && (
+          <FoliageInstanced
+            telemetryRef={telemetryRef}
+            graphicsQuality={settings.graphicsQuality}
+            isMobile={isMobile}
+          />
+        )}
+
+        {/* Priority 4: AI Highway Traffic */}
+        {sceneStage >= 4 && (
+          <IndianTraffic
+            telemetryRef={telemetryRef}
+            physicsEnvRef={physicsEnvRef}
+            physicsReady={physicsReady}
+            isMobile={isMobile}
+          />
+        )}
+
+        {/* Priority 5: Ambient Living World & Distant Himalayan Landmarks */}
+        {sceneStage >= 5 && (
           <>
-            <FoliageInstanced
-              telemetryRef={telemetryRef}
-              graphicsQuality={settings.graphicsQuality}
-              isMobile={isMobile}
-            />
-            <IndianStructures telemetryRef={telemetryRef} isMobile={isMobile} />
             <LivingWorldDetails
               telemetryRef={telemetryRef}
               graphicsQuality={settings.graphicsQuality}
               isMobile={isMobile}
             />
-            <IndianTraffic
+            <HimalayanDetails
               telemetryRef={telemetryRef}
-              physicsEnvRef={physicsEnvRef}
-              physicsReady={physicsReady}
+              graphicsQuality={settings.graphicsQuality}
               isMobile={isMobile}
             />
           </>
-        )}
-
-        {/* Priority 3: Distant Himalayan Landmarks & Alpine Props */}
-        {sceneStage >= 3 && (
-          <HimalayanDetails
-            telemetryRef={telemetryRef}
-            graphicsQuality={settings.graphicsQuality}
-            isMobile={isMobile}
-          />
         )}
 
         <MahindraJeep

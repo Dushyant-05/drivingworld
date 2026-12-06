@@ -152,6 +152,7 @@ export default function HimalayanDetails({
       roughness: 0.82,
       side: THREE.DoubleSide,
     });
+    flagsMat.customProgramCacheKey = () => 'openroad_flags_v1';
     flagsMat.onBeforeCompile = (shader) => {
       shader.uniforms.uFlagTime = flagTimeUniform;
       shader.vertexShader = shader.vertexShader

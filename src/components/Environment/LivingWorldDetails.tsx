@@ -922,6 +922,7 @@ export default function LivingWorldDetails({
       roughness: 0.78,
       side: THREE.DoubleSide,
     });
+    birdMat.customProgramCacheKey = () => 'openroad_bird_v1';
     birdMat.onBeforeCompile = (shader) => {
       shader.uniforms.uBirdTime = birdTimeUniform;
       shader.vertexShader = shader.vertexShader

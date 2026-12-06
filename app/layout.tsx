@@ -1,41 +1,62 @@
 import type { Metadata, Viewport } from 'next';
-import { Analytics } from '@vercel/analytics/react';
+import { Chakra_Petch, JetBrains_Mono, Plus_Jakarta_Sans } from 'next/font/google';
 import './globals.css';
+
+const chakraPetch = Chakra_Petch({
+  subsets: ['latin'],
+  weight: ['500', '600', '700'],
+  variable: '--font-chakra-petch',
+  display: 'swap',
+});
+
+const plusJakartaSans = Plus_Jakarta_Sans({
+  subsets: ['latin'],
+  weight: ['400', '500', '600', '700'],
+  variable: '--font-jakarta',
+  display: 'swap',
+});
+
+const jetbrainsMono = JetBrains_Mono({
+  subsets: ['latin'],
+  weight: ['400', '500', '600', '700'],
+  variable: '--font-jetbrains',
+  display: 'swap',
+});
 
 export const metadata: Metadata = {
   metadataBase: new URL('https://drivingworld.xyz'),
   applicationName: 'DrivingWorld',
   title: {
-    default: 'DrivingWorld – Free Open World Driving Simulator',
+    default: 'DrivingWorld – Free Open World 3D Driving Simulator',
     template: '%s | DrivingWorld',
   },
   description:
-    'Explore a vast open world in DrivingWorld, a free 3D browser driving simulator featuring scenic mountain roads, highways, villages, forests, countryside and realistic vehicle physics. Play online without downloading.',
+    'Explore a vast open world in DrivingWorld, a free 3D browser driving simulator with scenic mountain roads, highways, villages, and realistic physics.',
   alternates: {
     canonical: 'https://drivingworld.xyz/',
   },
   openGraph: {
     type: 'website',
     siteName: 'DrivingWorld',
-    title: 'DrivingWorld – Free Open World Driving Simulator',
+    title: 'DrivingWorld – Free Open World 3D Driving Simulator',
     description:
-      'Explore a vast open world in DrivingWorld, a free 3D browser driving simulator featuring scenic mountain roads, highways, villages, forests, countryside and realistic vehicle physics. Play online without downloading.',
+      'Explore a vast open world in DrivingWorld, a free 3D browser driving simulator with scenic mountain roads, highways, villages, and realistic physics.',
     url: 'https://drivingworld.xyz/',
     images: [
       {
-        url: '/icon-512.png',
-        width: 512,
-        height: 512,
-        alt: 'DrivingWorld',
+        url: 'https://drivingworld.xyz/drivingworld-og.png',
+        width: 1200,
+        height: 630,
+        alt: 'DrivingWorld – Free Open World Driving Simulator featuring an off-road SUV on a scenic mountain highway',
       },
     ],
   },
   twitter: {
     card: 'summary_large_image',
-    title: 'DrivingWorld – Free Open World Driving Simulator',
+    title: 'DrivingWorld – Free Open World 3D Driving Simulator',
     description:
-      'Explore a vast open world in DrivingWorld, a free 3D browser driving simulator featuring scenic mountain roads, highways, villages, forests, countryside and realistic vehicle physics. Play online without downloading.',
-    images: ['/icon-512.png'],
+      'Explore a vast open world in DrivingWorld, a free 3D browser driving simulator with scenic mountain roads, highways, villages, and realistic physics.',
+    images: ['https://drivingworld.xyz/drivingworld-og.png'],
   },
   icons: {
     icon: [
@@ -67,13 +88,15 @@ export const viewport: Viewport = {
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en">
+    <html
+      lang="en"
+      className={`${chakraPetch.variable} ${plusJakartaSans.variable} ${jetbrainsMono.variable}`}
+    >
       <body
         className="bg-[#090C12] text-slate-100 antialiased selection:bg-amber-500/30 selection:text-amber-200 overflow-x-hidden min-h-screen"
         suppressHydrationWarning
       >
         {children}
-        <Analytics />
       </body>
     </html>
   );

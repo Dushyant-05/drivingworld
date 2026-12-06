@@ -10,6 +10,41 @@ function createSeededRandom(seed: number) {
   };
 }
 
+function stampSpeck(
+  data: Uint8ClampedArray,
+  texSize: number,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number,
+  g: number,
+  b: number,
+  alpha: number,
+) {
+  const x0 = x < 0 ? 0 : x | 0;
+  const y0 = y < 0 ? 0 : y | 0;
+  const wPx = w <= 1.4 ? 1 : (w + 0.5) | 0;
+  const hPx = h <= 1.4 ? 1 : (h + 0.5) | 0;
+  const xEnd = Math.min(texSize, x0 + wPx);
+  const yEnd = Math.min(texSize, y0 + hPx);
+  const invA = 1 - alpha;
+  const rA = r * alpha;
+  const gA = g * alpha;
+  const bA = b * alpha;
+
+  for (let py = y0; py < yEnd; py++) {
+    let idx = (py * texSize + x0) * 4;
+    for (let px = x0; px < xEnd; px++) {
+      data[idx] = (rA + data[idx] * invA + 0.5) | 0;
+      data[idx + 1] = (gA + data[idx + 1] * invA + 0.5) | 0;
+      data[idx + 2] = (bA + data[idx + 2] * invA + 0.5) | 0;
+      data[idx + 3] = 255;
+      idx += 4;
+    }
+  }
+}
+
 function buildNormalFromHeight(
   heightData: Float32Array,
   size: number,
@@ -17,30 +52,49 @@ function buildNormalFromHeight(
   wrapX = true,
 ): THREE.DataTexture {
   const rgba = new Uint8Array(size * size * 4);
-  const sample = (x: number, y: number) => {
-    const sx = wrapX ? ((x % size) + size) % size : Math.max(0, Math.min(size - 1, x));
-    const sy = ((y % size) + size) % size;
-    return heightData[sy * size + sx];
-  };
+  const last = size - 1;
+  const isPow2 = (size & last) === 0;
+  const mask = last;
 
   for (let y = 0; y < size; y++) {
+    const yD = isPow2 ? (y - 1) & mask : (y - 1 + size) % size;
+    const yU = isPow2 ? (y + 1) & mask : (y + 1) % size;
+    const row = y * size;
+    const rowD = yD * size;
+    const rowU = yU * size;
+
     for (let x = 0; x < size; x++) {
-      const hL = sample(x - 1, y);
-      const hR = sample(x + 1, y);
-      const hD = sample(x, y - 1);
-      const hU = sample(x, y + 1);
+      const xL = wrapX
+        ? isPow2
+          ? (x - 1) & mask
+          : (x - 1 + size) % size
+        : x > 0
+          ? x - 1
+          : 0;
+      const xR = wrapX
+        ? isPow2
+          ? (x + 1) & mask
+          : (x + 1) % size
+        : x < last
+          ? x + 1
+          : last;
+
+      const hL = heightData[row + xL];
+      const hR = heightData[row + xR];
+      const hD = heightData[rowD + x];
+      const hU = heightData[rowU + x];
       let nx = (hL - hR) * strength;
       let ny = (hD - hU) * strength;
       let nz = 1.0;
-      const invLen = 1 / Math.hypot(nx, ny, nz);
+      const invLen = 1 / Math.sqrt(nx * nx + ny * ny + 1.0);
       nx *= invLen;
       ny *= invLen;
       nz *= invLen;
 
-      const idx = (y * size + x) * 4;
-      rgba[idx] = Math.round((nx * 0.5 + 0.5) * 255);
-      rgba[idx + 1] = Math.round((ny * 0.5 + 0.5) * 255);
-      rgba[idx + 2] = Math.round((nz * 0.5 + 0.5) * 255);
+      const idx = (row + x) * 4;
+      rgba[idx] = ((nx * 0.5 + 0.5) * 255 + 0.5) | 0;
+      rgba[idx + 1] = ((ny * 0.5 + 0.5) * 255 + 0.5) | 0;
+      rgba[idx + 2] = ((nz * 0.5 + 0.5) * 255 + 0.5) | 0;
       rgba[idx + 3] = 255;
     }
   }
@@ -154,6 +208,8 @@ function paintAsphaltBase(
 
   // Multi-scale mineral aggregate (basalt grit, crushed granite, quartz flecks, aged binder)
   const fineCount = Math.floor((size / 1024) * (size / 1024) * 112000);
+  const imgData = ctx.getImageData(0, 0, size, size);
+  const data = imgData.data;
   for (let i = 0; i < fineCount; i++) {
     const x = rand() * size;
     const y = rand() * size;
@@ -161,17 +217,19 @@ function paintAsphaltBase(
     const isWarmQuartz = roll > 0.90;
     const isLight = roll > 0.58;
     const v = isWarmQuartz
-      ? Math.floor(82 + rand() * 40)
+      ? (82 + rand() * 40) | 0
       : isLight
-        ? Math.floor(56 + rand() * 48)
-        : Math.floor(19 + rand() * 26);
+        ? (56 + rand() * 48) | 0
+        : (19 + rand() * 26) | 0;
     const alpha = isLight ? 0.14 + rand() * 0.24 : 0.24 + rand() * 0.30;
     const chip = roll > 0.87 ? 2.6 : roll > 0.65 ? 1.7 : 1.2;
-    ctx.fillStyle = isWarmQuartz
-      ? `rgba(${v + 8},${v + 2},${v - 8},${alpha})`
-      : `rgba(${v},${v + 1},${v + 3},${alpha})`;
-    ctx.fillRect(x, y, chip, chip);
+    if (isWarmQuartz) {
+      stampSpeck(data, size, x, y, chip, chip, v + 8, v + 2, v - 8, alpha);
+    } else {
+      stampSpeck(data, size, x, y, chip, chip, v, v + 1, v + 3, alpha);
+    }
   }
+  ctx.putImageData(imgData, 0, 0);
 
   // Subtle meandering tar-sealed hairline cracks (restrained, wrapped vertically)
   if (edgeDustStrength > 0) {
@@ -252,7 +310,7 @@ export function createRoadTextures(maxAnisotropy = 8): RoadTextureSet {
   const c2 = document.createElement('canvas');
   c2.width = size;
   c2.height = size;
-  const ctx2 = c2.getContext('2d')!;
+  const ctx2 = c2.getContext('2d', { willReadFrequently: true })!;
   paintAsphaltBase(ctx2, size, rand, 0.70, '#2a2d32');
 
   // Natural tire wear darkening in both lane wheel paths
@@ -307,7 +365,7 @@ export function createRoadTextures(maxAnisotropy = 8): RoadTextureSet {
   const c4 = document.createElement('canvas');
   c4.width = size;
   c4.height = size;
-  const ctx4 = c4.getContext('2d')!;
+  const ctx4 = c4.getContext('2d', { willReadFrequently: true })!;
   const rand4 = createSeededRandom(7331);
   paintAsphaltBase(ctx4, size, rand4, 0.50, '#272a2f');
 
@@ -380,7 +438,7 @@ export function createRoadTextures(maxAnisotropy = 8): RoadTextureSet {
   const ct = document.createElement('canvas');
   ct.width = size;
   ct.height = size;
-  const ctxt = ct.getContext('2d')!;
+  const ctxt = ct.getContext('2d', { willReadFrequently: true })!;
   const randT = createSeededRandom(6143);
   paintAsphaltBase(ctxt, size, randT, 0.26, '#2d3035');
 
@@ -427,7 +485,7 @@ export function createRoadTextures(maxAnisotropy = 8): RoadTextureSet {
   const cr = document.createElement('canvas');
   cr.width = size;
   cr.height = size;
-  const ctxr = cr.getContext('2d')!;
+  const ctxr = cr.getContext('2d', { willReadFrequently: true })!;
   const randR = createSeededRandom(2917);
   paintAsphaltBase(ctxr, size, randR, 0.88, '#303236');
 
@@ -464,7 +522,7 @@ export function createRoadTextures(maxAnisotropy = 8): RoadTextureSet {
   const cp = document.createElement('canvas');
   cp.width = 512;
   cp.height = 512;
-  const ctxp = cp.getContext('2d')!;
+  const ctxp = cp.getContext('2d', { willReadFrequently: true })!;
   const randP = createSeededRandom(5503);
   paintAsphaltBase(ctxp, 512, randP, 0, '#2a2d32');
 
@@ -506,7 +564,7 @@ export function createRoadTextures(maxAnisotropy = 8): RoadTextureSet {
   const roughCanvas = document.createElement('canvas');
   roughCanvas.width = 512;
   roughCanvas.height = 512;
-  const rCtx = roughCanvas.getContext('2d')!;
+  const rCtx = roughCanvas.getContext('2d', { willReadFrequently: true })!;
   const rBase = rCtx.createLinearGradient(0, 0, 512, 0);
   rBase.addColorStop(0.0, '#f3f3f3');
   rBase.addColorStop(0.14, '#e5e5e5');
@@ -536,11 +594,13 @@ export function createRoadTextures(maxAnisotropy = 8): RoadTextureSet {
       rCtx.fill();
     }
   }
+  const rImgData = rCtx.getImageData(0, 0, 512, 512);
+  const rPixels = rImgData.data;
   for (let i = 0; i < 28000; i++) {
-    const g = Math.floor(190 + randN() * 58);
-    rCtx.fillStyle = `rgba(${g},${g},${g},0.40)`;
-    rCtx.fillRect(randN() * 512, randN() * 512, 2, 2);
+    const g = (190 + randN() * 58) | 0;
+    stampSpeck(rPixels, 512, randN() * 512, randN() * 512, 2, 2, g, g, g, 0.40);
   }
+  rCtx.putImageData(rImgData, 0, 0);
 
   const asphaltRoughness = new THREE.CanvasTexture(roughCanvas);
   asphaltRoughness.wrapS = THREE.ClampToEdgeWrapping;
@@ -607,7 +667,7 @@ export function createTerrainTextureSet(maxAnisotropy = 4): TerrainTextureSet {
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
-  const ctx = canvas.getContext('2d')!;
+  const ctx = canvas.getContext('2d', { willReadFrequently: true })!;
 
   ctx.fillStyle = '#c4c7ba';
   ctx.fillRect(0, 0, size, size);
@@ -641,30 +701,59 @@ export function createTerrainTextureSet(maxAnisotropy = 4): TerrainTextureSet {
   }
 
   // Fine mineral gravel & grit specks for natural soil/scree close-ups
+  const tImgData = ctx.getImageData(0, 0, size, size);
+  const tPixels = tImgData.data;
   for (let i = 0; i < 16000; i++) {
     const x = rand() * size;
     const y = rand() * size;
-    const g = Math.floor(110 + rand() * 105);
+    const g = (110 + rand() * 105) | 0;
     const sz = 1.2 + rand() * 2.0;
-    ctx.fillStyle = `rgba(${g + 4},${g},${g - 6},0.22)`;
-    ctx.fillRect(x, y, sz, sz);
+    stampSpeck(tPixels, size, x, y, sz, sz, g + 4, g, g - 6, 0.22);
   }
+  ctx.putImageData(tImgData, 0, 0);
 
-  // Multi-tone natural grass blades, dry thatch fibers & clover specks (varied orientations)
+  // Multi-tone natural grass blades, dry thatch fibers & clover specks (batched into tone paths)
+  const GREEN_BUCKETS = 10;
+  const DRY_BUCKETS = 6;
+  const greenPaths: number[][] = Array.from({ length: GREEN_BUCKETS }, () => []);
+  const dryPaths: number[][] = Array.from({ length: DRY_BUCKETS }, () => []);
   for (let i = 0; i < 54000; i++) {
     const x = rand() * size;
     const y = rand() * size;
-    const shade = Math.floor(124 + rand() * 98);
+    const shade = (124 + rand() * 98) | 0;
     const len = 2.4 + rand() * 5.2;
     const dx = (rand() - 0.5) * 3.0;
     const isDry = rand() > 0.78;
-    ctx.strokeStyle = isDry
-      ? `rgba(${shade + 12},${shade + 2},${shade - 18},0.34)`
-      : `rgba(${shade - 8},${shade + 4},${shade - 16},0.40)`;
-    ctx.lineWidth = 1.35;
+    const norm = Math.max(0, Math.min(0.9999, (shade - 124) / 98));
+    if (isDry) {
+      dryPaths[(norm * DRY_BUCKETS) | 0].push(x, y, x + dx, y + len);
+    } else {
+      greenPaths[(norm * GREEN_BUCKETS) | 0].push(x, y, x + dx, y + len);
+    }
+  }
+  ctx.lineWidth = 1.35;
+  for (let b = 0; b < GREEN_BUCKETS; b++) {
+    const segs = greenPaths[b];
+    if (segs.length === 0) continue;
+    const shade = Math.round(124 + ((b + 0.5) / GREEN_BUCKETS) * 98);
+    ctx.strokeStyle = `rgba(${shade - 8},${shade + 4},${shade - 16},0.40)`;
     ctx.beginPath();
-    ctx.moveTo(x, y);
-    ctx.lineTo(x + dx, y + len);
+    for (let j = 0; j < segs.length; j += 4) {
+      ctx.moveTo(segs[j], segs[j + 1]);
+      ctx.lineTo(segs[j + 2], segs[j + 3]);
+    }
+    ctx.stroke();
+  }
+  for (let b = 0; b < DRY_BUCKETS; b++) {
+    const segs = dryPaths[b];
+    if (segs.length === 0) continue;
+    const shade = Math.round(124 + ((b + 0.5) / DRY_BUCKETS) * 98);
+    ctx.strokeStyle = `rgba(${shade + 12},${shade + 2},${shade - 18},0.34)`;
+    ctx.beginPath();
+    for (let j = 0; j < segs.length; j += 4) {
+      ctx.moveTo(segs[j], segs[j + 1]);
+      ctx.lineTo(segs[j + 2], segs[j + 3]);
+    }
     ctx.stroke();
   }
 
@@ -777,7 +866,7 @@ export function createFoliageTextureSet(maxAnisotropy = 4): FoliageTextureSet {
   const bCanvas = document.createElement('canvas');
   bCanvas.width = bSize;
   bCanvas.height = bSize;
-  const bCtx = bCanvas.getContext('2d')!;
+  const bCtx = bCanvas.getContext('2d', { willReadFrequently: true })!;
   const bHeight = new Float32Array(bSize * bSize);
   const bImg = bCtx.createImageData(bSize, bSize);
   const bData = bImg.data;
@@ -897,7 +986,7 @@ export function createFoliageTextureSet(maxAnisotropy = 4): FoliageTextureSet {
   const rkCanvas = document.createElement('canvas');
   rkCanvas.width = rkSize;
   rkCanvas.height = rkSize;
-  const rkCtx = rkCanvas.getContext('2d')!;
+  const rkCtx = rkCanvas.getContext('2d', { willReadFrequently: true })!;
   rkCtx.fillStyle = '#7e7d78';
   rkCtx.fillRect(0, 0, rkSize, rkSize);
   for (let p = 0; p < 220; p++) {
@@ -937,11 +1026,13 @@ export function createFoliageTextureSet(maxAnisotropy = 4): FoliageTextureSet {
     }
     rkCtx.stroke();
   }
+  const rkImgData = rkCtx.getImageData(0, 0, rkSize, rkSize);
+  const rkPixels = rkImgData.data;
   for (let i = 0; i < 24000; i++) {
-    const g = Math.floor(72 + rand() * 124);
-    rkCtx.fillStyle = `rgba(${g + 3},${g},${g - 4},0.26)`;
-    rkCtx.fillRect(rand() * rkSize, rand() * rkSize, 1.5, 1.5);
+    const g = (72 + rand() * 124) | 0;
+    stampSpeck(rkPixels, rkSize, rand() * rkSize, rand() * rkSize, 1.5, 1.5, g + 3, g, g - 4, 0.26);
   }
+  rkCtx.putImageData(rkImgData, 0, 0);
   const rockDetailMap = new THREE.CanvasTexture(rkCanvas);
   rockDetailMap.colorSpace = THREE.SRGBColorSpace;
   rockDetailMap.wrapS = THREE.RepeatWrapping;
@@ -1691,17 +1782,19 @@ export function createBuildingFacadeTexture(maxAnisotropy = 4): THREE.CanvasText
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
-  const ctx = canvas.getContext('2d')!;
+  const ctx = canvas.getContext('2d', { willReadFrequently: true })!;
 
   ctx.fillStyle = '#e5e1d8';
   ctx.fillRect(0, 0, size, size);
 
   // Weathered plaster & subtle monsoon water streaks
+  const fImgData = ctx.getImageData(0, 0, size, size);
+  const fPixels = fImgData.data;
   for (let i = 0; i < 6500; i++) {
-    const shade = Math.floor(185 + rand() * 58);
-    ctx.fillStyle = `rgba(${shade},${shade - 3},${shade - 8},0.26)`;
-    ctx.fillRect(rand() * size, rand() * size, 2.5, 2.5);
+    const shade = (185 + rand() * 58) | 0;
+    stampSpeck(fPixels, size, rand() * size, rand() * size, 2.5, 2.5, shade, shade - 3, shade - 8, 0.26);
   }
+  ctx.putImageData(fImgData, 0, 0);
   for (let s = 0; s < 35; s++) {
     const sx = rand() * size;
     const sy = rand() * size;
@@ -1747,7 +1840,7 @@ export function createConcreteTexture(maxAnisotropy = 4): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
-  const ctx = canvas.getContext('2d')!;
+  const ctx = canvas.getContext('2d', { willReadFrequently: true })!;
 
   ctx.fillStyle = '#aeb3ba';
   ctx.fillRect(0, 0, size, size);
@@ -1764,11 +1857,13 @@ export function createConcreteTexture(maxAnisotropy = 4): THREE.CanvasTexture {
     ctx.fill();
   }
 
+  const cImgData = ctx.getImageData(0, 0, size, size);
+  const cPixels = cImgData.data;
   for (let i = 0; i < 22000; i++) {
-    const shade = Math.floor(132 + rand() * 74);
-    ctx.fillStyle = `rgba(${shade},${shade - 2},${shade - 5},0.34)`;
-    ctx.fillRect(rand() * size, rand() * size, 2, 2);
+    const shade = (132 + rand() * 74) | 0;
+    stampSpeck(cPixels, size, rand() * size, rand() * size, 2, 2, shade, shade - 2, shade - 5, 0.34);
   }
+  ctx.putImageData(cImgData, 0, 0);
   // Subtle formwork panel seams & monsoon weathering streaks
   ctx.fillStyle = 'rgba(68,72,78,0.28)';
   ctx.fillRect(0, 254, size, 3);
@@ -1966,17 +2061,19 @@ export function createIkraWallTexture(maxAnisotropy = 4): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
-  const ctx = canvas.getContext('2d')!;
+  const ctx = canvas.getContext('2d', { willReadFrequently: true })!;
 
   // Whitewashed lime plaster panels framed by dark Assamese timber posts
   ctx.fillStyle = '#e7e1d4';
   ctx.fillRect(0, 0, size, size);
 
+  const ikImgData = ctx.getImageData(0, 0, size, size);
+  const ikPixels = ikImgData.data;
   for (let i = 0; i < 4200; i++) {
-    const v = Math.floor(198 + rand() * 42);
-    ctx.fillStyle = `rgba(${v},${v - 5},${v - 14},0.28)`;
-    ctx.fillRect(rand() * size, rand() * size, 2, 2);
+    const v = (198 + rand() * 42) | 0;
+    stampSpeck(ikPixels, size, rand() * size, rand() * size, 2, 2, v, v - 5, v - 14, 0.28);
   }
+  ctx.putImageData(ikImgData, 0, 0);
   // Subtle bamboo-lath weave imprint beneath plaster
   ctx.strokeStyle = 'rgba(130,118,98,0.14)';
   ctx.lineWidth = 1.5;
@@ -2475,17 +2572,19 @@ export function createBrickPlasterTexture(maxAnisotropy = 4): THREE.CanvasTextur
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
-  const ctx = canvas.getContext('2d')!;
+  const ctx = canvas.getContext('2d', { willReadFrequently: true })!;
 
   ctx.fillStyle = '#ddd4c4';
   ctx.fillRect(0, 0, size, size);
 
   // Subtle weathered plaster blotches & rain streaks
+  const bpImgData = ctx.getImageData(0, 0, size, size);
+  const bpPixels = bpImgData.data;
   for (let i = 0; i < 4000; i++) {
-    const v = Math.floor(188 + rand() * 46);
-    ctx.fillStyle = `rgba(${v},${v - 6},${v - 14},0.26)`;
-    ctx.fillRect(rand() * size, rand() * size, 2.5, 2.5);
+    const v = (188 + rand() * 46) | 0;
+    stampSpeck(bpPixels, size, rand() * size, rand() * size, 2.5, 2.5, v, v - 6, v - 14, 0.26);
   }
+  ctx.putImageData(bpImgData, 0, 0);
   for (let s = 0; s < 26; s++) {
     ctx.fillStyle = 'rgba(84,78,66,0.16)';
     ctx.fillRect(rand() * size, rand() * size, 3 + rand() * 8, 18 + rand() * 58);

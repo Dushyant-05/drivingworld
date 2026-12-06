@@ -18,6 +18,8 @@ export interface PondDescriptor {
 export interface SpurRoadSpec {
   position: [number, number, number];
   rotationY: number;
+  cosY: number;
+  sinY: number;
   width: number;
   length: number;
   kind: 'forecourt' | 'town-street';
@@ -30,26 +32,32 @@ export function getSpurRoadSpecs(): SpurRoadSpec[] {
   const specs: SpurRoadSpec[] = [];
 
   const pumpS = roadSpline.getSampleAtT(LANDMARK_T.PETROL_PUMP);
+  const pumpYaw = Math.atan2(pumpS.tangent.x, pumpS.tangent.z);
   specs.push({
     position: [
       pumpS.point.x + pumpS.right.x * (pumpS.halfWidth + 10.5),
       pumpS.point.y - 0.02,
       pumpS.point.z + pumpS.right.z * (pumpS.halfWidth + 10.5),
     ],
-    rotationY: Math.atan2(pumpS.tangent.x, pumpS.tangent.z),
+    rotationY: pumpYaw,
+    cosY: Math.cos(pumpYaw),
+    sinY: Math.sin(pumpYaw),
     width: 22,
     length: 36,
     kind: 'forecourt',
   });
 
   const dhabaS = roadSpline.getSampleAtT(LANDMARK_T.HIGHWAY_DHABA);
+  const dhabaYaw = Math.atan2(dhabaS.tangent.x, dhabaS.tangent.z);
   specs.push({
     position: [
       dhabaS.point.x - dhabaS.right.x * (dhabaS.halfWidth + 10.5),
       dhabaS.point.y - 0.02,
       dhabaS.point.z - dhabaS.right.z * (dhabaS.halfWidth + 10.5),
     ],
-    rotationY: Math.atan2(dhabaS.tangent.x, dhabaS.tangent.z),
+    rotationY: dhabaYaw,
+    cosY: Math.cos(dhabaYaw),
+    sinY: Math.sin(dhabaYaw),
     width: 22,
     length: 36,
     kind: 'forecourt',
@@ -63,6 +71,7 @@ export function getSpurRoadSpecs(): SpurRoadSpec[] {
   ]) {
     const s = roadSpline.getSampleAtT(sp.t);
     const yaw = Math.atan2(s.tangent.x, s.tangent.z);
+    const rotY = yaw + Math.PI * 0.5;
     const offset = s.halfWidth + sp.length * 0.5 - 1.2;
     specs.push({
       position: [
@@ -70,7 +79,9 @@ export function getSpurRoadSpecs(): SpurRoadSpec[] {
         s.point.y - 0.02,
         s.point.z + s.right.z * sp.side * offset,
       ],
-      rotationY: yaw + Math.PI * 0.5,
+      rotationY: rotY,
+      cosY: Math.cos(rotY),
+      sinY: Math.sin(rotY),
       width: sp.width,
       length: sp.length,
       kind: 'town-street',
@@ -329,8 +340,8 @@ export function sampleTerrainInto(
       const sp = spurs[i];
       const dx = x - sp.position[0];
       const dz = z - sp.position[2];
-      const c = Math.cos(sp.rotationY);
-      const s = Math.sin(sp.rotationY);
+      const c = sp.cosY;
+      const s = sp.sinY;
       const lx = dx * c - dz * s;
       const lz = dx * s + dz * c;
       const hx = sp.width * 0.5;

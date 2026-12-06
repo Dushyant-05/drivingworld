@@ -68,9 +68,11 @@ function applyRoadSurfaceShader(
   cloudTimeUniform: { value: number },
   sheenContrast = 1.0,
 ) {
-  mat.customProgramCacheKey = () => `road-surface-p3-${sheenContrast.toFixed(2)}`;
+  const sheenContrastUniform = { value: sheenContrast };
+  mat.customProgramCacheKey = () => 'road-surface-v4';
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uRoadCloudTime = cloudTimeUniform;
+    shader.uniforms.uSheenContrast = sheenContrastUniform;
     shader.vertexShader = shader.vertexShader
       .replace(
         '#include <common>',
@@ -94,6 +96,7 @@ function applyRoadSurfaceShader(
         '#include <common>',
         `#include <common>
          uniform float uRoadCloudTime;
+         uniform float uSheenContrast;
          varying vec3 vRoadWorldPos;
          varying vec2 vRoadSurfaceUv;
          ${ATMOS_HAZE_GLSL_PARS}
@@ -146,7 +149,7 @@ function applyRoadSurfaceShader(
          float rSheen = rNoise(vRoadWorldPos.xz * 0.046 + vec2(2.1, 5.7));
          float rPatchRough = smoothstep(0.67, 0.77, rNoise(vRoadWorldPos.xz * 0.064 + vec2(-3.2, 9.4)));
          float rTrackMod = mix(0.82, 1.07, rSheen);
-         roughnessFactor = clamp(roughnessFactor * mix(1.0, rTrackMod, ${sheenContrast.toFixed(2)}) + rPatchRough * 0.06, 0.58, 0.98);`,
+         roughnessFactor = clamp(roughnessFactor * mix(1.0, rTrackMod, uSheenContrast) + rPatchRough * 0.06, 0.58, 0.98);`,
       )
       .replace(
         '#include <fog_fragment>',
@@ -245,9 +248,16 @@ function applyConcreteWeatheringShader(
   mat: THREE.MeshStandardMaterial,
   waterlineWeathered = false,
 ) {
-  mat.customProgramCacheKey = () =>
-    waterlineWeathered ? 'concrete-weather-water-p3' : 'concrete-weather-p3';
+  const waterStainUniform = {
+    value: new THREE.Vector3(
+      waterlineWeathered ? 1.0 : 0.0,
+      RIVER_WATER_Y - 0.1,
+      RIVER_WATER_Y + 1.45,
+    ),
+  };
+  mat.customProgramCacheKey = () => 'concrete-weather-v4';
   mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uConcreteWaterStain = waterStainUniform;
     shader.vertexShader = shader.vertexShader
       .replace(
         '#include <common>',
@@ -268,6 +278,7 @@ function applyConcreteWeatheringShader(
       .replace(
         '#include <common>',
         `#include <common>
+         uniform vec3 uConcreteWaterStain;
          varying vec3 vConcWorldPos;
          ${ATMOS_HAZE_GLSL_PARS}
          float cHash(vec2 p) {
@@ -292,11 +303,9 @@ function applyConcreteWeatheringShader(
          float cMottle = cNoise(vConcWorldPos.xz * 0.22 + vec2(vConcWorldPos.y * 0.14));
          float cStreak = cNoise(vec2(vConcWorldPos.x * 0.85 + vConcWorldPos.z * 0.85, vConcWorldPos.y * 0.18));
          diffuseColor.rgb *= (0.86 + cMottle * 0.22) * (0.91 + cStreak * 0.14);
-         ${
-           waterlineWeathered
-             ? `float waterStain = 1.0 - smoothstep(${(RIVER_WATER_Y - 0.1).toFixed(2)}, ${(RIVER_WATER_Y + 1.45).toFixed(2)}, vConcWorldPos.y);
-                diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.24, 0.27, 0.21), waterStain * 0.62);`
-             : ''
+         if (uConcreteWaterStain.x > 0.5) {
+           float waterStain = 1.0 - smoothstep(uConcreteWaterStain.y, uConcreteWaterStain.z, vConcWorldPos.y);
+           diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.24, 0.27, 0.21), waterStain * 0.62);
          }`,
       )
       .replace(
@@ -595,7 +604,7 @@ function createVergeGravelTexture(maxAnisotropy = 4): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
-  const ctx = canvas.getContext('2d')!;
+  const ctx = canvas.getContext('2d', { willReadFrequently: true })!;
 
   // Smooth inner bitumen-dust fringe -> Assam laterite gravel -> organic turf embankment
   const grad = ctx.createLinearGradient(0, 0, size, 0);
@@ -620,24 +629,56 @@ function createVergeGravelTexture(maxAnisotropy = 4): THREE.CanvasTexture {
     ctx.fillRect(wx, 0, 5 + rand() * 14, size);
   }
   // Multi-scale river shingle pebbles, crushed stone & organic grass blades creeping inward
+  const vImgData = ctx.getImageData(0, 0, size, size);
+  const vPixels = vImgData.data;
+  const stampV = (
+    x: number,
+    y: number,
+    wPx: number,
+    hPx: number,
+    r: number,
+    g: number,
+    b: number,
+    alpha: number,
+  ) => {
+    const x0 = x < 0 ? 0 : x | 0;
+    const y0 = y < 0 ? 0 : y | 0;
+    const xEnd = Math.min(size, x0 + wPx);
+    const yEnd = Math.min(size, y0 + hPx);
+    const invA = 1 - alpha;
+    const rA = r * alpha;
+    const gA = g * alpha;
+    const bA = b * alpha;
+    for (let py = y0; py < yEnd; py++) {
+      let idx = (py * size + x0) * 4;
+      for (let px = x0; px < xEnd; px++) {
+        vPixels[idx] = (rA + vPixels[idx] * invA + 0.5) | 0;
+        vPixels[idx + 1] = (gA + vPixels[idx + 1] * invA + 0.5) | 0;
+        vPixels[idx + 2] = (bA + vPixels[idx + 2] * invA + 0.5) | 0;
+        vPixels[idx + 3] = 255;
+        idx += 4;
+      }
+    }
+  };
+
   for (let i = 0; i < 38000; i++) {
     const x = rand() * size;
     const y = rand() * size;
     const xNorm = x / size;
     const edgeGrass = xNorm > 0.56 && rand() > 0.92 - xNorm * 0.62;
     if (edgeGrass) {
-      const g = Math.floor(62 + rand() * 48);
-      ctx.fillStyle = `rgba(${g - 10},${g + 13},${g - 24},0.48)`;
-      ctx.fillRect(x, y, 2.0, 4.8);
+      const g = (62 + rand() * 48) | 0;
+      stampV(x, y, 2, 5, g - 10, g + 13, g - 24, 0.48);
     } else {
       const roll = rand();
-      const shade = Math.floor(50 + rand() * 88);
+      const shade = (50 + rand() * 88) | 0;
       const warm = roll > 0.65 ? 24 : 14;
-      ctx.fillStyle = `rgba(${shade + warm},${shade + 4},${shade - 12},0.40)`;
-      const sz = roll > 0.88 ? 3.8 : roll > 0.62 ? 2.4 : 1.5;
-      ctx.fillRect(x, y, sz, sz * (0.8 + rand() * 0.4));
+      const sz = roll > 0.88 ? 4 : roll > 0.62 ? 2 : 1;
+      const hPx = (sz * (0.8 + rand() * 0.4) + 0.5) | 0 || 1;
+      stampV(x, y, sz, hPx, shade + warm, shade + 4, shade - 12, 0.40);
     }
   }
+  ctx.putImageData(vImgData, 0, 0);
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -807,6 +848,7 @@ export default function MountainRoad({ isMobile = false }: { isMobile?: boolean 
     lampBulbGeo,
     transformerGeo,
     roadMaterials,
+    signFaceMats,
     cloudTimeUniform,
   } = useMemo(() => {
     const roadMesh = buildRoadMeshData();
@@ -1000,11 +1042,24 @@ export default function MountainRoad({ isMobile = false }: { isMobile?: boolean 
       'monastery-sign',
     ];
     const sTex = {} as Record<IndianSignKind, THREE.CanvasTexture>;
+    const sFaceMats = {} as Record<IndianSignKind, THREE.MeshStandardMaterial>;
     for (const k of kinds) {
       sTex[k] = createSignTexture(k);
+      sFaceMats[k] = new THREE.MeshStandardMaterial({
+        map: sTex[k],
+        roughness: k.startsWith('gantry-') ? 0.32 : 0.34,
+        metalness: 0.08,
+      });
     }
 
     const sbTex = createSpeedBreakerTexture();
+    const culvertBoreMat = new THREE.MeshStandardMaterial({ color: '#18181b', roughness: 0.95 });
+    const speedBreakerMat = new THREE.MeshStandardMaterial({ map: sbTex, roughness: 0.76 });
+    const gantryPoleMat = new THREE.MeshStandardMaterial({ color: '#94a3b8', metalness: 0.78, roughness: 0.34 });
+    const gantryBeamMat = new THREE.MeshStandardMaterial({ color: '#cbd5e1', metalness: 0.78, roughness: 0.34 });
+    const signPostMat = new THREE.MeshStandardMaterial({ color: '#8c95a2', metalness: 0.82, roughness: 0.32 });
+    const signBackRoundTriMat = new THREE.MeshStandardMaterial({ color: '#94a3b8', metalness: 0.76, roughness: 0.36 });
+    const signBackSquareMat = new THREE.MeshStandardMaterial({ color: '#94a3b8', metalness: 0.72, roughness: 0.38 });
 
     // Flanged I-channel steel guardrail post + spacer block + ground collar (1 instanced draw call)
     const postWeb = new THREE.BoxGeometry(0.08, 0.84, 0.12);
@@ -1140,9 +1195,17 @@ export default function MountainRoad({ isMobile = false }: { isMobile?: boolean 
         bridgePierMat,
         drainMat,
         culvertMat,
+        culvertBoreMat,
+        speedBreakerMat,
+        gantryPoleMat,
+        gantryBeamMat,
+        signPostMat,
+        signBackRoundTriMat,
+        signBackSquareMat,
         medianMat,
         retainingMat,
       },
+      signFaceMats: sFaceMats,
       cloudTimeUniform: cTimeUniform,
     };
   }, [gl, isMobile, worldProps.electricPoles, worldProps.spurRoads]);
@@ -1413,6 +1476,7 @@ export default function MountainRoad({ isMobile = false }: { isMobile?: boolean 
       roadTextures.asphaltNormal.dispose();
       roadTextures.asphaltRoughness.dispose();
       Object.values(roadMaterials).forEach((m) => m.dispose());
+      Object.values(signFaceMats).forEach((m) => m.dispose());
       breakerTex.dispose();
       Object.values(signTextures).forEach((t) => t.dispose());
     };
@@ -1459,6 +1523,7 @@ export default function MountainRoad({ isMobile = false }: { isMobile?: boolean 
     transformerGeo,
     roadTextures,
     roadMaterials,
+    signFaceMats,
     breakerTex,
     signTextures,
   ]);
@@ -1650,9 +1715,12 @@ export default function MountainRoad({ isMobile = false }: { isMobile?: boolean 
                 </mesh>
               ))}
               {/* Recessed Concrete Pipe Bore & Collar */}
-              <mesh position={[side * 0.2, -0.08, 0]} rotation={[0, 0, Math.PI * 0.5]}>
+              <mesh
+                position={[side * 0.2, -0.08, 0]}
+                rotation={[0, 0, Math.PI * 0.5]}
+                material={roadMaterials.culvertBoreMat}
+              >
                 <cylinderGeometry args={[0.28, 0.28, 0.14, 12]} />
-                <meshStandardMaterial color="#18181b" roughness={0.95} />
               </mesh>
               {/* Stone Drainage Apron Slab */}
               <mesh
@@ -1673,11 +1741,11 @@ export default function MountainRoad({ isMobile = false }: { isMobile?: boolean 
           key={`sb-${idx}`}
           position={sb.position}
           quaternion={sb.quaternion}
+          material={roadMaterials.speedBreakerMat}
           receiveShadow
           castShadow={!isMobile}
         >
           <boxGeometry args={[sb.width, 0.085, 1.05]} />
-          <meshStandardMaterial map={breakerTex} roughness={0.76} />
         </mesh>
       ))}
 
@@ -1866,6 +1934,7 @@ export default function MountainRoad({ isMobile = false }: { isMobile?: boolean 
 
       {/* Indian Road Signs & Overhead NH Direction Gantries */}
       {worldProps.signs.map((sign, idx) => {
+        const faceMat = signFaceMats[sign.kind];
         if (sign.isGantry) {
           return (
             <group
@@ -1878,23 +1947,16 @@ export default function MountainRoad({ isMobile = false }: { isMobile?: boolean 
                   <mesh position={[0, 0.14, 0]} material={roadMaterials.bridgePierMat} receiveShadow>
                     <cylinderGeometry args={[0.42, 0.48, 0.4, 8]} />
                   </mesh>
-                  <mesh position={[0, 3.6, 0]} castShadow>
+                  <mesh position={[0, 3.6, 0]} material={roadMaterials.gantryPoleMat} castShadow>
                     <cylinderGeometry args={[0.18, 0.22, 7.2, 8]} />
-                    <meshStandardMaterial color="#94a3b8" metalness={0.78} roughness={0.34} />
                   </mesh>
                 </group>
               ))}
-              <mesh position={[0, 6.75, 0]} castShadow>
+              <mesh position={[0, 6.75, 0]} material={roadMaterials.gantryBeamMat} castShadow>
                 <boxGeometry args={[21.4, 0.42, 0.42]} />
-                <meshStandardMaterial color="#cbd5e1" metalness={0.78} roughness={0.34} />
               </mesh>
-              <mesh position={[-4.2, 6.3, 0.3]} castShadow>
+              <mesh position={[-4.2, 6.3, 0.3]} material={faceMat} castShadow>
                 <boxGeometry args={[8.4, 2.8, 0.14]} />
-                <meshStandardMaterial
-                  map={signTextures[sign.kind]}
-                  roughness={0.32}
-                  metalness={0.08}
-                />
               </mesh>
             </group>
           );
@@ -1911,49 +1973,34 @@ export default function MountainRoad({ isMobile = false }: { isMobile?: boolean 
           >
             {/* Concrete Ground Footing Collar */}
             <mesh geometry={signFootingGeo} material={roadMaterials.bridgePierMat} receiveShadow />
-            <mesh position={[0, 1.35, 0]} castShadow={!isMobile}>
+            <mesh position={[0, 1.35, 0]} material={roadMaterials.signPostMat} castShadow={!isMobile}>
               <cylinderGeometry args={[0.042, 0.046, 2.7, 8]} />
-              <meshStandardMaterial color="#8c95a2" metalness={0.82} roughness={0.32} />
             </mesh>
             {isCircle ? (
               <group position={[0, 2.45, 0.048]}>
-                <mesh geometry={signCircleBackGeo} castShadow={!isMobile}>
-                  <meshStandardMaterial color="#94a3b8" metalness={0.76} roughness={0.36} />
-                </mesh>
-                <mesh geometry={signCircleFrontGeo}>
-                  <meshStandardMaterial
-                    map={signTextures[sign.kind]}
-                    roughness={0.34}
-                    metalness={0.08}
-                  />
-                </mesh>
+                <mesh
+                  geometry={signCircleBackGeo}
+                  material={roadMaterials.signBackRoundTriMat}
+                  castShadow={!isMobile}
+                />
+                <mesh geometry={signCircleFrontGeo} material={faceMat} />
               </group>
             ) : isTriangle ? (
               <group position={[0, 2.46, 0.048]}>
-                <mesh geometry={signTriBackGeo} castShadow={!isMobile}>
-                  <meshStandardMaterial color="#94a3b8" metalness={0.76} roughness={0.36} />
-                </mesh>
-                <mesh geometry={signTriFrontGeo}>
-                  <meshStandardMaterial
-                    map={signTextures[sign.kind]}
-                    roughness={0.34}
-                    metalness={0.08}
-                  />
-                </mesh>
+                <mesh
+                  geometry={signTriBackGeo}
+                  material={roadMaterials.signBackRoundTriMat}
+                  castShadow={!isMobile}
+                />
+                <mesh geometry={signTriFrontGeo} material={faceMat} />
               </group>
             ) : (
               <group position={[0, 2.45, 0.048]}>
-                <mesh castShadow={!isMobile}>
+                <mesh material={roadMaterials.signBackSquareMat} castShadow={!isMobile}>
                   <boxGeometry args={[0.88, 0.88, 0.032]} />
-                  <meshStandardMaterial color="#94a3b8" metalness={0.72} roughness={0.38} />
                 </mesh>
-                <mesh position={[0, 0, 0.018]}>
+                <mesh position={[0, 0, 0.018]} material={faceMat}>
                   <planeGeometry args={[0.84, 0.84]} />
-                  <meshStandardMaterial
-                    map={signTextures[sign.kind]}
-                    roughness={0.34}
-                    metalness={0.08}
-                  />
                 </mesh>
               </group>
             )}

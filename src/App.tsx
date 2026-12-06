@@ -276,6 +276,29 @@ export default function App() {
     settings.environmentVolume,
   ]);
 
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const html = document.documentElement;
+    const body = document.body;
+    if (gameMode === 'playing') {
+      html.style.overflow = 'hidden';
+      body.style.overflow = 'hidden';
+      html.style.touchAction = 'none';
+      body.style.touchAction = 'none';
+    } else {
+      html.style.overflow = '';
+      body.style.overflow = '';
+      html.style.touchAction = '';
+      body.style.touchAction = '';
+    }
+    return () => {
+      html.style.overflow = '';
+      body.style.overflow = '';
+      html.style.touchAction = '';
+      body.style.touchAction = '';
+    };
+  }, [gameMode]);
+
   const controlsEnabled =
     gameMode === 'playing' && activeModal === 'none' && !showPortraitOverlay;
 
@@ -294,7 +317,7 @@ export default function App() {
       className={
         gameMode === 'playing'
           ? 'fixed inset-0 z-40 w-full h-full overflow-hidden bg-[#090C12] select-none touch-none'
-          : 'relative w-full h-screen min-h-dvh overflow-hidden bg-[#090C12] select-none touch-none'
+          : 'relative w-full h-screen min-h-dvh overflow-hidden bg-[#090C12] select-none touch-pan-y'
       }
     >
       <GameCanvas
