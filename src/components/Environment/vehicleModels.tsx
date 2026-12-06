@@ -1,10 +1,12 @@
 'use client';
 
 import * as THREE from 'three';
+import { createTireTexture } from '@/src/systems/proceduralTextures';
 
 export type AnyVehicleKind =
   | 'bus'
   | 'truck'
+  | 'pickup'
   | 'van'
   | 'suv'
   | 'sedan'
@@ -16,12 +18,16 @@ export type AnyVehicleKind =
 export interface SharedVehicleResources {
   wheelGeo: THREE.BufferGeometry;
   rimGeo: THREE.BufferGeometry;
+  steelRimGeo: THREE.BufferGeometry;
   smallWheelGeo: THREE.BufferGeometry;
   smallRimGeo: THREE.BufferGeometry;
   busBodyGeo: THREE.BufferGeometry;
   busGlassGeo: THREE.BufferGeometry;
   truckCabGeo: THREE.BufferGeometry;
   truckTarpGeo: THREE.BufferGeometry;
+  pickupCabGeo: THREE.BufferGeometry;
+  pickupBedGeo: THREE.BufferGeometry;
+  pickupGlassGeo: THREE.BufferGeometry;
   vanBodyGeo: THREE.BufferGeometry;
   vanGlassGeo: THREE.BufferGeometry;
   sedanBodyGeo: THREE.BufferGeometry;
@@ -32,8 +38,11 @@ export interface SharedVehicleResources {
   hatchGlassGeo: THREE.BufferGeometry;
   autoBodyGeo: THREE.BufferGeometry;
   autoCanopyGeo: THREE.BufferGeometry;
+  tireTexMap: THREE.CanvasTexture;
+  tireTexBump: THREE.CanvasTexture;
   tireMat: THREE.MeshStandardMaterial;
   rimMat: THREE.MeshStandardMaterial;
+  steelRimMat: THREE.MeshStandardMaterial;
   glassMat: THREE.Material;
   grilleMat: THREE.MeshStandardMaterial;
   wheelWellMat: THREE.MeshStandardMaterial;
@@ -44,6 +53,7 @@ export interface SharedVehicleResources {
   tarpMat: THREE.MeshStandardMaterial;
   riderMat: THREE.MeshStandardMaterial;
   plateMat: THREE.MeshStandardMaterial;
+  cargoMat: THREE.MeshStandardMaterial;
   shadowTex: THREE.CanvasTexture;
   contactShadowMat: THREE.MeshBasicMaterial;
   getPaintMat: (color: string, glossy?: boolean) => THREE.Material;
@@ -167,16 +177,44 @@ function createAlloyRimGeo(radius: number, halfWidth: number): THREE.BufferGeome
 
   const hub = new THREE.CylinderGeometry(radius * 0.28, radius * 0.32, halfWidth * 0.36, 12);
   hub.rotateZ(Math.PI * 0.5);
-  hub.translate(halfWidth * 0.85, 0, 0);
+  hub.translate(halfWidth * 0.86, 0, 0);
   parts.push(hub);
 
   for (let i = 0; i < 5; i++) {
     const ang = (i / 5) * Math.PI * 2;
-    const spoke = new THREE.BoxGeometry(halfWidth * 0.18, radius * 0.82, radius * 0.16);
+    const spoke = new THREE.BoxGeometry(halfWidth * 0.2, radius * 0.84, radius * 0.17);
     spoke.translate(0, radius * 0.48, 0);
     spoke.rotateX(ang);
-    spoke.translate(halfWidth * 0.78, 0, 0);
+    spoke.translate(halfWidth * 0.8, 0, 0);
     parts.push(spoke);
+  }
+  return mergeVehicleParts(parts);
+}
+
+function createSteelRimGeo(radius: number, halfWidth: number): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  const outerRing = new THREE.TorusGeometry(radius * 0.95, radius * 0.14, 7, 16);
+  outerRing.rotateY(Math.PI * 0.5);
+  outerRing.translate(halfWidth * 0.86, 0, 0);
+  parts.push(outerRing);
+
+  const drum = new THREE.CylinderGeometry(radius * 0.9, radius * 0.55, halfWidth * 0.72, 14);
+  drum.rotateZ(Math.PI * 0.5);
+  drum.translate(halfWidth * 0.52, 0, 0);
+  parts.push(drum);
+
+  const centerCap = new THREE.CylinderGeometry(radius * 0.36, radius * 0.4, halfWidth * 0.46, 12);
+  centerCap.rotateZ(Math.PI * 0.5);
+  centerCap.translate(halfWidth * 0.82, 0, 0);
+  parts.push(centerCap);
+
+  // Heavy commercial lug bosses
+  for (let i = 0; i < 6; i++) {
+    const ang = (i / 6) * Math.PI * 2;
+    const lug = new THREE.CylinderGeometry(radius * 0.08, radius * 0.08, halfWidth * 0.22, 6);
+    lug.rotateZ(Math.PI * 0.5);
+    lug.translate(halfWidth * 0.92, Math.cos(ang) * radius * 0.58, Math.sin(ang) * radius * 0.58);
+    parts.push(lug);
   }
   return mergeVehicleParts(parts);
 }
@@ -185,8 +223,13 @@ export function createSharedVehicleResources(
   shadowTex: THREE.CanvasTexture,
   isMobile: boolean,
 ): SharedVehicleResources {
+  const tireTex = createTireTexture();
+  tireTex.map.anisotropy = isMobile ? 2 : 4;
+  tireTex.bump.anisotropy = isMobile ? 2 : 4;
+
   const wheelGeo = createLatheTireGeo(0.35, 0.24, isMobile ? 14 : 18);
   const rimGeo = createAlloyRimGeo(0.215, 0.12);
+  const steelRimGeo = createSteelRimGeo(0.215, 0.12);
   const smallWheelGeo = createLatheTireGeo(0.24, 0.16, 12);
   const smallRimGeo = createAlloyRimGeo(0.145, 0.08);
 
@@ -249,6 +292,68 @@ export function createSharedVehicleResources(
     ],
     2.28,
     0.06,
+    [],
+  );
+
+  // Rugged Single/Double-Cab Utility Pickup (Bolero Camper / Hilux style)
+  const pickupCabGeo = makeSilhouetteWithArches(
+    [
+      [-2.48, 0.36],
+      [-2.45, 0.94],
+      [-1.36, 1.12],
+      [-0.78, 1.72],
+      [0.34, 1.72],
+      [0.38, 0.36],
+    ],
+    1.86,
+    0.065,
+    [{ z: -1.60, y: 0.39, r: 0.44 }],
+  );
+  const pickupBedGeo = (() => {
+    // Sculpted side walls + tailgate frame surrounding an open cargo bed
+    const bedWallLeft = makeSilhouetteWithArches(
+      [
+        [0.42, 0.36],
+        [0.42, 1.12],
+        [2.44, 1.12],
+        [2.48, 0.38],
+      ],
+      0.16,
+      0.035,
+      [{ z: 1.48, y: 0.39, r: 0.44 }],
+    );
+    bedWallLeft.translate(-0.85, 0, 0);
+
+    const bedWallRight = makeSilhouetteWithArches(
+      [
+        [0.42, 0.36],
+        [0.42, 1.12],
+        [2.44, 1.12],
+        [2.48, 0.38],
+      ],
+      0.16,
+      0.035,
+      [{ z: 1.48, y: 0.39, r: 0.44 }],
+    );
+    bedWallRight.translate(0.85, 0, 0);
+
+    const bedFloor = new THREE.BoxGeometry(1.62, 0.24, 2.02);
+    bedFloor.translate(0, 0.56, 1.44);
+
+    const tailgate = new THREE.BoxGeometry(1.76, 0.64, 0.14);
+    tailgate.translate(0, 0.80, 2.41);
+
+    return mergeVehicleParts([bedWallLeft, bedWallRight, bedFloor, tailgate]);
+  })();
+  const pickupGlassGeo = makeSilhouetteWithArches(
+    [
+      [-1.30, 1.16],
+      [-0.78, 1.63],
+      [0.26, 1.63],
+      [0.32, 1.16],
+    ],
+    1.885,
+    0.02,
     [],
   );
 
@@ -421,21 +526,21 @@ export function createSharedVehicleResources(
       ? isMobile
         ? new THREE.MeshStandardMaterial({
             color,
-            roughness: 0.22,
-            metalness: 0.52,
-            envMapIntensity: 1.35,
+            roughness: 0.28,
+            metalness: 0.42,
+            envMapIntensity: 1.3,
           })
         : new THREE.MeshPhysicalMaterial({
             color,
-            roughness: 0.18,
-            metalness: 0.58,
-            clearcoat: 0.88,
-            clearcoatRoughness: 0.08,
-            envMapIntensity: 1.45,
+            roughness: 0.26,
+            metalness: 0.44,
+            clearcoat: 0.9,
+            clearcoatRoughness: 0.1,
+            envMapIntensity: 1.42,
           })
       : new THREE.MeshStandardMaterial({
           color,
-          roughness: 0.42,
+          roughness: 0.4,
           metalness: 0.22,
         });
     pooledPaintMats.set(key, mat);
@@ -445,29 +550,37 @@ export function createSharedVehicleResources(
   const glassMat = isMobile
     ? new THREE.MeshStandardMaterial({
         color: '#0e1726',
-        roughness: 0.08,
-        metalness: 0.78,
-        envMapIntensity: 1.55,
+        roughness: 0.16,
+        metalness: 0.38,
+        envMapIntensity: 1.4,
       })
     : new THREE.MeshPhysicalMaterial({
         color: '#0d1624',
-        roughness: 0.05,
-        metalness: 0.45,
+        roughness: 0.12,
+        metalness: 0.18,
         clearcoat: 1.0,
-        clearcoatRoughness: 0.04,
+        clearcoatRoughness: 0.05,
         reflectivity: 0.95,
-        envMapIntensity: 1.7,
+        envMapIntensity: 1.65,
       });
 
   const tireMat = new THREE.MeshStandardMaterial({
-    color: '#17171b',
-    roughness: 0.86,
+    color: '#202228',
+    map: tireTex.map,
+    bumpMap: tireTex.bump,
+    bumpScale: 0.032,
+    roughness: 0.84,
     metalness: 0.04,
   });
   const rimMat = new THREE.MeshStandardMaterial({
-    color: '#d8e0ea',
-    metalness: 0.86,
-    roughness: 0.22,
+    color: '#dce3ec',
+    metalness: 0.82,
+    roughness: 0.26,
+  });
+  const steelRimMat = new THREE.MeshStandardMaterial({
+    color: '#9aa4b2',
+    metalness: 0.62,
+    roughness: 0.42,
   });
   const grilleMat = new THREE.MeshStandardMaterial({
     color: '#12151c',
@@ -498,9 +611,9 @@ export function createSharedVehicleResources(
     roughness: 0.28,
   });
   const chromeMat = new THREE.MeshStandardMaterial({
-    color: '#d4dde7',
-    metalness: 0.86,
-    roughness: 0.2,
+    color: '#d8e0e9',
+    metalness: 0.84,
+    roughness: 0.26,
   });
   const tarpMat = new THREE.MeshStandardMaterial({
     color: '#1e3a5f',
@@ -517,16 +630,25 @@ export function createSharedVehicleResources(
     roughness: 0.4,
     metalness: 0.1,
   });
+  const cargoMat = new THREE.MeshStandardMaterial({
+    color: '#8c6239',
+    roughness: 0.85,
+    metalness: 0.05,
+  });
 
   return {
     wheelGeo,
     rimGeo,
+    steelRimGeo,
     smallWheelGeo,
     smallRimGeo,
     busBodyGeo,
     busGlassGeo,
     truckCabGeo,
     truckTarpGeo,
+    pickupCabGeo,
+    pickupBedGeo,
+    pickupGlassGeo,
     vanBodyGeo,
     vanGlassGeo,
     sedanBodyGeo,
@@ -537,8 +659,11 @@ export function createSharedVehicleResources(
     hatchGlassGeo,
     autoBodyGeo,
     autoCanopyGeo,
+    tireTexMap: tireTex.map,
+    tireTexBump: tireTex.bump,
     tireMat,
     rimMat,
+    steelRimMat,
     glassMat,
     grilleMat,
     wheelWellMat,
@@ -549,18 +674,23 @@ export function createSharedVehicleResources(
     tarpMat,
     riderMat,
     plateMat,
+    cargoMat,
     shadowTex,
     contactShadowMat,
     getPaintMat,
     dispose: () => {
       wheelGeo.dispose();
       rimGeo.dispose();
+      steelRimGeo.dispose();
       smallWheelGeo.dispose();
       smallRimGeo.dispose();
       busBodyGeo.dispose();
       busGlassGeo.dispose();
       truckCabGeo.dispose();
       truckTarpGeo.dispose();
+      pickupCabGeo.dispose();
+      pickupBedGeo.dispose();
+      pickupGlassGeo.dispose();
       vanBodyGeo.dispose();
       vanGlassGeo.dispose();
       sedanBodyGeo.dispose();
@@ -571,8 +701,11 @@ export function createSharedVehicleResources(
       hatchGlassGeo.dispose();
       autoBodyGeo.dispose();
       autoCanopyGeo.dispose();
+      tireTex.map.dispose();
+      tireTex.bump.dispose();
       tireMat.dispose();
       rimMat.dispose();
+      steelRimMat.dispose();
       glassMat.dispose();
       grilleMat.dispose();
       wheelWellMat.dispose();
@@ -583,6 +716,7 @@ export function createSharedVehicleResources(
       tarpMat.dispose();
       riderMat.dispose();
       plateMat.dispose();
+      cargoMat.dispose();
       contactShadowMat.dispose();
       shadowTex.dispose();
       for (const m of pooledPaintMats.values()) m.dispose();
@@ -595,6 +729,7 @@ function WheelAssembly({
   pos,
   scale,
   isSmall,
+  isSteel,
   isRight,
   shared,
   registerSteer,
@@ -603,20 +738,22 @@ function WheelAssembly({
   pos: readonly [number, number, number];
   scale?: readonly [number, number, number];
   isSmall?: boolean;
+  isSteel?: boolean;
   isRight?: boolean;
   shared: SharedVehicleResources;
   registerSteer?: (g: THREE.Group | null) => void;
   registerSpin?: (g: THREE.Group | null) => void;
 }) {
   const tireGeo = isSmall ? shared.smallWheelGeo : shared.wheelGeo;
-  const rimGeo = isSmall ? shared.smallRimGeo : shared.rimGeo;
+  const rimGeo = isSmall ? shared.smallRimGeo : isSteel ? shared.steelRimGeo : shared.rimGeo;
+  const rimMaterial = isSteel ? shared.steelRimMat : shared.rimMat;
 
   return (
     <group position={pos} scale={scale} ref={registerSteer}>
       <group ref={registerSpin}>
         <mesh geometry={tireGeo} material={shared.tireMat} castShadow />
         <group rotation={[0, isRight ? 0 : Math.PI, 0]}>
-          <mesh geometry={rimGeo} material={shared.rimMat} />
+          <mesh geometry={rimGeo} material={rimMaterial} />
         </group>
       </group>
     </group>
@@ -648,7 +785,12 @@ export function DetailedVehicleMesh({
   registerWheelSteer?: (index: number, grp: THREE.Group | null) => void;
   registerWheelSpin?: (index: number, grp: THREE.Group | null) => void;
 }) {
-  const isGlossy = kind === 'sedan' || kind === 'suv' || kind === 'hatchback' || kind === 'van';
+  const isGlossy =
+    kind === 'sedan' ||
+    kind === 'suv' ||
+    kind === 'hatchback' ||
+    kind === 'van' ||
+    kind === 'pickup';
   const primaryMat = shared.getPaintMat(primaryColor, isGlossy);
   const secondaryMat = shared.getPaintMat(secondaryColor, false);
   const rearLampMat = brakeMat ?? shared.taillightMat;
@@ -731,20 +873,37 @@ export function DetailedVehicleMesh({
           <mesh position={[0, 2.96, 1.3]} material={shared.tarpMat} castShadow>
             <boxGeometry args={[1.82, 0.24, 3.4]} />
           </mesh>
-          {/* Paired Headlamps, Indicators & Taillights */}
+          {/* Paired Headlamps with dark bezels, Fog lamps, Indicators & Taillights */}
           {[-0.86, 0.86].map((lx, i) => (
-            <group key={`hl-${i}`} position={[lx, 0.82, -4.56]}>
-              <mesh material={shared.headlightMat}>
-                <boxGeometry args={[0.3, 0.16, 0.05]} />
+            <group key={`hl-${i}`} position={[lx, 0.82, -4.55]}>
+              <mesh position={[0, 0, -0.005]} material={shared.grilleMat}>
+                <boxGeometry args={[0.42, 0.21, 0.04]} />
               </mesh>
-              <mesh position={[lx > 0 ? 0.2 : -0.2, 0, 0]} material={shared.indicatorMat}>
-                <boxGeometry args={[0.09, 0.14, 0.05]} />
+              <mesh position={[0, 0, 0.01]} material={shared.headlightMat}>
+                <boxGeometry args={[0.3, 0.16, 0.04]} />
+              </mesh>
+              <mesh position={[lx > 0 ? 0.2 : -0.2, 0, 0.01]} material={shared.indicatorMat}>
+                <boxGeometry args={[0.09, 0.14, 0.04]} />
+              </mesh>
+              <mesh position={[0, -0.24, 0.02]} material={shared.headlightMat}>
+                <boxGeometry args={[0.16, 0.09, 0.04]} />
               </mesh>
             </group>
           ))}
           {[-0.88, 0.88].map((lx, i) => (
-            <mesh key={`tl-${i}`} position={[lx, 0.86, 4.56]} material={rearLampMat}>
-              <boxGeometry args={[0.28, 0.22, 0.05]} />
+            <group key={`tl-${i}`} position={[lx, 0.86, 4.56]}>
+              <mesh material={rearLampMat}>
+                <boxGeometry args={[0.28, 0.22, 0.05]} />
+              </mesh>
+              <mesh position={[0, -0.15, 0]} material={shared.indicatorMat}>
+                <boxGeometry args={[0.26, 0.07, 0.05]} />
+              </mesh>
+            </group>
+          ))}
+          {/* Rear Mudflaps */}
+          {[-1.02, 1.02].map((mx, i) => (
+            <mesh key={`bmf-${i}`} position={[mx, 0.26, 3.22]} material={shared.wheelWellMat}>
+              <boxGeometry args={[0.32, 0.26, 0.04]} />
             </mesh>
           ))}
         </group>
@@ -761,6 +920,7 @@ export function DetailedVehicleMesh({
             key={idx}
             pos={pos}
             scale={[1.2, 1.25, 1.25]}
+            isSteel
             isRight={pos[0] > 0}
             shared={shared}
             registerSteer={idx < 2 && registerWheelSteer ? (g) => registerWheelSteer(idx, g) : undefined}
@@ -849,20 +1009,33 @@ export function DetailedVehicleMesh({
             <boxGeometry args={[2.12, 0.58, 0.06]} />
             <meshStandardMaterial color="#facc15" roughness={0.5} />
           </mesh>
-          {/* Headlamps, Indicators & Taillights */}
+          {/* Headlamps with dark bezels, Indicators & Taillights + Mudflaps */}
           {[-0.82, 0.82].map((lx, i) => (
-            <group key={`hl-${i}`} position={[lx, 0.84, -3.65]}>
-              <mesh material={shared.headlightMat}>
-                <boxGeometry args={[0.28, 0.16, 0.05]} />
+            <group key={`hl-${i}`} position={[lx, 0.84, -3.64]}>
+              <mesh material={shared.grilleMat}>
+                <boxGeometry args={[0.42, 0.2, 0.04]} />
               </mesh>
-              <mesh position={[lx > 0 ? 0.18 : -0.18, 0, 0]} material={shared.indicatorMat}>
-                <boxGeometry args={[0.08, 0.14, 0.05]} />
+              <mesh position={[0, 0, -0.015]} material={shared.headlightMat}>
+                <boxGeometry args={[0.28, 0.16, 0.04]} />
+              </mesh>
+              <mesh position={[lx > 0 ? 0.18 : -0.18, 0, -0.015]} material={shared.indicatorMat}>
+                <boxGeometry args={[0.08, 0.14, 0.04]} />
               </mesh>
             </group>
           ))}
           {[-0.86, 0.86].map((lx, i) => (
-            <mesh key={`tl-${i}`} position={[lx, 0.72, 3.86]} material={rearLampMat}>
-              <boxGeometry args={[0.28, 0.18, 0.05]} />
+            <group key={`tl-${i}`} position={[lx, 0.72, 3.86]}>
+              <mesh material={rearLampMat}>
+                <boxGeometry args={[0.28, 0.18, 0.05]} />
+              </mesh>
+              <mesh position={[lx > 0 ? 0.16 : -0.16, 0, 0]} material={shared.indicatorMat}>
+                <boxGeometry args={[0.09, 0.16, 0.05]} />
+              </mesh>
+            </group>
+          ))}
+          {[-1.02, 1.02].map((mx, i) => (
+            <mesh key={`tmf-${i}`} position={[mx, 0.28, 2.88]} material={shared.wheelWellMat}>
+              <boxGeometry args={[0.34, 0.28, 0.04]} />
             </mesh>
           ))}
         </group>
@@ -879,6 +1052,159 @@ export function DetailedVehicleMesh({
             key={idx}
             pos={pos}
             scale={[1.25, 1.25, 1.25]}
+            isSteel
+            isRight={pos[0] > 0}
+            shared={shared}
+            registerSteer={idx < 2 && registerWheelSteer ? (g) => registerWheelSteer(idx, g) : undefined}
+            registerSpin={registerWheelSpin ? (g) => registerWheelSpin(idx, g) : undefined}
+          />
+        ))}
+      </group>
+    );
+  }
+
+  if (kind === 'pickup') {
+    return (
+      <group>
+        <mesh
+          ref={registerShadow}
+          position={[0, 0.03, 0]}
+          rotation={[-Math.PI / 2, 0, 0]}
+          material={shared.contactShadowMat}
+          renderOrder={1}
+        >
+          <planeGeometry args={shadowSize} />
+        </mesh>
+
+        <group ref={registerBody}>
+          {/* Sculpted Pickup Cab & Open Rear Cargo Bed */}
+          <mesh geometry={shared.pickupCabGeo} material={primaryMat} castShadow receiveShadow />
+          <mesh geometry={shared.pickupBedGeo} material={primaryMat} castShadow receiveShadow />
+          {/* Dark Underbody Chassis, Wheel Wells & Bed Liner */}
+          <mesh position={[0, 0.42, 0]} material={shared.wheelWellMat}>
+            <boxGeometry args={[1.46, 0.24, 4.15]} />
+          </mesh>
+          <mesh position={[0, 0.69, 1.44]} material={shared.wheelWellMat}>
+            <boxGeometry args={[1.56, 0.05, 1.94]} />
+          </mesh>
+          {/* Cab Windshield, Side Windows, Rear Glass & B-Pillar */}
+          <mesh geometry={shared.pickupGlassGeo} material={shared.glassMat} />
+          <mesh position={[0, 1.38, -0.45]} material={shared.grilleMat}>
+            <boxGeometry args={[1.9, 0.48, 0.075]} />
+          </mesh>
+          {/* Tubular Cab Guard / Roll Bar & Bed Tie-Down Rails */}
+          {[-0.78, 0.78].map((rx, i) => (
+            <mesh key={`prb-${i}`} position={[rx, 1.42, 0.46]} material={shared.grilleMat} castShadow>
+              <cylinderGeometry args={[0.038, 0.038, 0.62, 8]} />
+            </mesh>
+          ))}
+          <mesh position={[0, 1.72, 0.46]} rotation={[0, 0, Math.PI * 0.5]} material={shared.grilleMat} castShadow>
+            <cylinderGeometry args={[0.038, 0.038, 1.62, 8]} />
+          </mesh>
+          {[-0.84, 0.84].map((rx, i) => (
+            <mesh key={`pbr-${i}`} position={[rx, 1.15, 1.46]} material={shared.grilleMat}>
+              <boxGeometry args={[0.04, 0.05, 1.92]} />
+            </mesh>
+          ))}
+          {/* Utility Bed Cargo Crates / Tarped Gear */}
+          <mesh position={[-0.28, 0.9, 1.12]} rotation={[0, 0.08, 0]} material={shared.cargoMat} castShadow>
+            <boxGeometry args={[0.74, 0.38, 0.86]} />
+          </mesh>
+          <mesh position={[0.36, 0.86, 1.72]} rotation={[0, -0.14, 0]} material={shared.tarpMat} castShadow>
+            <boxGeometry args={[0.62, 0.3, 0.78]} />
+          </mesh>
+          {/* Side Footsteps & Lower Rocker Cladding */}
+          {[-0.95, 0.95].map((sx, i) => (
+            <mesh key={`pstep-${i}`} position={[sx, 0.36, -0.45]} material={shared.grilleMat}>
+              <boxGeometry args={[0.1, 0.06, 1.48]} />
+            </mesh>
+          ))}
+          {/* Slatted Front Grille, Chrome Trim & Rugged Front/Rear Bumpers */}
+          <mesh position={[0, 0.74, -2.48]} material={shared.grilleMat}>
+            <boxGeometry args={[1.08, 0.28, 0.06]} />
+          </mesh>
+          <mesh position={[0, 0.78, -2.5]} material={shared.chromeMat}>
+            <boxGeometry args={[1.02, 0.04, 0.03]} />
+          </mesh>
+          <mesh position={[0, 0.42, -2.51]} material={secondaryMat}>
+            <boxGeometry args={[1.82, 0.24, 0.14]} />
+          </mesh>
+          <mesh position={[0, 0.44, 2.5]} material={secondaryMat}>
+            <boxGeometry args={[1.82, 0.22, 0.14]} />
+          </mesh>
+          {/* Tailgate Chrome Handle & License Plates */}
+          <mesh position={[0, 0.98, 2.49]} material={shared.chromeMat}>
+            <boxGeometry args={[0.24, 0.045, 0.03]} />
+          </mesh>
+          <mesh position={[0, 0.43, -2.59]} material={shared.plateMat}>
+            <boxGeometry args={[0.38, 0.09, 0.02]} />
+          </mesh>
+          <mesh position={[0, 0.64, 2.52]} material={shared.plateMat}>
+            <boxGeometry args={[0.38, 0.09, 0.02]} />
+          </mesh>
+          {/* Stalked Wing Mirrors & Door Handles */}
+          {[-1.02, 1.02].map((mx, i) => (
+            <group key={`pm-${i}`} position={[mx, 1.16, -0.78]}>
+              <mesh position={[mx > 0 ? -0.05 : 0.05, 0, 0.03]} material={shared.grilleMat}>
+                <boxGeometry args={[0.1, 0.035, 0.035]} />
+              </mesh>
+              <mesh material={primaryMat}>
+                <boxGeometry args={[0.14, 0.14, 0.12]} />
+              </mesh>
+            </group>
+          ))}
+          {[-0.95, 0.95].map((hx, i) => (
+            <mesh key={`pdh-${i}`} position={[hx, 0.98, -0.18]} material={shared.grilleMat}>
+              <boxGeometry args={[0.03, 0.04, 0.16]} />
+            </mesh>
+          ))}
+          {/* Headlamps with Dark Bezels, Fog Lamps & Multi-Segment Taillights */}
+          {[-0.68, 0.68].map((lx, i) => (
+            <group key={`phl-${i}`} position={[lx, 0.76, -2.47]}>
+              <mesh material={shared.grilleMat}>
+                <boxGeometry args={[0.34, 0.18, 0.04]} />
+              </mesh>
+              <mesh position={[0, 0, -0.01]} material={shared.headlightMat}>
+                <boxGeometry args={[0.24, 0.14, 0.04]} />
+              </mesh>
+              <mesh position={[lx > 0 ? 0.14 : -0.14, 0, -0.01]} material={shared.indicatorMat}>
+                <boxGeometry args={[0.07, 0.13, 0.04]} />
+              </mesh>
+              <mesh position={[0, -0.32, -0.02]} material={shared.headlightMat}>
+                <boxGeometry args={[0.13, 0.07, 0.04]} />
+              </mesh>
+            </group>
+          ))}
+          {[-0.78, 0.78].map((lx, i) => (
+            <group key={`ptl-${i}`} position={[lx, 0.84, 2.48]}>
+              <mesh material={rearLampMat}>
+                <boxGeometry args={[0.14, 0.28, 0.05]} />
+              </mesh>
+              <mesh position={[0, -0.18, 0]} material={shared.indicatorMat}>
+                <boxGeometry args={[0.14, 0.08, 0.05]} />
+              </mesh>
+            </group>
+          ))}
+          {/* Rear Wheel Mudflaps */}
+          {[-0.86, 0.86].map((mx, i) => (
+            <mesh key={`pmf-${i}`} position={[mx, 0.24, 1.98]} material={shared.wheelWellMat}>
+              <boxGeometry args={[0.26, 0.22, 0.04]} />
+            </mesh>
+          ))}
+        </group>
+
+        {(
+          [
+            [-0.90, 0.39, -1.60],
+            [0.90, 0.39, -1.60],
+            [-0.90, 0.39, 1.48],
+            [0.90, 0.39, 1.48],
+          ] as const
+        ).map((pos, idx) => (
+          <WheelAssembly
+            key={idx}
+            pos={pos}
+            scale={[1.06, 1.14, 1.14]}
             isRight={pos[0] > 0}
             shared={shared}
             registerSteer={idx < 2 && registerWheelSteer ? (g) => registerWheelSteer(idx, g) : undefined}
@@ -1018,18 +1344,29 @@ export function DetailedVehicleMesh({
             </mesh>
           ))}
           <mesh geometry={shared.autoCanopyGeo} material={secondaryMat} castShadow />
-          {/* Passenger Grab Rails & Seat */}
+          {/* Passenger Grab Rails, Seat & Rear Spare Tire */}
           <mesh position={[0, 0.72, 0.78]} material={shared.grilleMat}>
             <boxGeometry args={[1.06, 0.22, 0.44]} />
           </mesh>
-          {/* Round Headlamp & Dual Tail Lamps */}
+          <mesh position={[0, 0.62, 1.3]} rotation={[0, Math.PI * 0.5, 0]} material={shared.tireMat} castShadow>
+            <cylinderGeometry args={[0.22, 0.22, 0.14, 12]} />
+          </mesh>
+          {/* Round Headlamp with Chrome Bezel & Dual Tail Lamps */}
+          <mesh position={[0, 0.84, -1.25]} rotation={[Math.PI * 0.5, 0, 0]} material={shared.chromeMat}>
+            <cylinderGeometry args={[0.12, 0.12, 0.05, 12]} />
+          </mesh>
           <mesh position={[0, 0.84, -1.27]} rotation={[Math.PI * 0.5, 0, 0]} material={shared.headlightMat}>
             <cylinderGeometry args={[0.095, 0.095, 0.06, 12]} />
           </mesh>
           {[-0.46, 0.46].map((lx, i) => (
-            <mesh key={`tl-${i}`} position={[lx, 0.62, 1.28]} material={rearLampMat}>
-              <boxGeometry args={[0.18, 0.12, 0.05]} />
-            </mesh>
+            <group key={`tl-${i}`} position={[lx, 0.62, 1.28]}>
+              <mesh material={rearLampMat}>
+                <boxGeometry args={[0.18, 0.12, 0.05]} />
+              </mesh>
+              <mesh position={[lx > 0 ? 0.1 : -0.1, 0, 0]} material={shared.indicatorMat}>
+                <boxGeometry args={[0.06, 0.11, 0.05]} />
+              </mesh>
+            </group>
           ))}
         </group>
 
@@ -1101,18 +1438,29 @@ export function DetailedVehicleMesh({
           <mesh position={[0, 0.42, -0.58]} rotation={[0.3, 0, 0]} material={primaryMat}>
             <boxGeometry args={[0.18, 0.07, 0.34]} />
           </mesh>
-          {/* Saddle, Handlebars & Twin Mirrors */}
+          {/* Saddle, Handlebars, Twin Mirrors, Windscreen & License Plate */}
           <mesh position={[0, 0.78, 0.26]} material={shared.grilleMat} castShadow>
             <boxGeometry args={[0.26, 0.12, 0.66]} />
           </mesh>
           <mesh position={[0, 0.96, -0.46]} material={shared.chromeMat}>
             <boxGeometry args={[0.66, 0.045, 0.06]} />
           </mesh>
+          {[-0.28, 0.28].map((mx, i) => (
+            <mesh key={`bkm-${i}`} position={[mx, 1.07, -0.46]} material={shared.grilleMat}>
+              <boxGeometry args={[0.09, 0.06, 0.04]} />
+            </mesh>
+          ))}
+          <mesh position={[0, 1.02, -0.58]} rotation={[0.35, 0, 0]} material={shared.glassMat}>
+            <boxGeometry args={[0.24, 0.2, 0.025]} />
+          </mesh>
           <mesh position={[0, 0.88, -0.62]} material={shared.headlightMat}>
             <boxGeometry args={[0.16, 0.13, 0.05]} />
           </mesh>
           <mesh position={[0, 0.76, 0.74]} material={rearLampMat}>
             <boxGeometry args={[0.14, 0.09, 0.05]} />
+          </mesh>
+          <mesh position={[0, 0.64, 0.76]} material={shared.plateMat}>
+            <boxGeometry args={[0.16, 0.07, 0.02]} />
           </mesh>
           {withRider && (
             <group>
@@ -1121,6 +1469,9 @@ export function DetailedVehicleMesh({
               </mesh>
               <mesh position={[0, 1.53, 0.02]} material={shared.riderMat} castShadow>
                 <sphereGeometry args={[0.155, 10, 10]} />
+              </mesh>
+              <mesh position={[0, 1.54, -0.12]} material={shared.glassMat}>
+                <boxGeometry args={[0.19, 0.08, 0.06]} />
               </mesh>
             </group>
           )}
@@ -1217,42 +1568,66 @@ export function DetailedVehicleMesh({
         <mesh position={[0, isSuv ? 0.64 : 0.52, bodyLen * 0.5 + 0.04]} material={shared.plateMat}>
           <boxGeometry args={[0.36, 0.085, 0.02]} />
         </mesh>
-        {/* Stalked Side Wing Mirrors */}
+        {/* Stalked Side Wing Mirrors & Body Side Trim / Door Handles */}
         {[-bodyWidth * 0.54, bodyWidth * 0.54].map((mx, i) => (
-          <mesh
-            key={`m-${i}`}
-            position={[mx, isSuv ? 1.12 : 0.94, isHatch ? -0.45 : -0.58]}
-            material={primaryMat}
-          >
-            <boxGeometry args={[0.16, 0.095, 0.13]} />
-          </mesh>
+          <group key={`m-${i}`} position={[mx, isSuv ? 1.12 : 0.94, isHatch ? -0.45 : -0.58]}>
+            <mesh position={[mx > 0 ? -0.05 : 0.05, -0.01, 0.02]} material={shared.grilleMat}>
+              <boxGeometry args={[0.09, 0.03, 0.035]} />
+            </mesh>
+            <mesh material={primaryMat}>
+              <boxGeometry args={[0.16, 0.095, 0.13]} />
+            </mesh>
+          </group>
         ))}
-        {/* SUV Roof Rails */}
+        {[-bodyWidth * 0.505, bodyWidth * 0.505].map((tx, i) => (
+          <group key={`trim-${i}`}>
+            <mesh position={[tx, isSuv ? 0.56 : 0.48, 0]} material={shared.grilleMat}>
+              <boxGeometry args={[0.03, 0.055, wheelZ * 1.45]} />
+            </mesh>
+            <mesh position={[tx, isSuv ? 0.98 : 0.81, -0.18]} material={shared.chromeMat}>
+              <boxGeometry args={[0.03, 0.035, 0.14]} />
+            </mesh>
+            <mesh position={[tx, isSuv ? 0.98 : 0.81, 0.56]} material={shared.chromeMat}>
+              <boxGeometry args={[0.03, 0.035, 0.14]} />
+            </mesh>
+          </group>
+        ))}
+        {/* SUV Roof Rails & Shark-Fin Antenna */}
         {isSuv &&
           [-0.58, 0.58].map((rx, i) => (
             <mesh key={`rail-${i}`} position={[rx, 1.77, 0.42]} material={shared.chromeMat}>
               <boxGeometry args={[0.055, 0.055, 1.85]} />
             </mesh>
           ))}
-        {/* Multi-Element Headlights & Brake Taillights */}
+        <mesh position={[0, isSuv ? 1.76 : 1.45, isSuv ? 1.15 : 0.68]} material={shared.grilleMat}>
+          <boxGeometry args={[0.04, 0.06, 0.12]} />
+        </mesh>
+        {/* Multi-Element Headlights with Bezels, Fog Lamps & Brake Taillights */}
         {[-bodyWidth * 0.34, bodyWidth * 0.34].map((lx, i) => (
-          <group key={`hl-${i}`} position={[lx, isSuv ? 0.72 : 0.61, -bodyLen * 0.5 - 0.02]}>
-            <mesh material={shared.headlightMat}>
+          <group key={`hl-${i}`} position={[lx, isSuv ? 0.72 : 0.61, -bodyLen * 0.5 - 0.01]}>
+            <mesh material={shared.grilleMat}>
+              <boxGeometry args={[0.32, 0.16, 0.035]} />
+            </mesh>
+            <mesh position={[0, 0, -0.012]} material={shared.headlightMat}>
               <boxGeometry args={[0.24, 0.13, 0.04]} />
             </mesh>
-            <mesh position={[lx > 0 ? 0.13 : -0.13, 0, 0]} material={shared.indicatorMat}>
+            <mesh position={[lx > 0 ? 0.13 : -0.13, 0, -0.012]} material={shared.indicatorMat}>
               <boxGeometry args={[0.07, 0.12, 0.04]} />
+            </mesh>
+            <mesh position={[0, isSuv ? -0.34 : -0.24, -0.02]} material={shared.headlightMat}>
+              <boxGeometry args={[0.12, 0.06, 0.04]} />
             </mesh>
           </group>
         ))}
         {[-bodyWidth * 0.34, bodyWidth * 0.34].map((lx, i) => (
-          <mesh
-            key={`tl-${i}`}
-            position={[lx, isSuv ? 0.79 : 0.66, bodyLen * 0.5 + 0.02]}
-            material={rearLampMat}
-          >
-            <boxGeometry args={[0.3, 0.14, 0.05]} />
-          </mesh>
+          <group key={`tl-${i}`} position={[lx, isSuv ? 0.79 : 0.66, bodyLen * 0.5 + 0.02]}>
+            <mesh material={rearLampMat}>
+              <boxGeometry args={[0.3, 0.14, 0.05]} />
+            </mesh>
+            <mesh position={[lx > 0 ? -0.1 : 0.1, -0.03, 0.005]} material={shared.indicatorMat}>
+              <boxGeometry args={[0.08, 0.06, 0.05]} />
+            </mesh>
+          </group>
         ))}
       </group>
 

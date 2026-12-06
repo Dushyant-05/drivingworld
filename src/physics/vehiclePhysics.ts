@@ -638,8 +638,8 @@ export class RapierSportsCarController {
     let maxSteerSpeed: number;
     if (isSteeringActive) {
       const counterSteerBlend = THREE.MathUtils.clamp(-steerTarget * this.smoothSteerInput, 0, 1);
-      const baseOmega = THREE.MathUtils.lerp(13.5, 8.6, speedCurve) * this.steeringSensitivity;
-      const baseMaxSpeed = THREE.MathUtils.lerp(4.0, 2.35, speedCurve) * this.steeringSensitivity;
+      const baseOmega = THREE.MathUtils.lerp(16.5, 11.2, speedCurve) * this.steeringSensitivity;
+      const baseMaxSpeed = THREE.MathUtils.lerp(5.2, 3.2, speedCurve) * this.steeringSensitivity;
       steerOmega = baseOmega * (1.0 + 0.22 * counterSteerBlend);
       maxSteerSpeed = baseMaxSpeed * (1.0 + 0.28 * counterSteerBlend);
     } else {
@@ -648,12 +648,12 @@ export class RapierSportsCarController {
         1.0 - THREE.MathUtils.smoothstep(this.driftFactor, 0.14, 0.58) * 0.22;
       steerOmega =
         THREE.MathUtils.lerp(
-          6.2,
-          9.6,
-          THREE.MathUtils.lerp(0.18, 1.0, speedCurve) * movingBlend,
+          7.8,
+          12.0,
+          THREE.MathUtils.lerp(0.22, 1.0, speedCurve) * movingBlend,
         ) * driftReturnScale;
       maxSteerSpeed =
-        THREE.MathUtils.lerp(2.2, 3.1, movingBlend * speedCurve) * driftReturnScale;
+        THREE.MathUtils.lerp(2.8, 3.8, movingBlend * speedCurve) * driftReturnScale;
     }
 
     [this.smoothSteerInput, this.steerVelocity] = smoothCriticallyDamped(
@@ -666,8 +666,8 @@ export class RapierSportsCarController {
     );
     this.smoothSteerInput = THREE.MathUtils.clamp(this.smoothSteerInput, -1, 1);
 
-    // Tight MM540 turning lock (~32 deg at low speed -> ~5.5 deg at highway cruise)
-    const baseMaxSteer = THREE.MathUtils.lerp(0.56, 0.095, speedCurve);
+    // Tight MM540 turning lock (~34 deg at low speed -> ~11 deg at highway cruise)
+    const baseMaxSteer = THREE.MathUtils.lerp(0.59, 0.11, speedCurve);
     const driftSteerAuthority =
       1.0 + THREE.MathUtils.smoothstep(this.driftFactor, 0.14, 0.55) * 0.38;
     this.steerAngle = this.smoothSteerInput * baseMaxSteer * driftSteerAuthority;
@@ -748,12 +748,12 @@ export class RapierSportsCarController {
     const shiftTorqueScale =
       this.shiftBlendTimer > 0 ? 1.0 - 0.30 * Math.sin(shiftProgress * Math.PI) : 1.0;
 
-    const launchRamp = THREE.MathUtils.smoothstep(speedKmh, 0, 10) * 0.25 + 0.75;
-    // Authentic vintage diesel off-road top speed taper (~126-132 km/h)
-    const highSpeedTaper = 1.0 - THREE.MathUtils.smoothstep(speedKmh, 112, 134) * 0.72;
+    const launchRamp = THREE.MathUtils.smoothstep(speedKmh, 0, 10) * 0.22 + 0.78;
+    // Authentic vintage diesel off-road top speed taper (~148-154 km/h)
+    const highSpeedTaper = 1.0 - THREE.MathUtils.smoothstep(speedKmh, 138, 156) * 0.65;
 
-    const progressiveThrottle = this.smoothThrottle * (0.72 + 0.28 * this.smoothThrottle);
-    const progressiveBrake = this.smoothBrake * (0.74 + 0.26 * this.smoothBrake);
+    const progressiveThrottle = this.smoothThrottle * (0.64 + 0.36 * this.smoothThrottle);
+    const progressiveBrake = this.smoothBrake * (0.68 + 0.32 * this.smoothBrake);
 
     let driveForceTotal = 0;
     let isBrakingFlag = false;
@@ -763,11 +763,11 @@ export class RapierSportsCarController {
       driveForceTotal = 0;
     } else if (this.gearMode === 'R') {
       const forwardStopBlend = THREE.MathUtils.smoothstep(forwardSpeed, 0.05, 0.55);
-      const revSpeedTaper = 1.0 - THREE.MathUtils.smoothstep(-forwardSpeed, 9.5, 12.0);
-      const brakeDrive = -progressiveBrake * 13200 * forwardStopBlend;
+      const revSpeedTaper = 1.0 - THREE.MathUtils.smoothstep(-forwardSpeed, 11.5, 14.0);
+      const brakeDrive = -progressiveBrake * 14500 * forwardStopBlend;
       const revDrive =
         -progressiveBrake *
-        5800 *
+        6800 *
         this.reverseEngageBlend *
         revSpeedTaper *
         (1 - forwardStopBlend);
@@ -776,12 +776,12 @@ export class RapierSportsCarController {
     } else if (this.gearMode === 'D') {
       if (progressiveThrottle > 0.0005) {
         const tcsScale =
-          this.tractionControl && !inputs.handbrake && this.driftFactor > 0.18
-            ? 1.0 - THREE.MathUtils.clamp((this.driftFactor - 0.18) * 0.55, 0, 0.35)
+          this.tractionControl && !inputs.handbrake && this.driftFactor > 0.24
+            ? 1.0 - THREE.MathUtils.clamp((this.driftFactor - 0.24) * 0.45, 0, 0.28)
             : 1.0;
         const rawDrive =
           progressiveThrottle *
-          5400 *
+          6850 *
           torqueCurve *
           (activeGearRatio / 2.26) *
           (FINAL_DRIVE / 4.10) *
@@ -789,7 +789,7 @@ export class RapierSportsCarController {
           highSpeedTaper *
           shiftTorqueScale *
           tcsScale;
-        driveForceTotal = Math.min(rawDrive, 10200);
+        driveForceTotal = Math.min(rawDrive, 12800);
       }
       if (this.smoothBrake > 0.02 || inputs.brake > 0.05) {
         isBrakingFlag = true;

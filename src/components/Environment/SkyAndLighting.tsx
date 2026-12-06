@@ -5,6 +5,12 @@ import * as THREE from 'three';
 import { useFrame } from '@react-three/fiber';
 import { Environment, Lightformer } from '@react-three/drei';
 import type { GraphicsQuality, VehicleTelemetry } from '@/src/types/game';
+import {
+  FOG_BASE_COLOR,
+  SKY_BG_COLOR,
+  SUN_DIR,
+  SUN_OFFSET,
+} from '@/src/world/atmosphere';
 
 interface SkyAndLightingProps {
   telemetryRef: React.MutableRefObject<VehicleTelemetry | null>;
@@ -14,14 +20,11 @@ interface SkyAndLightingProps {
   isMobile?: boolean;
 }
 
-// Golden afternoon sun angle (lower on horizon for dramatic Assam valley shadows & rim highlights)
-const SUN_OFFSET = new THREE.Vector3(110, 48, -94);
-const SUN_DIR = SUN_OFFSET.clone().normalize();
 const _sunRight = new THREE.Vector3().crossVectors(new THREE.Vector3(0, 1, 0), SUN_DIR).normalize();
 const _sunUp = new THREE.Vector3().crossVectors(SUN_DIR, _sunRight).normalize();
 const _targetPos = new THREE.Vector3();
-const SHADOW_FRUSTUM_HALF_DESKTOP = 66;
-const SHADOW_FRUSTUM_HALF_MOBILE = 50;
+const SHADOW_FRUSTUM_HALF_DESKTOP = 62;
+const SHADOW_FRUSTUM_HALF_MOBILE = 46;
 
 const SKY_VERT = /* glsl */ `
   varying vec3 vWorldDir;
@@ -71,52 +74,82 @@ const SKY_FRAG = /* glsl */ `
     float elev = clamp(dir.y, 0.0, 1.0);
     float sunDot = max(dot(dir, uSunDir), 0.0);
 
-    // Crisp Eastern Himalayan Rayleigh zenith-to-horizon gradient with golden hour warmth
-    vec3 zenithCol = vec3(0.10, 0.34, 0.68);
-    vec3 midSkyCol = vec3(0.39, 0.64, 0.86);
-    vec3 horizonCool = vec3(0.76, 0.85, 0.91);
-    vec3 horizonWarm = vec3(0.99, 0.84, 0.65);
+    // 4-stop Himalayan Rayleigh zenith-to-horizon gradient
+    vec3 zenithCol = vec3(0.08, 0.27, 0.59);
+    vec3 upperMidCol = vec3(0.24, 0.52, 0.81);
+    vec3 lowerSkyCol = vec3(0.55, 0.75, 0.90);
+    vec3 horizonCool = vec3(0.69, 0.80, 0.88);
+    vec3 horizonWarm = vec3(0.95, 0.83, 0.67);
 
-    vec3 sky = mix(horizonCool, midSkyCol, pow(elev, 0.40));
-    sky = mix(sky, zenithCol, smoothstep(0.15, 0.84, elev));
+    vec3 sky = mix(horizonCool, lowerSkyCol, smoothstep(0.0, 0.14, elev));
+    sky = mix(sky, upperMidCol, smoothstep(0.09, 0.44, elev));
+    sky = mix(sky, zenithCol, smoothstep(0.34, 0.92, elev));
 
-    // Mie forward-scattering golden afternoon glow, crepuscular god-ray halo & solar disc
-    float horizonGlow = pow(1.0 - elev, 3.2) * pow(sunDot, 2.2);
-    sky = mix(sky, horizonWarm, clamp(horizonGlow * 0.84, 0.0, 0.72));
+    // Synchronized horizon atmospheric Mie glow & solar halo
+    float sunAzimuthGlow = pow(sunDot, 2.0) * pow(1.0 - elev, 2.6);
+    sky = mix(sky, horizonWarm, clamp(sunAzimuthGlow * 0.72, 0.0, 0.68));
 
-    float sunHalo = pow(sunDot, 12.0) * 0.42 + pow(sunDot, 110.0) * 0.85;
-    sky += vec3(1.0, 0.88, 0.65) * sunHalo;
-    float godRayShaft = pow(max(0.0, dot(dir, uSunDir)), 32.0) * 0.28;
-    sky += vec3(0.98, 0.92, 0.80) * godRayShaft;
+    float sunHalo = pow(sunDot, 10.0) * 0.24 + pow(sunDot, 84.0) * 0.62;
+    sky += vec3(1.0, 0.86, 0.62) * sunHalo;
+    float godRayShaft = pow(sunDot, 28.0) * (1.0 - elev * 0.55) * 0.16;
+    sky += vec3(0.98, 0.90, 0.76) * godRayShaft;
 
-    float sunDisc = smoothstep(0.99952, 0.99986, sunDot);
-    sky += vec3(2.2, 1.9, 1.5) * sunDisc;
+    float sunDisc = smoothstep(0.99945, 0.99985, sunDot);
+    sky += vec3(1.85, 1.58, 1.24) * sunDisc;
 
-    // Animated volumetric-style FBM cumulus cloud canopy with silver rims
-    if (dir.y > 0.015) {
-      vec2 cloudUV = dir.xz / (dir.y + 0.14);
-      vec2 windOffset = vec2(uTime * 0.014, uTime * 0.006);
-
-      float baseNoise = fbmClouds(cloudUV * 0.82 + windOffset);
-      float detailNoise = uCloudDetail > 0.5
-        ? vnoise(cloudUV * 3.4 + windOffset * 1.9) * 0.16
-        : 0.0;
-      float density = smoothstep(0.46, 0.78, baseNoise + detailNoise);
-
-      float shadowNoise = fbmClouds(cloudUV * 0.82 + windOffset + uSunDir.xz * 0.12);
-      float litFactor = clamp(0.65 + (baseNoise - shadowNoise) * 2.8 + pow(sunDot, 3.0) * 0.48, 0.0, 1.0);
-
-      vec3 cloudDark = vec3(0.55, 0.64, 0.75);
-      vec3 cloudLit = mix(vec3(0.98, 0.98, 0.97), vec3(1.0, 0.92, 0.76), pow(sunDot, 2.2) * 0.72);
-      vec3 cloudCol = mix(cloudDark, cloudLit, litFactor);
-
-      float horizonFade = smoothstep(0.015, 0.24, dir.y);
-      sky = mix(sky, cloudCol, density * horizonFade * 0.88);
+    // 1. High-altitude wispy cirrus streaks (sheared upper-troposphere wind layer)
+    if (dir.y > 0.025) {
+      vec2 cirrusUV = dir.xz / (dir.y + 0.24);
+      vec2 cirrusShear = mat2(0.88, -0.47, 0.47, 0.88) * (cirrusUV * vec2(0.42, 1.48));
+      vec2 cirrusDrift = vec2(uTime * 0.005, uTime * 0.002);
+      float cWarp = vnoise(cirrusShear * 0.9 + cirrusDrift) * 0.55;
+      float cirrusNoise = vnoise(cirrusShear * 1.8 + cirrusDrift + vec2(cWarp, -cWarp * 0.6));
+      float cirrusMask = smoothstep(0.56, 0.86, cirrusNoise) * smoothstep(0.025, 0.26, dir.y);
+      vec3 cirrusCol = mix(vec3(0.92, 0.94, 0.97), vec3(1.0, 0.91, 0.78), pow(sunDot, 2.2) * 0.55);
+      sky = mix(sky, cirrusCol, cirrusMask * 0.26);
     }
+
+    // 2. Sculpted mid-altitude cumulus formations with warm tops, cool undersides & silver linings
+    if (dir.y > 0.012) {
+      vec2 cloudUV = dir.xz / (dir.y + 0.14);
+      vec2 windOffset = vec2(uTime * 0.012, uTime * 0.005);
+
+      float warp = uCloudDetail > 0.5 ? (vnoise(cloudUV * 0.45 + windOffset * 0.6) - 0.5) * 0.35 : 0.0;
+      vec2 pCloud = cloudUV * 0.78 + windOffset + vec2(warp, -warp * 0.7);
+      float baseNoise = fbmClouds(pCloud);
+      float detailNoise = uCloudDetail > 0.5
+        ? vnoise(cloudUV * 3.1 + windOffset * 1.8) * 0.14
+        : 0.0;
+      float rawDensity = baseNoise + detailNoise;
+      float density = smoothstep(0.47, 0.79, rawDensity);
+
+      float shadowNoise = fbmClouds(pCloud + uSunDir.xz * 0.13);
+      float selfShadow = clamp(0.62 + (baseNoise - shadowNoise) * 2.9, 0.0, 1.0);
+      float sunForward = pow(sunDot, 2.4);
+
+      vec3 cloudShadowCol = mix(vec3(0.46, 0.57, 0.70), vec3(0.60, 0.65, 0.72), sunForward * 0.45);
+      vec3 cloudLitCol = mix(vec3(0.97, 0.97, 0.96), vec3(1.0, 0.89, 0.71), sunForward * 0.68);
+      vec3 cloudCol = mix(cloudShadowCol, cloudLitCol, selfShadow);
+
+      // Subtle silver-lining rim glow on thin cloud edges near the sun
+      float edgeRim = smoothstep(0.42, 0.58, rawDensity) * (1.0 - smoothstep(0.58, 0.82, rawDensity));
+      cloudCol += vec3(1.0, 0.91, 0.75) * edgeRim * pow(sunDot, 3.8) * 0.45;
+
+      // Perspective horizon fade blends distant clouds softly into horizon haze
+      float horizonFade = smoothstep(0.012, 0.21, dir.y);
+      vec3 distantCloudTarget = mix(horizonCool, horizonWarm, pow(sunDot, 2.0) * 0.68);
+      cloudCol = mix(distantCloudTarget, cloudCol, smoothstep(0.012, 0.16, dir.y));
+      sky = mix(sky, cloudCol, density * horizonFade * 0.86);
+    }
+
+    // Subtle luminous haze band right along horizon line
+    float horizonBand = exp(-abs(dir.y) * 26.0);
+    vec3 horizonHaze = mix(horizonCool, horizonWarm, pow(sunDot, 2.0) * 0.68);
+    sky = mix(sky, horizonHaze, horizonBand * 0.42);
 
     // Sub-horizon earth mist blend
     if (dir.y < 0.0) {
-      sky = mix(horizonCool, vec3(0.62, 0.70, 0.70), smoothstep(0.0, -0.25, dir.y));
+      sky = mix(horizonHaze, vec3(0.54, 0.65, 0.69), smoothstep(0.0, -0.26, dir.y));
     }
 
     gl_FragColor = vec4(sky, 1.0);
@@ -224,22 +257,22 @@ export default function SkyAndLighting({
 
   const fogDensity =
     graphicsQuality === 'low'
-      ? 0.00062
+      ? 0.00046
       : graphicsQuality === 'ultra'
-        ? 0.00035
-        : 0.00042;
+        ? 0.00028
+        : 0.00034;
 
   return (
     <>
-      <color attach="background" args={['#bce2f0']} />
-      <fogExp2 attach="fog" args={['#c4dbe6', fogDensity]} />
+      <color attach="background" args={[SKY_BG_COLOR]} />
+      <fogExp2 attach="fog" args={[FOG_BASE_COLOR, fogDensity]} />
 
-      {/* Custom Procedural GLSL Atmospheric Sky & Volumetric-Style FBM Cloud Dome */}
+      {/* Custom Procedural GLSL Atmospheric Sky & Two-Layer Cloud Dome */}
       <mesh ref={domeRef} material={skyMaterial} renderOrder={-10} frustumCulled={false}>
         <sphereGeometry args={[2800, 48, 32]} />
       </mesh>
 
-      {/* Warm golden-afternoon IBL reflection dome */}
+      {/* Balanced Late-Afternoon Sky & Sun IBL Reflection Dome */}
       <Environment
         resolution={
           isMobile
@@ -253,86 +286,86 @@ export default function SkyAndLighting({
                 : 256
         }
         frames={1}
-        environmentIntensity={1.05}
+        environmentIntensity={0.85}
       >
-        <color attach="background" args={['#9fc4e8']} />
+        <color attach="background" args={['#8fb8df']} />
         <Lightformer
           form="circle"
-          intensity={4.2}
-          color="#fff3d6"
-          position={[14, 7, -12]}
+          intensity={3.6}
+          color="#ffe9c4"
+          position={[14, 7, -11]}
           rotation={[Math.PI / 3, -Math.PI / 4, 0]}
-          scale={[12, 12, 1]}
+          scale={[11, 11, 1]}
         />
         <Lightformer
           form="rect"
-          intensity={1.9}
-          color="#c4e2ff"
+          intensity={1.65}
+          color="#b2d7fa"
           position={[0, 10, 0]}
           rotation={[Math.PI / 2, 0, 0]}
           scale={[28, 28, 1]}
         />
         <Lightformer
           form="rect"
-          intensity={1.5}
-          color="#fae2cc"
+          intensity={1.35}
+          color="#f7dfc4"
           position={[-10, 3, -6]}
           rotation={[0, Math.PI / 2.5, 0]}
           scale={[22, 5, 1]}
         />
         <Lightformer
           form="rect"
-          intensity={1.25}
-          color="#b0d2f6"
+          intensity={1.15}
+          color="#9ac3ed"
           position={[10, 4, 6]}
           rotation={[0, -Math.PI / 2, 0]}
           scale={[20, 7, 1]}
         />
         <Lightformer
           form="ring"
-          intensity={1.0}
-          color="#52703c"
+          intensity={0.75}
+          color="#425831"
           position={[0, -5, 0]}
           rotation={[-Math.PI / 2, 0, 0]}
           scale={[30, 30, 1]}
         />
       </Environment>
 
-      {/* Luminous Sky / Lush Subtropical Valley Ground Fill */}
-      <hemisphereLight args={['#dceefb', '#566b3d', 1.05]} />
+      {/* Cool Himalayan Sky / Deep Forest Valley Ground Ambient Balance */}
+      <hemisphereLight args={['#b8daf6', '#3d4c2c', 0.80]} />
 
-      {/* Subtle Cool Sky Bounce for Shaded Faces */}
+      {/* Cool Sky Fill for Shaded Terrain Faces, Trunks & Boulders */}
       <directionalLight
-        position={[-90, 38, 85]}
-        color="#a8ccf2"
-        intensity={0.48}
+        position={[-96, 44, 82]}
+        color="#7db0e8"
+        intensity={0.44}
       />
 
-      {/* Upward Diffuse Ground Bounce from Vast Green-Gold Valley Plains */}
+      {/* Restrained Valley Ground Bounce */}
       <directionalLight
-        position={[-44, -38, 38]}
-        color="#788f4e"
-        intensity={0.32}
+        position={[-40, -34, 34]}
+        color="#5e6f3a"
+        intensity={0.18}
       />
 
-      {/* Golden Afternoon Key Sunlight with Softened Penumbra Shadows */}
+      {/* Warm Late-Afternoon Key Sunlight with Softened Consistent Shadows */}
       <object3D ref={targetRef} />
       <directionalLight
         ref={sunRef}
-        color="#fff4e0"
-        intensity={3.15}
+        color="#ffe7c2"
+        intensity={2.75}
         castShadow={shadowsEnabled}
         shadow-mapSize-width={shadowMapSize}
         shadow-mapSize-height={shadowMapSize}
         shadow-camera-near={8}
-        shadow-camera-far={260}
+        shadow-camera-far={280}
         shadow-camera-left={-shadowFrustumHalf}
         shadow-camera-right={shadowFrustumHalf}
         shadow-camera-top={shadowFrustumHalf}
         shadow-camera-bottom={-shadowFrustumHalf}
-        shadow-bias={-0.0003}
-        shadow-normalBias={0.032}
-        shadow-radius={isMobile ? 1.4 : 2.4}
+        shadow-bias={-0.00028}
+        shadow-normalBias={0.028}
+        shadow-radius={isMobile ? 1.8 : 2.6}
       />
     </>
   );

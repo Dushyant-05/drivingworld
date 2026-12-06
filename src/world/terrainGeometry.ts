@@ -7,7 +7,9 @@ import {
   type RoadBranch,
   roadSpline,
 } from './roadSpline';
+import { RIVER_WATER_Y } from './riverMath';
 import {
+  ASSAM_PONDS,
   createTerrainSample,
   fbm2D,
   getBaseLandscapeHeight,
@@ -40,29 +42,36 @@ const FLAG_TEA_ZONE = 1 << 5;
 const FLAG_MOUNTAIN_REGION = 1 << 6;
 const FLAG_URBAN_SHOULDER = 1 << 7;
 
-const paddyLush = new THREE.Color('#4f8f2d');
-const paddyGold = new THREE.Color('#7ca334');
-const paddyBund = new THREE.Color('#5a5337');
-const teaEmerald = new THREE.Color('#276b2d');
-const valleyGrass = new THREE.Color('#3f6b2e');
-const hillMeadowGrass = new THREE.Color('#4d7732');
-const mountainForest = new THREE.Color('#2c5228');
-const highlandShrub = new THREE.Color('#556c35');
-const lateriteShoulder = new THREE.Color('#6b5340');
-const dirtTrailBase = new THREE.Color('#7b543a');
-const dirtTrailRut = new THREE.Color('#583c29');
-const townDustShoulder = new THREE.Color('#69635a');
-const screeTransition = new THREE.Color('#6a5b47');
-const khasiRock = new THREE.Color('#67645e');
-const pondBankMud = new THREE.Color('#4b4735');
-const riverSandColor = new THREE.Color('#8f7b5d');
-const riverSiltColor = new THREE.Color('#5b513e');
+const paddyLush = new THREE.Color('#426b26');
+const paddyGold = new THREE.Color('#6f7f34');
+const paddyBund = new THREE.Color('#534b34');
+const teaEmerald = new THREE.Color('#1f4c22');
+const valleyGrass = new THREE.Color('#355028');
+const hillMeadowGrass = new THREE.Color('#42592c');
+const mountainForest = new THREE.Color('#22391f');
+const forestHumus = new THREE.Color('#383123');
+const highlandShrub = new THREE.Color('#4c5532');
+const alpineDrySedge = new THREE.Color('#625b3c');
+const lateriteShoulder = new THREE.Color('#664f3c');
+const dirtTrailBase = new THREE.Color('#734e36');
+const dirtTrailRut = new THREE.Color('#523726');
+const townDustShoulder = new THREE.Color('#645f57');
+const screeTransition = new THREE.Color('#5c4f40');
+const khasiRock = new THREE.Color('#595752');
+const pondBankMud = new THREE.Color('#444030');
+const riverSandColor = new THREE.Color('#867358');
+const riverSiltColor = new THREE.Color('#524938');
 const tmpColor = new THREE.Color();
 
 function smoothstep(edge0: number, edge1: number, x: number): number {
   const t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0)));
   return t * t * (3 - 2 * t);
 }
+
+const valleyPasture = new THREE.Color('#4a662b');
+const fallowFieldSoil = new THREE.Color('#5c4f38');
+const villageClearingEarth = new THREE.Color('#6b5a44');
+const foothillMeadow = new THREE.Color('#4b6230');
 
 function paintTerrainVertexColorFromPacked(
   flags: number,
@@ -77,41 +86,69 @@ function paintTerrainVertexColorFromPacked(
 ) {
   const noiseVar = fbm2D(x * 0.022, z * 0.022, 2) * 0.5 + 0.5;
   const macroPatch = fbm2D(x * 0.0065 + 3.1, z * 0.0065 - 1.7, 2) * 0.5 + 0.5;
+  const groveDuff = fbm2D(x * 0.0046 - 0.7, z * 0.0046 + 1.9, 2) * 0.5 + 0.5;
+  const landMosaic = fbm2D(x * 0.0038 + 6.4, z * 0.0038 - 4.8, 2) * 0.5 + 0.5;
 
   if (flags & FLAG_RIVER_BED) {
-    out.lerpColors(riverSiltColor, riverSandColor, noiseVar * 0.45);
+    out.lerpColors(riverSiltColor, riverSandColor, noiseVar * 0.55 + macroPatch * 0.20);
   } else if (flags & FLAG_RIVER_BANK) {
-    out.lerpColors(riverSandColor, valleyGrass, noiseVar * 0.32);
+    out.lerpColors(riverSandColor, valleyGrass, smoothstep(0.22, 0.85, noiseVar * 0.55 + macroPatch * 0.35));
   } else if (flags & FLAG_POND) {
-    out.copy(pondBankMud);
+    out.lerpColors(pondBankMud, riverSiltColor, noiseVar * 0.45);
   } else if (flags & FLAG_PADDY_BUND) {
     out.copy(paddyBund);
   } else if (flags & FLAG_PADDY_PLOT) {
-    out.lerpColors(paddyLush, paddyGold, noiseVar * 0.72);
+    // Natural field-by-field crop variation: lush green rice, golden mustard/ripening plots & loamy fallow beds
+    if (landMosaic > 0.68) {
+      out.lerpColors(paddyGold, fallowFieldSoil, smoothstep(0.68, 0.92, landMosaic) * 0.52);
+    } else {
+      out.lerpColors(paddyLush, paddyGold, noiseVar * 0.58 + landMosaic * 0.22);
+    }
   } else if (flags & FLAG_TEA_ZONE) {
-    out.lerpColors(teaEmerald, paddyLush, noiseVar * 0.35);
+    out.lerpColors(teaEmerald, valleyGrass, noiseVar * 0.30);
   } else if ((flags & FLAG_MOUNTAIN_REGION) !== 0 || y > 22) {
-    // Lush Khasi hill meadows & deep Assam forest green on gentle/moderate slopes
-    const meadowBlend = smoothstep(0.28, 0.76, macroPatch);
-    out.lerpColors(mountainForest, hillMeadowGrass, meadowBlend * 0.78 + noiseVar * 0.18);
-    if (y > 46) {
-      const altT = smoothstep(46, 92, y);
-      out.lerp(highlandShrub, altT * 0.45);
+    // Natural Eastern Himalayan slopes: conifer humus, sage-olive meadows & alpine sedge
+    const meadowBlend = smoothstep(0.28, 0.78, macroPatch);
+    out.lerpColors(mountainForest, hillMeadowGrass, meadowBlend * 0.72 + noiseVar * 0.16);
+    // Warm sunlit mountain benches & foothill pasture glades on gentle terrain
+    if (slopeGrad < 0.24 && y < 48 && landMosaic > 0.54) {
+      out.lerp(foothillMeadow, smoothstep(0.54, 0.80, landMosaic) * 0.48);
+    }
+    if (groveDuff > 0.50 && slopeGrad < 0.42) {
+      const duffAmt = smoothstep(0.50, 0.78, groveDuff) * 0.46;
+      out.lerp(forestHumus, duffAmt);
+    }
+    if (y > 44) {
+      const altT = smoothstep(44, 88, y);
+      out.lerp(highlandShrub, altT * 0.42);
+      if (y > 58 && macroPatch > 0.48) {
+        out.lerp(alpineDrySedge, smoothstep(58, 95, y) * 0.38);
+      }
     }
   } else {
-    out.lerpColors(valleyGrass, paddyLush, noiseVar * 0.42);
+    // Valley lowlands: blend pasture meadows, rice greens, woodland duff & warm village clearing earth
+    out.lerpColors(valleyGrass, paddyLush, noiseVar * 0.34);
+    if (landMosaic > 0.52 && slopeGrad < 0.22) {
+      out.lerp(valleyPasture, smoothstep(0.52, 0.80, landMosaic) * 0.46);
+    }
+    if (macroPatch > 0.62 && slopeGrad < 0.16 && y < 18) {
+      out.lerp(villageClearingEarth, smoothstep(0.62, 0.88, macroPatch) * 0.28);
+    }
+    if (groveDuff > 0.54) {
+      out.lerp(forestHumus, smoothstep(0.54, 0.82, groveDuff) * 0.30);
+    }
   }
 
-  // Slope-driven natural erosion: scree & weathered Khasi rock on steep ridges (> ~24 deg)
+  // Slope-driven natural erosion: soil/gravel scree bridging grassy slopes & exposed rock strata
   if (
     (flags & (FLAG_RIVER_BED | FLAG_POND | FLAG_PADDY_PLOT | FLAG_PADDY_BUND)) === 0 &&
-    slopeGrad > 0.34
+    slopeGrad > 0.25
   ) {
-    const screeT = smoothstep(0.34, 0.54, slopeGrad);
-    out.lerp(screeTransition, screeT * 0.55);
-    if (slopeGrad > 0.52) {
-      const rockT = smoothstep(0.52, 0.85, slopeGrad);
-      out.lerp(khasiRock, rockT * 0.85);
+    const screeT = smoothstep(0.25, 0.48, slopeGrad);
+    out.lerp(screeTransition, screeT * 0.62);
+    if (slopeGrad > 0.46) {
+      const rockT = smoothstep(0.46, 0.78, slopeGrad);
+      out.lerp(khasiRock, rockT * 0.88);
     }
   }
 
@@ -126,7 +163,7 @@ function paintTerrainVertexColorFromPacked(
 
   if (roadProx > 0 && (flags & (FLAG_POND | FLAG_RIVER_BED)) === 0) {
     const edgeCol = (flags & FLAG_URBAN_SHOULDER) !== 0 ? townDustShoulder : lateriteShoulder;
-    out.lerp(edgeCol, Math.min(0.82, roadProx * 0.9));
+    out.lerp(edgeCol, Math.min(0.84, roadProx * 0.92));
   }
 }
 
@@ -326,6 +363,7 @@ export interface IncrementalTerrainChunkBuilder {
   roadProx: Float32Array;
   trailFactor: Float32Array;
   rutFactor: Float32Array;
+  shoreWet: Float32Array;
   sampleRow: number;
   normalRow: number;
 }
@@ -352,6 +390,7 @@ export function createIncrementalTerrainChunkBuilder(
     roadProx: new Float32Array(vertCount),
     trailFactor: new Float32Array(vertCount),
     rutFactor: new Float32Array(vertCount),
+    shoreWet: new Float32Array(vertCount),
     sampleRow: 0,
     normalRow: 0,
   };
@@ -359,11 +398,14 @@ export function createIncrementalTerrainChunkBuilder(
 
 function packVertexSample(
   sample: ReturnType<typeof createTerrainSample>,
+  x: number,
+  z: number,
   idx: number,
   flags: Uint8Array,
   roadProx: Float32Array,
   trailFactor: Float32Array,
   rutFactor: Float32Array,
+  shoreWet: Float32Array,
 ) {
   let f = 0;
   if (sample.isRiverBed) f |= FLAG_RIVER_BED;
@@ -380,6 +422,26 @@ function packVertexSample(
   roadProx[idx] = Math.max(0, 1 - (sample.roadDist - sample.halfWidth) / 5.5);
   trailFactor[idx] = sample.trailFactor;
   rutFactor[idx] = sample.dirtTrackRut;
+
+  let wet = 0;
+  if (sample.isPond) {
+    let pondY = 8.85;
+    let bestD2 = Infinity;
+    for (let i = 0; i < ASSAM_PONDS.length; i++) {
+      const p = ASSAM_PONDS[i];
+      const dx = x - p.x;
+      const dz = z - p.z;
+      const d2 = dx * dx + dz * dz;
+      if (d2 < bestD2) {
+        bestD2 = d2;
+        pondY = p.waterY;
+      }
+    }
+    wet = 1 - smoothstep(-0.1, 1.15, sample.height - pondY);
+  } else if (sample.isRiverBed || sample.isRiverBank) {
+    wet = 1 - smoothstep(-0.15, 1.35, sample.height - RIVER_WATER_Y);
+  }
+  shoreWet[idx] = wet;
 }
 
 export function stepIncrementalTerrainChunkBuilder(
@@ -412,7 +474,17 @@ export function stepIncrementalTerrainChunkBuilder(
       b.uvs[idx * 2] = u;
       b.uvs[idx * 2 + 1] = v;
 
-      packVertexSample(sample, idx, b.flags, b.roadProx, b.trailFactor, b.rutFactor);
+      packVertexSample(
+        sample,
+        x,
+        z,
+        idx,
+        b.flags,
+        b.roadProx,
+        b.trailFactor,
+        b.rutFactor,
+        b.shoreWet,
+      );
     }
     b.sampleRow++;
     if (b.sampleRow < cols && (b.sampleRow & 3) === 0 && performance.now() - tStart >= budgetMs) {
@@ -449,6 +521,7 @@ export function stepIncrementalTerrainChunkBuilder(
   geometry.setAttribute('normal', new THREE.BufferAttribute(b.normals, 3));
   geometry.setAttribute('color', new THREE.BufferAttribute(b.colors, 3));
   geometry.setAttribute('uv', new THREE.BufferAttribute(b.uvs, 2));
+  geometry.setAttribute('aShoreWet', new THREE.BufferAttribute(b.shoreWet, 1));
   geometry.setIndex(new THREE.BufferAttribute(indices, 1));
   geometry.computeBoundingBox();
   geometry.computeBoundingSphere();
@@ -481,6 +554,7 @@ export function buildTerrainChunkGeometry(
   const roadProx = new Float32Array(vertCount);
   const trailFactor = new Float32Array(vertCount);
   const rutFactor = new Float32Array(vertCount);
+  const shoreWet = new Float32Array(vertCount);
 
   const invSpan = 1 / WORLD_BOUNDS.size;
 
@@ -503,7 +577,7 @@ export function buildTerrainChunkGeometry(
       uvs[idx * 2] = u;
       uvs[idx * 2 + 1] = v;
 
-      packVertexSample(sample, idx, flags, roadProx, trailFactor, rutFactor);
+      packVertexSample(sample, x, z, idx, flags, roadProx, trailFactor, rutFactor, shoreWet);
     }
   }
 
@@ -531,6 +605,7 @@ export function buildTerrainChunkGeometry(
   geometry.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
   geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
   geometry.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  geometry.setAttribute('aShoreWet', new THREE.BufferAttribute(shoreWet, 1));
   geometry.setIndex(new THREE.BufferAttribute(indices, 1));
   geometry.computeBoundingBox();
   geometry.computeBoundingSphere();

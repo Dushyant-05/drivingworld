@@ -293,10 +293,13 @@ export async function createPhysicsWorld(
   // 1. Tree trunks & bamboo clumps near paved roads, dirt trails & accessible off-road foothills
   const treeGroups: { items: { position: [number, number, number]; scale: number }[]; baseR: number }[] = [
     { items: worldProps.broadleafTrees, baseR: 0.42 },
+    { items: worldProps.broadleafSpreadTrees, baseR: 0.45 },
     { items: worldProps.jungleCanopyTrees, baseR: 0.48 },
     { items: worldProps.albiziaShadeTrees, baseR: 0.34 },
     { items: worldProps.hillTrees, baseR: 0.34 },
     { items: worldProps.hillPineTrees, baseR: 0.32 },
+    { items: worldProps.spruceTrees, baseR: 0.32 },
+    { items: worldProps.mountainFirTrees, baseR: 0.34 },
     { items: worldProps.betelPalms, baseR: 0.18 },
     { items: worldProps.coconutPalms, baseR: 0.24 },
     { items: worldProps.bambooClumps, baseR: 0.40 },
@@ -321,7 +324,7 @@ export async function createPhysicsWorld(
     }
   }
 
-  // 2. Granite boulders near drivable roads, dirt trails & accessible mountain slopes
+  // 2. Granite boulders & exposed rock outcrops near drivable roads, dirt trails & accessible mountain slopes
   for (const rock of worldProps.rocks) {
     const rq = roadSpline.queryXZInto(rock.position[0], rock.position[2], rqScratch);
     const tq = dirtTrails.queryXZInto(rock.position[0], rock.position[2], tqScratch);
@@ -330,13 +333,45 @@ export async function createPhysicsWorld(
     const halfH = Math.max(1.2, rock.scale[1] * 0.95);
     addCylinderCollider(rock.position[0], rock.position[1], rock.position[2], halfH, rad, 0.38);
   }
+  for (const outcrop of worldProps.rockOutcrops) {
+    const rq = roadSpline.queryXZInto(outcrop.position[0], outcrop.position[2], rqScratch);
+    const tq = dirtTrails.queryXZInto(outcrop.position[0], outcrop.position[2], tqScratch);
+    if (rq.distance > rq.halfWidth + 145 && tq.distance > 48) continue;
+    const rad = Math.max(0.8, (outcrop.scale[0] + outcrop.scale[2]) * 0.36);
+    const halfH = Math.max(1.2, outcrop.scale[1] * 0.85);
+    addCylinderCollider(outcrop.position[0], outcrop.position[1], outcrop.position[2], halfH, rad, 0.42);
+  }
 
   // 3. Roadside Buildings, Houses, Tea Estate Architecture, Temples, Viewpoints, Bus Stops, Stalls & Billboards
   for (const st of worldProps.structures) {
     const sc = st.scale;
     const [px, py, pz] = st.position;
-    if (st.kind === 'assam-house') {
+    if (st.kind === 'assam-house' || st.kind === 'modern-rural-house') {
       addBoxCollider(px, py + 1.9, pz, 3.8 * sc, 2.0, 3.0 * sc, st.rotationY, 0.28);
+    } else if (st.kind === 'mountain-cabin') {
+      addBoxCollider(px, py + 1.85, pz, 3.3 * sc, 2.0, 2.65 * sc, st.rotationY, 0.28);
+    } else if (st.kind === 'himalayan-house') {
+      addBoxCollider(px, py + 2.0, pz, 3.8 * sc, 2.2, 3.0 * sc, st.rotationY, 0.28);
+    } else if (st.kind === 'village-hall') {
+      addBoxCollider(px, py + 2.1, pz, 6.4 * sc, 2.2, 3.9 * sc, st.rotationY, 0.28);
+    } else if (st.kind === 'utility-shed') {
+      addBoxCollider(px, py + 1.25, pz, 2.0 * sc, 1.35, 1.65 * sc, st.rotationY, 0.28);
+    } else if (st.kind === 'bridgeside-hut') {
+      addBoxCollider(px, py + 1.35, pz, 1.9 * sc, 1.45, 1.65 * sc, st.rotationY, 0.28);
+    } else if (st.kind === 'water-tower') {
+      for (const [lx, lz] of [
+        [-1.35 * sc, -1.35 * sc],
+        [1.35 * sc, -1.35 * sc],
+        [-1.35 * sc, 1.35 * sc],
+        [1.35 * sc, 1.35 * sc],
+      ]) {
+        const p = rotateLocalXZ(st.position, st.rotationY, lx, 0, lz);
+        addCylinderCollider(p[0], p[1], p[2], 3.1, 0.24 * sc, 0.25);
+      }
+    } else if (st.kind === 'rest-stop') {
+      addBoxCollider(px, py + 1.3, pz, 2.45 * sc, 1.4, 1.55 * sc, st.rotationY, 0.25);
+    } else if (st.kind === 'info-board') {
+      addBoxCollider(px, py + 1.25, pz, 1.35 * sc, 1.3, 0.35 * sc, st.rotationY, 0.22);
     } else if (st.kind === 'tea-factory') {
       addBoxCollider(px, py + 3.0, pz, 8.2 * sc, 3.1, 4.8 * sc, st.rotationY, 0.28);
     } else if (st.kind === 'tea-bungalow') {
@@ -373,6 +408,20 @@ export async function createPhysicsWorld(
         addCylinderCollider(p[0], p[1], p[2], 2.8, 0.20, 0.25);
       }
     }
+  }
+
+  // 3a. Stone courtyard boundary walls
+  for (const bw of worldProps.boundaryWalls) {
+    addBoxCollider(
+      bw.position[0],
+      bw.position[1],
+      bw.position[2],
+      bw.width * 0.5,
+      bw.height * 0.5 + 0.1,
+      bw.length * 0.5,
+      bw.rotationY,
+      0.24,
+    );
   }
 
   // 3b. Parked Vehicles near Petrol Pump, Highway Dhaba, Tea Factory, Town & Village Roadside

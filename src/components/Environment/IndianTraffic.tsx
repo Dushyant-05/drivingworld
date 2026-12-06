@@ -35,6 +35,7 @@ interface RapierTrafficHandle {
 const WHEEL_SPIN_FACTOR: Record<TrafficVehicleKind, number> = {
   bus: 0.35 / (0.35 * 1.25),
   truck: 0.35 / (0.35 * 1.25),
+  pickup: 0.35 / (0.35 * 1.14),
   van: 0.35 / (0.35 * 1.06),
   suv: 0.35 / (0.35 * 1.12),
   sedan: 0.35 / (0.35 * 0.96),

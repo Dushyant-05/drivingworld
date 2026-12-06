@@ -449,7 +449,7 @@ const GameCanvas = memo(function GameCanvas({
             (!isMobile || settings.graphicsQuality === 'ultra'),
           powerPreference: 'high-performance',
           toneMapping: THREE.ACESFilmicToneMapping,
-          toneMappingExposure: 1.04,
+          toneMappingExposure: 0.95,
         }}
         onCreated={({ gl }) => {
           gl.outputColorSpace = THREE.SRGBColorSpace;

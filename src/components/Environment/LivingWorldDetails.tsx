@@ -3,7 +3,13 @@
 import { useEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
 import { useFrame } from '@react-three/fiber';
-import { createContactShadowTexture } from '@/src/systems/proceduralTextures';
+import {
+  createConcreteNormalTexture,
+  createConcreteTexture,
+  createContactShadowTexture,
+  createFenceWoodTexture,
+  createStoneMasonryTexture,
+} from '@/src/systems/proceduralTextures';
 import type { GraphicsQuality, VehicleTelemetry } from '@/src/types/game';
 import {
   getWorldPropsData,
@@ -254,6 +260,144 @@ function RoadsidePropModel({
       </group>
     );
   }
+  if (p.kind === 'firewood-shed') {
+    const postMat = getStdMat('#5c3a21', 0.92);
+    const roofMat = getStdMat('#374151', 0.75, 0.2);
+    const logMatA = getStdMat('#6e472b', 0.93);
+    const logMatB = getStdMat('#54341e', 0.93);
+    return (
+      <group position={p.position} rotation={[0, p.rotationY, 0]} scale={p.scale}>
+        <mesh position={[0, -0.05, 0]} material={getStdMat('#6b6359', 0.94)} receiveShadow>
+          <boxGeometry args={[2.1, 0.22, 1.35]} />
+        </mesh>
+        {[
+          [-0.86, -0.46, 0.72, 1.44],
+          [0.86, -0.46, 0.72, 1.44],
+          [-0.86, 0.46, 0.84, 1.68],
+          [0.86, 0.46, 0.84, 1.68],
+        ].map(([px, pz, py, h], i) => (
+          <mesh key={`fws-p-${i}`} position={[px, py, pz]} material={postMat} castShadow>
+            <cylinderGeometry args={[0.055, 0.065, h, 6]} />
+          </mesh>
+        ))}
+        {/* Slanted Protective Tin / Plank Roof */}
+        <mesh position={[0, 1.56, 0]} rotation={[-0.22, 0, 0]} material={roofMat} castShadow>
+          <boxGeometry args={[2.25, 0.08, 1.5]} />
+        </mesh>
+        {/* Neat Stacked Split Firewood Logs */}
+        {[0.18, 0.4, 0.62].map((ly, row) =>
+          [-0.5, -0.18, 0.16, 0.5].map((lx, col) => (
+            <mesh
+              key={`fwl-${row}-${col}`}
+              position={[lx + (row % 2) * 0.06, ly, 0]}
+              rotation={[Math.PI * 0.5, 0, 0]}
+              material={(row + col) % 2 === 0 ? logMatA : logMatB}
+              castShadow
+            >
+              <cylinderGeometry args={[0.1, 0.11, 0.86, 6]} />
+            </mesh>
+          )),
+        )}
+      </group>
+    );
+  }
+  if (p.kind === 'outdoor-bench') {
+    const legMat = getStdMat('#57534e', 0.92);
+    const woodMat = getStdMat('#7c4d2b', 0.88);
+    return (
+      <group position={p.position} rotation={[0, p.rotationY, 0]} scale={p.scale}>
+        {[-0.78, 0.78].map((lx, i) => (
+          <mesh key={`obl-${i}`} position={[lx, 0.24, 0]} material={legMat} castShadow>
+            <boxGeometry args={[0.14, 0.52, 0.46]} />
+          </mesh>
+        ))}
+        <mesh position={[0, 0.48, 0.02]} material={woodMat} castShadow>
+          <boxGeometry args={[1.95, 0.09, 0.46]} />
+        </mesh>
+        <mesh position={[0, 0.82, -0.2]} rotation={[-0.14, 0, 0]} material={woodMat} castShadow>
+          <boxGeometry args={[1.95, 0.34, 0.07]} />
+        </mesh>
+      </group>
+    );
+  }
+  if (p.kind === 'village-notice') {
+    const postMat = getStdMat('#5c3a21', 0.9);
+    const frameMat = getStdMat('#3d2817', 0.86);
+    const boardMat = getStdMat('#1e3a2f', 0.78);
+    const flyerMat = getStdMat('#fef3c7', 0.65);
+    return (
+      <group position={p.position} rotation={[0, p.rotationY, 0]} scale={p.scale}>
+        {[-0.75, 0.75].map((px, i) => (
+          <mesh key={`vnp-${i}`} position={[px, 1.0, 0]} material={postMat} castShadow>
+            <boxGeometry args={[0.11, 2.1, 0.11]} />
+          </mesh>
+        ))}
+        <mesh position={[0, 1.38, 0]} material={frameMat} castShadow>
+          <boxGeometry args={[1.76, 0.98, 0.1]} />
+        </mesh>
+        <mesh position={[0, 1.38, 0.055]} material={boardMat}>
+          <planeGeometry args={[1.56, 0.8]} />
+        </mesh>
+        {[-0.44, 0.02, 0.46].map((fx, i) => (
+          <mesh key={`vnf-${i}`} position={[fx, 1.4 + (i % 2) * 0.06, 0.062]} material={flyerMat}>
+            <planeGeometry args={[0.32, 0.42]} />
+          </mesh>
+        ))}
+        <mesh position={[0, 1.98, 0]} rotation={[-0.25, 0, 0]} material={getStdMat('#374151', 0.75)} castShadow>
+          <boxGeometry args={[2.0, 0.07, 0.56]} />
+        </mesh>
+      </group>
+    );
+  }
+  if (p.kind === 'roadside-signpost') {
+    const postMat = getStdMat('#5c3a21', 0.9);
+    const signMat = getStdMat('#d6b98c', 0.84);
+    const textMat = getStdMat('#292524', 0.8);
+    const stoneMat = getStdMat('#78716c', 0.92);
+    return (
+      <group position={p.position} rotation={[0, p.rotationY, 0]} scale={p.scale}>
+        <mesh position={[0, 0.14, 0]} material={stoneMat} castShadow receiveShadow>
+          <cylinderGeometry args={[0.16, 0.21, 0.34, 7]} />
+        </mesh>
+        <mesh position={[0, 1.05, 0]} material={postMat} castShadow>
+          <cylinderGeometry args={[0.065, 0.08, 2.15, 7]} />
+        </mesh>
+        <mesh position={[0.24, 1.82, 0.04]} rotation={[0, 0.18, 0]} material={signMat} castShadow>
+          <boxGeometry args={[0.78, 0.19, 0.045]} />
+        </mesh>
+        <mesh position={[0.24, 1.82, 0.068]} rotation={[0, 0.18, 0]} material={textMat}>
+          <boxGeometry args={[0.56, 0.04, 0.01]} />
+        </mesh>
+        <mesh position={[-0.22, 1.54, -0.04]} rotation={[0, -0.22, 0]} material={signMat} castShadow>
+          <boxGeometry args={[0.72, 0.18, 0.045]} />
+        </mesh>
+        <mesh position={[-0.22, 1.54, -0.068]} rotation={[0, -0.22, 0]} material={textMat}>
+          <boxGeometry args={[0.52, 0.04, 0.01]} />
+        </mesh>
+      </group>
+    );
+  }
+  if (p.kind === 'stone-marker') {
+    const stoneMat = getStdMat('#949088', 0.92);
+    const topMat = getStdMat('#eab308', 0.72);
+    const bandMat = getStdMat('#f8fafc', 0.76);
+    return (
+      <group position={p.position} rotation={[0, p.rotationY, 0]} scale={p.scale}>
+        <mesh position={[0, 0.08, 0]} material={getStdMat('#68635b', 0.94)} receiveShadow>
+          <boxGeometry args={[0.58, 0.22, 0.42]} />
+        </mesh>
+        <mesh position={[0, 0.46, 0]} material={stoneMat} castShadow receiveShadow>
+          <boxGeometry args={[0.4, 0.68, 0.24]} />
+        </mesh>
+        <mesh position={[0, 0.68, 0]} material={bandMat} castShadow>
+          <boxGeometry args={[0.41, 0.22, 0.25]} />
+        </mesh>
+        <mesh position={[0, 0.85, 0]} material={topMat} castShadow>
+          <cylinderGeometry args={[0.14, 0.2, 0.14, 4]} />
+        </mesh>
+      </group>
+    );
+  }
   // Festive temple bunting flags
   const flagCols = ['#f97316', '#facc15', '#dc2626'] as const;
   return (
@@ -276,6 +420,8 @@ function getParkedShadowSize(kind: ParkedVehiclePlacement['kind']): readonly [nu
   switch (kind) {
     case 'truck':
       return [2.9, 8.2];
+    case 'pickup':
+      return [2.45, 5.45];
     case 'van':
       return [2.35, 5.2];
     case 'suv':
@@ -464,6 +610,22 @@ export default function LivingWorldDetails({
   const birdInstRef = useRef<THREE.InstancedMesh>(null);
   const lotusPadInstRef = useRef<THREE.InstancedMesh>(null);
   const lotusBloomInstRef = useRef<THREE.InstancedMesh>(null);
+  const wallInstRef = useRef<THREE.InstancedMesh>(null);
+  const concreteWallInstRef = useRef<THREE.InstancedMesh>(null);
+  const wallCapInstRef = useRef<THREE.InstancedMesh>(null);
+  const wallPierInstRef = useRef<THREE.InstancedMesh>(null);
+  const wallPierCapInstRef = useRef<THREE.InstancedMesh>(null);
+  const fencePostInstRef = useRef<THREE.InstancedMesh>(null);
+  const woodRailInstRef = useRef<THREE.InstancedMesh>(null);
+  const picketInstRef = useRef<THREE.InstancedMesh>(null);
+  const wireInstRef = useRef<THREE.InstancedMesh>(null);
+  const gatePostInstRef = useRef<THREE.InstancedMesh>(null);
+  const gateBarInstRef = useRef<THREE.InstancedMesh>(null);
+  const gateHingeInstRef = useRef<THREE.InstancedMesh>(null);
+  const footpathInstRef = useRef<THREE.InstancedMesh>(null);
+  const cropSoilInstRef = useRef<THREE.InstancedMesh>(null);
+  const cropPlantInstRef = useRef<THREE.InstancedMesh>(null);
+  const hedgeInstRef = useRef<THREE.InstancedMesh>(null);
 
   const birdTimeUniformRef = useRef<{ value: number } | null>(null);
   const dummyObj = useMemo(() => new THREE.Object3D(), []);
@@ -475,6 +637,195 @@ export default function LivingWorldDetails({
     () => worldProps.wildlife.map((w) => [w.position[0], w.position[2], w.phase, w.kind] as const),
     [worldProps.wildlife],
   );
+  const stoneWalls = useMemo(
+    () => worldProps.boundaryWalls.filter((w) => w.style !== 'concrete'),
+    [worldProps.boundaryWalls],
+  );
+  const concreteWalls = useMemo(
+    () => worldProps.boundaryWalls.filter((w) => w.style === 'concrete'),
+    [worldProps.boundaryWalls],
+  );
+  const wallPiers = useMemo(() => {
+    const piers: {
+      x: number;
+      y: number;
+      z: number;
+      h: number;
+      w: number;
+      rotY: number;
+      isConcrete: boolean;
+      tint: [number, number, number];
+    }[] = [];
+    const seen = new Set<string>();
+    for (let i = 0; i < worldProps.boundaryWalls.length; i++) {
+      const bw = worldProps.boundaryWalls[i];
+      const sinY = Math.sin(bw.rotationY);
+      const cosY = Math.cos(bw.rotationY);
+      const sinP = Math.sin(bw.pitchX);
+      for (const endSign of [-1, 1] as const) {
+        const along = endSign * bw.length * 0.5;
+        const px = bw.position[0] + sinY * along;
+        const py = bw.position[1] - sinP * along;
+        const pz = bw.position[2] + cosY * along;
+        const key = `${Math.round(px * 1.4)},${Math.round(pz * 1.4)}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        piers.push({
+          x: px,
+          y: py,
+          z: pz,
+          h: bw.height + 0.14,
+          w: bw.width + 0.16,
+          rotY: bw.rotationY,
+          isConcrete: bw.style === 'concrete',
+          tint: bw.tint,
+        });
+      }
+    }
+    return piers;
+  }, [worldProps.boundaryWalls]);
+
+  const woodRailSegments = useMemo(
+    () => worldProps.fences.filter((f) => f.kind === 'wood-rail'),
+    [worldProps.fences],
+  );
+  const wirePostSegments = useMemo(
+    () => worldProps.fences.filter((f) => f.kind === 'wire-post'),
+    [worldProps.fences],
+  );
+  const woodPicketSegments = useMemo(
+    () => worldProps.fences.filter((f) => f.kind === 'wood-picket'),
+    [worldProps.fences],
+  );
+  const fencePosts = useMemo(() => {
+    const posts: {
+      x: number;
+      y: number;
+      z: number;
+      rotY: number;
+      h: number;
+      thickness: number;
+      tint: [number, number, number];
+    }[] = [];
+    for (let i = 0; i < worldProps.fences.length; i++) {
+      const fn = worldProps.fences[i];
+      const sinY = Math.sin(fn.rotationY);
+      const cosY = Math.cos(fn.rotationY);
+      const sinP = Math.sin(fn.pitchX);
+      const fracList = fn.length > 3.5 ? [-0.48, 0.0, 0.48] : [-0.48, 0.48];
+      for (let fIdx = 0; fIdx < fracList.length; fIdx++) {
+        const along = fracList[fIdx] * fn.length;
+        posts.push({
+          x: fn.position[0] + sinY * along,
+          y: fn.position[1] + 0.48 - sinP * along,
+          z: fn.position[2] + cosY * along,
+          rotY: fn.rotationY,
+          h: fn.kind === 'wire-post' ? 1.24 : 1.18,
+          thickness: fn.kind === 'wire-post' ? 0.095 : 0.11,
+          tint: fn.tint,
+        });
+      }
+    }
+    return posts;
+  }, [worldProps.fences]);
+  const picketSlats = useMemo(() => {
+    const slats: {
+      x: number;
+      y: number;
+      z: number;
+      rotY: number;
+      h: number;
+      tint: [number, number, number];
+    }[] = [];
+    for (let i = 0; i < woodPicketSegments.length; i++) {
+      const fn = woodPicketSegments[i];
+      const sinY = Math.sin(fn.rotationY);
+      const cosY = Math.cos(fn.rotationY);
+      const sinP = Math.sin(fn.pitchX);
+      const count = Math.max(4, Math.round(fn.length / 0.25));
+      for (let k = 0; k < count; k++) {
+        const u = (k + 0.5) / count - 0.5;
+        const along = u * fn.length * 0.92;
+        slats.push({
+          x: fn.position[0] + sinY * along,
+          y: fn.position[1] + 0.50 - sinP * along,
+          z: fn.position[2] + cosY * along,
+          rotY: fn.rotationY,
+          h: 0.92 + ((i + k) % 3) * 0.03,
+          tint: fn.tint,
+        });
+      }
+    }
+    return slats;
+  }, [woodPicketSegments]);
+  const cropPlantTufts = useMemo(() => {
+    const tufts: {
+      x: number;
+      y: number;
+      z: number;
+      rotY: number;
+      sx: number;
+      sy: number;
+      sz: number;
+      tint: [number, number, number];
+    }[] = [];
+    for (let i = 0; i < worldProps.cropRows.length; i++) {
+      const cr = worldProps.cropRows[i];
+      if (!cr.hasFoliage) continue;
+      const count = Math.max(3, Math.round(cr.scale[2] / 1.45));
+      const sinY = Math.sin(cr.rotationY);
+      const cosY = Math.cos(cr.rotationY);
+      const sinP = Math.sin(cr.pitchX);
+      for (let k = 0; k < count; k++) {
+        const u = (k + 0.5) / count - 0.5;
+        const along = u * cr.scale[2] * 0.88;
+        tufts.push({
+          x: cr.position[0] + sinY * along,
+          y: cr.position[1] + cr.scale[1] * 0.65 - sinP * along,
+          z: cr.position[2] + cosY * along,
+          rotY: cr.rotationY + ((i + k) % 5) * 0.62,
+          sx: cr.scale[0] * (0.72 + ((i + k) % 3) * 0.14),
+          sy: cr.scale[1] * (1.45 + ((i * 3 + k) % 4) * 0.18),
+          sz: cr.scale[0] * (0.76 + ((i + k * 2) % 3) * 0.12),
+          tint: cr.cropTint,
+        });
+      }
+    }
+    return tufts;
+  }, [worldProps.cropRows]);
+  const hedgeClumps = useMemo(() => {
+    const clumps: {
+      x: number;
+      y: number;
+      z: number;
+      rotY: number;
+      sx: number;
+      sy: number;
+      sz: number;
+      tint: [number, number, number];
+    }[] = [];
+    for (let i = 0; i < worldProps.hedgeRows.length; i++) {
+      const hr = worldProps.hedgeRows[i];
+      const count = Math.max(4, Math.round(hr.scale[2] / 1.55));
+      const sinY = Math.sin(hr.rotationY);
+      const cosY = Math.cos(hr.rotationY);
+      for (let k = 0; k < count; k++) {
+        const u = (k + 0.5) / count - 0.5;
+        const along = u * hr.scale[2] * 0.9;
+        clumps.push({
+          x: hr.position[0] + sinY * along,
+          y: hr.position[1] + hr.scale[1] * 0.15,
+          z: hr.position[2] + cosY * along,
+          rotY: hr.rotationY + ((i + k) % 7) * 0.45,
+          sx: hr.scale[0] * (1.05 + ((i + k) % 3) * 0.16),
+          sy: hr.scale[1] * (0.85 + ((i * 2 + k) % 3) * 0.18),
+          sz: (hr.scale[2] / count) * 1.18,
+          tint: hr.tint,
+        });
+      }
+    }
+    return clumps;
+  }, [worldProps.hedgeRows]);
 
   // Flatten sky bird flock specs
   const birdUnits = useMemo<BirdUnit[]>(() => {
@@ -597,6 +948,85 @@ export default function LivingWorldDetails({
 
     const shadowTex = createContactShadowTexture();
     const vehicleShared = createSharedVehicleResources(shadowTex, isMobile);
+    const stoneMasonry = createStoneMasonryTexture(isMobile ? 4 : 8);
+    const fenceWoodTex = createFenceWoodTexture(isMobile ? 4 : 8);
+    const concreteTex = createConcreteTexture(isMobile ? 4 : 8);
+    const concreteNormal = createConcreteNormalTexture(isMobile ? 4 : 8);
+
+    const unitBoxGeo = new THREE.BoxGeometry(1, 1, 1);
+    const pierCapGeo = new THREE.CylinderGeometry(0.18, 0.72, 0.16, 4);
+    pierCapGeo.rotateY(Math.PI * 0.25);
+    const picketShape = new THREE.Shape();
+    picketShape.moveTo(-0.052, -0.46);
+    picketShape.lineTo(0.052, -0.46);
+    picketShape.lineTo(0.052, 0.36);
+    picketShape.lineTo(0.0, 0.46);
+    picketShape.lineTo(-0.052, 0.36);
+    picketShape.closePath();
+    const picketGeo = new THREE.ExtrudeGeometry(picketShape, {
+      depth: 0.032,
+      bevelEnabled: false,
+      steps: 1,
+    });
+    picketGeo.translate(0, 0, -0.016);
+    picketGeo.rotateY(Math.PI * 0.5);
+
+    const slabGeo = new THREE.CylinderGeometry(0.54, 0.6, 1, 7);
+    const cropSoilGeo = new THREE.CylinderGeometry(0.36, 0.56, 1, 6);
+    cropSoilGeo.rotateX(Math.PI * 0.5);
+    const bushGeo = new THREE.DodecahedronGeometry(0.5, 1);
+
+    const wallMat = new THREE.MeshStandardMaterial({
+      map: stoneMasonry.map,
+      normalMap: stoneMasonry.normalMap,
+      normalScale: new THREE.Vector2(0.55, 0.55),
+      color: '#ffffff',
+      roughness: 0.94,
+    });
+    const concreteWallMat = new THREE.MeshStandardMaterial({
+      map: concreteTex,
+      normalMap: concreteNormal,
+      normalScale: new THREE.Vector2(0.38, 0.38),
+      color: '#ffffff',
+      roughness: 0.91,
+    });
+    const wallCapMat = new THREE.MeshStandardMaterial({
+      color: '#918b82',
+      roughness: 0.9,
+    });
+    const fenceWoodMat = new THREE.MeshStandardMaterial({
+      map: fenceWoodTex.map,
+      normalMap: fenceWoodTex.normalMap,
+      normalScale: new THREE.Vector2(0.45, 0.45),
+      color: '#ffffff',
+      roughness: 0.89,
+    });
+    const gateIronMat = new THREE.MeshStandardMaterial({
+      color: '#1e293b',
+      roughness: 0.5,
+      metalness: 0.72,
+    });
+    const fenceWireMat = new THREE.MeshStandardMaterial({
+      color: '#94a3b8',
+      roughness: 0.44,
+      metalness: 0.65,
+    });
+    const footpathMat = new THREE.MeshStandardMaterial({
+      color: '#ffffff',
+      roughness: 0.92,
+    });
+    const cropSoilMat = new THREE.MeshStandardMaterial({
+      color: '#4e3b2b',
+      roughness: 0.96,
+    });
+    const cropPlantMat = new THREE.MeshStandardMaterial({
+      color: '#ffffff',
+      roughness: 0.86,
+    });
+    const hedgeMat = new THREE.MeshStandardMaterial({
+      color: '#ffffff',
+      roughness: 0.88,
+    });
 
     const pooledStdMats = new Map<string, THREE.MeshStandardMaterial>();
     const getStdMat = (
@@ -626,6 +1056,23 @@ export default function LivingWorldDetails({
       lotusBloomGeo,
       lotusBloomMat,
       vehicleShared,
+      unitBoxGeo,
+      pierCapGeo,
+      picketGeo,
+      slabGeo,
+      cropSoilGeo,
+      bushGeo,
+      wallMat,
+      concreteWallMat,
+      wallCapMat,
+      fenceWoodMat,
+      gateIronMat,
+      fenceWireMat,
+      footpathMat,
+      cropSoilMat,
+      cropPlantMat,
+      hedgeMat,
+      stoneMasonry,
       getStdMat,
       dispose: () => {
         birdGeo.dispose();
@@ -641,6 +1088,28 @@ export default function LivingWorldDetails({
         lotusBloomMat.dispose();
         vehicleShared.dispose();
         shadowTex.dispose();
+        stoneMasonry.map.dispose();
+        stoneMasonry.normalMap.dispose();
+        fenceWoodTex.map.dispose();
+        fenceWoodTex.normalMap.dispose();
+        concreteTex.dispose();
+        concreteNormal.dispose();
+        unitBoxGeo.dispose();
+        pierCapGeo.dispose();
+        picketGeo.dispose();
+        slabGeo.dispose();
+        cropSoilGeo.dispose();
+        bushGeo.dispose();
+        wallMat.dispose();
+        concreteWallMat.dispose();
+        wallCapMat.dispose();
+        fenceWoodMat.dispose();
+        gateIronMat.dispose();
+        fenceWireMat.dispose();
+        footpathMat.dispose();
+        cropSoilMat.dispose();
+        cropPlantMat.dispose();
+        hedgeMat.dispose();
         pooledStdMats.forEach((m) => m.dispose());
       },
     };
@@ -654,7 +1123,7 @@ export default function LivingWorldDetails({
     };
   }, [resources]);
 
-  // Populate static pond lotus pads & blooms once on mount
+  // Populate static pond lotus pads, blooms, stone walls, fences, gates, footpaths, crops & hedges once on mount
   useEffect(() => {
     const padMesh = lotusPadInstRef.current;
     if (padMesh && worldProps.lotusPads.length > 0) {
@@ -687,7 +1156,326 @@ export default function LivingWorldDetails({
       if (bloomMesh.instanceColor) bloomMesh.instanceColor.needsUpdate = true;
       bloomMesh.computeBoundingSphere();
     }
-  }, [worldProps.lotusPads, bloomPads, dummyObj]);
+
+    const col = new THREE.Color();
+    const wallMesh = wallInstRef.current;
+    if (wallMesh && stoneWalls.length > 0) {
+      for (let i = 0; i < stoneWalls.length; i++) {
+        const bw = stoneWalls[i];
+        dummyObj.position.set(bw.position[0], bw.position[1] - 0.08, bw.position[2]);
+        dummyObj.rotation.set(bw.pitchX, bw.rotationY, 0, 'YXZ');
+        dummyObj.scale.set(bw.width, bw.height + 0.28, bw.length);
+        dummyObj.updateMatrix();
+        wallMesh.setMatrixAt(i, dummyObj.matrix);
+        col.setRGB(
+          Math.min(1, bw.tint[0] * 1.45),
+          Math.min(1, bw.tint[1] * 1.45),
+          Math.min(1, bw.tint[2] * 1.45),
+        );
+        wallMesh.setColorAt(i, col);
+      }
+      wallMesh.instanceMatrix.needsUpdate = true;
+      if (wallMesh.instanceColor) wallMesh.instanceColor.needsUpdate = true;
+      wallMesh.computeBoundingSphere();
+    }
+
+    const cWallMesh = concreteWallInstRef.current;
+    if (cWallMesh && concreteWalls.length > 0) {
+      for (let i = 0; i < concreteWalls.length; i++) {
+        const bw = concreteWalls[i];
+        dummyObj.position.set(bw.position[0], bw.position[1] - 0.08, bw.position[2]);
+        dummyObj.rotation.set(bw.pitchX, bw.rotationY, 0, 'YXZ');
+        dummyObj.scale.set(bw.width, bw.height + 0.28, bw.length);
+        dummyObj.updateMatrix();
+        cWallMesh.setMatrixAt(i, dummyObj.matrix);
+        col.setRGB(bw.tint[0], bw.tint[1], bw.tint[2]);
+        cWallMesh.setColorAt(i, col);
+      }
+      cWallMesh.instanceMatrix.needsUpdate = true;
+      if (cWallMesh.instanceColor) cWallMesh.instanceColor.needsUpdate = true;
+      cWallMesh.computeBoundingSphere();
+    }
+
+    const capMesh = wallCapInstRef.current;
+    if (capMesh && worldProps.boundaryWalls.length > 0) {
+      for (let i = 0; i < worldProps.boundaryWalls.length; i++) {
+        const bw = worldProps.boundaryWalls[i];
+        dummyObj.position.set(bw.position[0], bw.position[1] + bw.height * 0.5 + 0.07, bw.position[2]);
+        dummyObj.rotation.set(bw.pitchX, bw.rotationY, 0, 'YXZ');
+        dummyObj.scale.set(bw.width + 0.11, 0.11, bw.length + 0.04);
+        dummyObj.updateMatrix();
+        capMesh.setMatrixAt(i, dummyObj.matrix);
+      }
+      capMesh.instanceMatrix.needsUpdate = true;
+      capMesh.computeBoundingSphere();
+    }
+
+    const pierMesh = wallPierInstRef.current;
+    const pierCapMesh = wallPierCapInstRef.current;
+    if (pierMesh && pierCapMesh && wallPiers.length > 0) {
+      for (let i = 0; i < wallPiers.length; i++) {
+        const pr = wallPiers[i];
+        dummyObj.position.set(pr.x, pr.y - 0.05, pr.z);
+        dummyObj.rotation.set(0, pr.rotY, 0);
+        dummyObj.scale.set(pr.w, pr.h + 0.26, pr.w);
+        dummyObj.updateMatrix();
+        pierMesh.setMatrixAt(i, dummyObj.matrix);
+        col.setRGB(
+          Math.min(1, pr.tint[0] * (pr.isConcrete ? 1.0 : 1.35)),
+          Math.min(1, pr.tint[1] * (pr.isConcrete ? 1.0 : 1.35)),
+          Math.min(1, pr.tint[2] * (pr.isConcrete ? 1.0 : 1.35)),
+        );
+        pierMesh.setColorAt(i, col);
+
+        dummyObj.position.set(pr.x, pr.y + pr.h * 0.5 + 0.15, pr.z);
+        dummyObj.rotation.set(0, pr.rotY, 0);
+        dummyObj.scale.set(pr.w * 0.92, 1.0, pr.w * 0.92);
+        dummyObj.updateMatrix();
+        pierCapMesh.setMatrixAt(i, dummyObj.matrix);
+      }
+      pierMesh.instanceMatrix.needsUpdate = true;
+      if (pierMesh.instanceColor) pierMesh.instanceColor.needsUpdate = true;
+      pierMesh.computeBoundingSphere();
+      pierCapMesh.instanceMatrix.needsUpdate = true;
+      pierCapMesh.computeBoundingSphere();
+    }
+
+    const postMesh = fencePostInstRef.current;
+    if (postMesh && fencePosts.length > 0) {
+      for (let i = 0; i < fencePosts.length; i++) {
+        const fp = fencePosts[i];
+        col.setRGB(fp.tint[0], fp.tint[1], fp.tint[2]);
+        dummyObj.position.set(fp.x, fp.y, fp.z);
+        dummyObj.rotation.set(0, fp.rotY, 0);
+        dummyObj.scale.set(fp.thickness, fp.h, fp.thickness);
+        dummyObj.updateMatrix();
+        postMesh.setMatrixAt(i, dummyObj.matrix);
+        postMesh.setColorAt(i, col);
+      }
+      postMesh.instanceMatrix.needsUpdate = true;
+      if (postMesh.instanceColor) postMesh.instanceColor.needsUpdate = true;
+      postMesh.computeBoundingSphere();
+    }
+
+    const railMesh = woodRailInstRef.current;
+    if (railMesh && (woodRailSegments.length > 0 || woodPicketSegments.length > 0)) {
+      let rIdx = 0;
+      for (let i = 0; i < woodRailSegments.length; i++) {
+        const fn = woodRailSegments[i];
+        col.setRGB(fn.tint[0], fn.tint[1], fn.tint[2]);
+        for (const ry of [0.30, 0.60, 0.90]) {
+          dummyObj.position.set(fn.position[0], fn.position[1] + ry, fn.position[2]);
+          dummyObj.rotation.set(fn.pitchX, fn.rotationY, 0, 'YXZ');
+          dummyObj.scale.set(0.055, 0.075, fn.length);
+          dummyObj.updateMatrix();
+          railMesh.setMatrixAt(rIdx, dummyObj.matrix);
+          railMesh.setColorAt(rIdx, col);
+          rIdx++;
+        }
+      }
+      for (let i = 0; i < woodPicketSegments.length; i++) {
+        const fn = woodPicketSegments[i];
+        col.setRGB(fn.tint[0], fn.tint[1], fn.tint[2]);
+        for (const ry of [0.32, 0.74]) {
+          dummyObj.position.set(fn.position[0], fn.position[1] + ry, fn.position[2]);
+          dummyObj.rotation.set(fn.pitchX, fn.rotationY, 0, 'YXZ');
+          dummyObj.scale.set(0.05, 0.065, fn.length);
+          dummyObj.updateMatrix();
+          railMesh.setMatrixAt(rIdx, dummyObj.matrix);
+          railMesh.setColorAt(rIdx, col);
+          rIdx++;
+        }
+      }
+      railMesh.instanceMatrix.needsUpdate = true;
+      if (railMesh.instanceColor) railMesh.instanceColor.needsUpdate = true;
+      railMesh.computeBoundingSphere();
+    }
+
+    const picketMesh = picketInstRef.current;
+    if (picketMesh && picketSlats.length > 0) {
+      for (let i = 0; i < picketSlats.length; i++) {
+        const pk = picketSlats[i];
+        col.setRGB(pk.tint[0], pk.tint[1], pk.tint[2]);
+        dummyObj.position.set(pk.x, pk.y, pk.z);
+        dummyObj.rotation.set(0, pk.rotY, 0);
+        dummyObj.scale.set(1, pk.h, 1);
+        dummyObj.updateMatrix();
+        picketMesh.setMatrixAt(i, dummyObj.matrix);
+        picketMesh.setColorAt(i, col);
+      }
+      picketMesh.instanceMatrix.needsUpdate = true;
+      if (picketMesh.instanceColor) picketMesh.instanceColor.needsUpdate = true;
+      picketMesh.computeBoundingSphere();
+    }
+
+    const wireMesh = wireInstRef.current;
+    if (wireMesh && wirePostSegments.length > 0) {
+      let wIdx = 0;
+      for (let i = 0; i < wirePostSegments.length; i++) {
+        const fn = wirePostSegments[i];
+        for (const wy of [0.24, 0.48, 0.72, 0.96]) {
+          dummyObj.position.set(fn.position[0], fn.position[1] + wy, fn.position[2]);
+          dummyObj.rotation.set(fn.pitchX, fn.rotationY, 0, 'YXZ');
+          dummyObj.scale.set(0.018, 0.018, fn.length);
+          dummyObj.updateMatrix();
+          wireMesh.setMatrixAt(wIdx, dummyObj.matrix);
+          wIdx++;
+        }
+      }
+      wireMesh.instanceMatrix.needsUpdate = true;
+      wireMesh.computeBoundingSphere();
+    }
+
+    const gpMesh = gatePostInstRef.current;
+    const gbMesh = gateBarInstRef.current;
+    const ghMesh = gateHingeInstRef.current;
+    if (gpMesh && gbMesh && ghMesh && worldProps.woodGates.length > 0) {
+      let gpIdx = 0;
+      let gbIdx = 0;
+      let ghIdx = 0;
+      for (let i = 0; i < worldProps.woodGates.length; i++) {
+        const gt = worldProps.woodGates[i];
+        const cosY = Math.cos(gt.rotationY);
+        const sinY = Math.sin(gt.rotationY);
+        col.setRGB(gt.tint[0], gt.tint[1], gt.tint[2]);
+        for (const side of [-1, 1] as const) {
+          const lx = side * (gt.width * 0.5 + 0.08);
+          dummyObj.position.set(
+            gt.position[0] + lx * cosY,
+            gt.position[1] + 0.62,
+            gt.position[2] - lx * sinY,
+          );
+          dummyObj.rotation.set(0, gt.rotationY, 0);
+          dummyObj.scale.set(0.15, 1.44, 0.15);
+          dummyObj.updateMatrix();
+          gpMesh.setMatrixAt(gpIdx, dummyObj.matrix);
+          gpMesh.setColorAt(gpIdx, col);
+          gpIdx++;
+        }
+        // Horizontal bars & angled gate brace
+        for (const [by, bzRot] of [
+          [0.28, 0],
+          [0.60, 0],
+          [0.94, 0],
+          [0.61, 0.22],
+        ] as const) {
+          dummyObj.position.set(gt.position[0], gt.position[1] + by, gt.position[2]);
+          dummyObj.rotation.set(0, gt.rotationY, bzRot, 'YXZ');
+          dummyObj.scale.set(gt.width * 0.96, 0.08, 0.065);
+          dummyObj.updateMatrix();
+          gbMesh.setMatrixAt(gbIdx, dummyObj.matrix);
+          gbMesh.setColorAt(gbIdx, col);
+          gbIdx++;
+        }
+        // Wrought iron hinge straps on left gate post
+        const hingeLx = -(gt.width * 0.42);
+        for (const hy of [0.28, 0.94]) {
+          dummyObj.position.set(
+            gt.position[0] + hingeLx * cosY,
+            gt.position[1] + hy,
+            gt.position[2] - hingeLx * sinY,
+          );
+          dummyObj.rotation.set(0, gt.rotationY, 0);
+          dummyObj.scale.set(0.32, 0.045, 0.082);
+          dummyObj.updateMatrix();
+          ghMesh.setMatrixAt(ghIdx, dummyObj.matrix);
+          ghIdx++;
+        }
+      }
+      gpMesh.instanceMatrix.needsUpdate = true;
+      if (gpMesh.instanceColor) gpMesh.instanceColor.needsUpdate = true;
+      gpMesh.computeBoundingSphere();
+      gbMesh.instanceMatrix.needsUpdate = true;
+      if (gbMesh.instanceColor) gbMesh.instanceColor.needsUpdate = true;
+      gbMesh.computeBoundingSphere();
+      ghMesh.instanceMatrix.needsUpdate = true;
+      ghMesh.computeBoundingSphere();
+    }
+
+    const fpMesh = footpathInstRef.current;
+    if (fpMesh && worldProps.footpathSlabs.length > 0) {
+      for (let i = 0; i < worldProps.footpathSlabs.length; i++) {
+        const fs = worldProps.footpathSlabs[i];
+        dummyObj.position.set(fs.position[0], fs.position[1], fs.position[2]);
+        dummyObj.rotation.set(fs.rotationX, fs.rotationY, fs.rotationZ, 'YXZ');
+        dummyObj.scale.set(fs.scale[0], fs.scale[1], fs.scale[2]);
+        dummyObj.updateMatrix();
+        fpMesh.setMatrixAt(i, dummyObj.matrix);
+        col.setRGB(fs.tint[0], fs.tint[1], fs.tint[2]);
+        fpMesh.setColorAt(i, col);
+      }
+      fpMesh.instanceMatrix.needsUpdate = true;
+      if (fpMesh.instanceColor) fpMesh.instanceColor.needsUpdate = true;
+      fpMesh.computeBoundingSphere();
+    }
+
+    const csMesh = cropSoilInstRef.current;
+    if (csMesh && worldProps.cropRows.length > 0) {
+      for (let i = 0; i < worldProps.cropRows.length; i++) {
+        const cr = worldProps.cropRows[i];
+        dummyObj.position.set(cr.position[0], cr.position[1], cr.position[2]);
+        dummyObj.rotation.set(cr.pitchX, cr.rotationY, 0, 'YXZ');
+        dummyObj.scale.set(cr.scale[0] * 1.15, cr.scale[1], cr.scale[2]);
+        dummyObj.updateMatrix();
+        csMesh.setMatrixAt(i, dummyObj.matrix);
+      }
+      csMesh.instanceMatrix.needsUpdate = true;
+      csMesh.computeBoundingSphere();
+    }
+
+    const cpMesh = cropPlantInstRef.current;
+    if (cpMesh && cropPlantTufts.length > 0) {
+      for (let i = 0; i < cropPlantTufts.length; i++) {
+        const cp = cropPlantTufts[i];
+        dummyObj.position.set(cp.x, cp.y, cp.z);
+        dummyObj.rotation.set(0, cp.rotY, 0);
+        dummyObj.scale.set(cp.sx, cp.sy, cp.sz);
+        dummyObj.updateMatrix();
+        cpMesh.setMatrixAt(i, dummyObj.matrix);
+        col.setRGB(cp.tint[0], cp.tint[1], cp.tint[2]);
+        cpMesh.setColorAt(i, col);
+      }
+      cpMesh.instanceMatrix.needsUpdate = true;
+      if (cpMesh.instanceColor) cpMesh.instanceColor.needsUpdate = true;
+      cpMesh.computeBoundingSphere();
+    }
+
+    const hgMesh = hedgeInstRef.current;
+    if (hgMesh && hedgeClumps.length > 0) {
+      for (let i = 0; i < hedgeClumps.length; i++) {
+        const hc = hedgeClumps[i];
+        dummyObj.position.set(hc.x, hc.y, hc.z);
+        dummyObj.rotation.set(0, hc.rotY, 0);
+        dummyObj.scale.set(hc.sx, hc.sy, hc.sz);
+        dummyObj.updateMatrix();
+        hgMesh.setMatrixAt(i, dummyObj.matrix);
+        col.setRGB(hc.tint[0], hc.tint[1], hc.tint[2]);
+        hgMesh.setColorAt(i, col);
+      }
+      hgMesh.instanceMatrix.needsUpdate = true;
+      if (hgMesh.instanceColor) hgMesh.instanceColor.needsUpdate = true;
+      hgMesh.computeBoundingSphere();
+    }
+  }, [
+    worldProps.lotusPads,
+    bloomPads,
+    worldProps.boundaryWalls,
+    stoneWalls,
+    concreteWalls,
+    wallPiers,
+    worldProps.fences,
+    fencePosts,
+    woodRailSegments,
+    woodPicketSegments,
+    picketSlats,
+    wirePostSegments,
+    worldProps.woodGates,
+    worldProps.footpathSlabs,
+    worldProps.cropRows,
+    cropPlantTufts,
+    hedgeClumps,
+    dummyObj,
+  ]);
 
   useFrame((state, delta) => {
     const dt = Math.min(delta, 0.05);
@@ -819,6 +1607,127 @@ export default function LivingWorldDetails({
         />
       )}
 
+      {/* 4b. Courtyard Stone & Concrete Boundary Walls, Corner Piers, Wood/Picket/Wire Fences, Gates, Flagstone Footpaths & Cultivated Crop Plots */}
+      {stoneWalls.length > 0 && (
+        <instancedMesh
+          ref={wallInstRef}
+          args={[resources.unitBoxGeo, resources.wallMat, stoneWalls.length]}
+          castShadow
+          receiveShadow
+        />
+      )}
+      {concreteWalls.length > 0 && (
+        <instancedMesh
+          ref={concreteWallInstRef}
+          args={[resources.unitBoxGeo, resources.concreteWallMat, concreteWalls.length]}
+          castShadow
+          receiveShadow
+        />
+      )}
+      {worldProps.boundaryWalls.length > 0 && (
+        <instancedMesh
+          ref={wallCapInstRef}
+          args={[resources.unitBoxGeo, resources.wallCapMat, worldProps.boundaryWalls.length]}
+          castShadow
+          receiveShadow
+        />
+      )}
+      {wallPiers.length > 0 && (
+        <>
+          <instancedMesh
+            ref={wallPierInstRef}
+            args={[resources.unitBoxGeo, resources.wallMat, wallPiers.length]}
+            castShadow
+            receiveShadow
+          />
+          <instancedMesh
+            ref={wallPierCapInstRef}
+            args={[resources.pierCapGeo, resources.wallCapMat, wallPiers.length]}
+            castShadow
+            receiveShadow
+          />
+        </>
+      )}
+      {fencePosts.length > 0 && (
+        <instancedMesh
+          ref={fencePostInstRef}
+          args={[resources.unitBoxGeo, resources.fenceWoodMat, fencePosts.length]}
+          castShadow
+        />
+      )}
+      {woodRailSegments.length * 3 + woodPicketSegments.length * 2 > 0 && (
+        <instancedMesh
+          ref={woodRailInstRef}
+          args={[
+            resources.unitBoxGeo,
+            resources.fenceWoodMat,
+            woodRailSegments.length * 3 + woodPicketSegments.length * 2,
+          ]}
+          castShadow
+        />
+      )}
+      {picketSlats.length > 0 && (
+        <instancedMesh
+          ref={picketInstRef}
+          args={[resources.picketGeo, resources.fenceWoodMat, picketSlats.length]}
+          castShadow
+        />
+      )}
+      {wirePostSegments.length > 0 && (
+        <instancedMesh
+          ref={wireInstRef}
+          args={[resources.unitBoxGeo, resources.fenceWireMat, wirePostSegments.length * 4]}
+        />
+      )}
+      {worldProps.woodGates.length > 0 && (
+        <>
+          <instancedMesh
+            ref={gatePostInstRef}
+            args={[resources.unitBoxGeo, resources.fenceWoodMat, worldProps.woodGates.length * 2]}
+            castShadow
+          />
+          <instancedMesh
+            ref={gateBarInstRef}
+            args={[resources.unitBoxGeo, resources.fenceWoodMat, worldProps.woodGates.length * 4]}
+            castShadow
+          />
+          <instancedMesh
+            ref={gateHingeInstRef}
+            args={[resources.unitBoxGeo, resources.gateIronMat, worldProps.woodGates.length * 2]}
+          />
+        </>
+      )}
+      {worldProps.footpathSlabs.length > 0 && (
+        <instancedMesh
+          ref={footpathInstRef}
+          args={[resources.slabGeo, resources.footpathMat, worldProps.footpathSlabs.length]}
+          receiveShadow
+        />
+      )}
+      {worldProps.cropRows.length > 0 && (
+        <instancedMesh
+          ref={cropSoilInstRef}
+          args={[resources.cropSoilGeo, resources.cropSoilMat, worldProps.cropRows.length]}
+          receiveShadow
+        />
+      )}
+      {cropPlantTufts.length > 0 && (
+        <instancedMesh
+          ref={cropPlantInstRef}
+          args={[resources.bushGeo, resources.cropPlantMat, cropPlantTufts.length]}
+          castShadow
+          receiveShadow
+        />
+      )}
+      {hedgeClumps.length > 0 && (
+        <instancedMesh
+          ref={hedgeInstRef}
+          args={[resources.bushGeo, resources.hedgeMat, hedgeClumps.length]}
+          castShadow
+          receiveShadow
+        />
+      )}
+
       {/* 5. Sector-Culled Roadside Props, Parked Vehicles & Waterfront/Distant Wildlife */}
       {sectorBuckets.map((bucket) => (
         <group
@@ -833,14 +1742,16 @@ export default function LivingWorldDetails({
           ))}
           {bucket.vehicles.map(({ item, idx }) => (
             <group key={`pv-${idx}`} position={item.position} rotation={[0, item.rotationY, 0]}>
-              <DetailedVehicleMesh
-                kind={item.kind}
-                primaryColor={item.primaryColor}
-                secondaryColor={item.secondaryColor}
-                shadowSize={getParkedShadowSize(item.kind)}
-                shared={resources.vehicleShared}
-                withRider={false}
-              />
+              <group rotation={[item.pitchX ?? 0, 0, item.rollZ ?? 0]}>
+                <DetailedVehicleMesh
+                  kind={item.kind}
+                  primaryColor={item.primaryColor}
+                  secondaryColor={item.secondaryColor}
+                  shadowSize={getParkedShadowSize(item.kind)}
+                  shared={resources.vehicleShared}
+                  withRider={false}
+                />
+              </group>
             </group>
           ))}
           {bucket.wildlife.map(({ item, idx }) => (

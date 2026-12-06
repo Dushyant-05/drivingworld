@@ -145,7 +145,8 @@ export function getBaseLandscapeHeight(x: number, z: number): number {
 
   const rolling = fbm2D(x * 0.0028 + 2.4, z * 0.0028 - 1.9, 4);
   const detail = fbm2D(x * 0.013, z * 0.013, 3);
-  const microSlope = fbm2D(x * 0.036, z * 0.036, 2) * 0.28;
+  const microSlope = fbm2D(x * 0.038, z * 0.038, 2) * 0.30;
+  const ridgeCrag = fbm2D(wx * 0.021 + 5.7, wz * 0.021 - 4.1, 2);
 
   // Rounded Meghalaya hill domes & soft crests (C1 continuous, no sharp |fbm| cusps)
   const macroRaw = 0.5 + 0.5 * fbm2D(wx * 0.0022 + 1.2, wz * 0.0022 + 0.8, 4);
@@ -173,7 +174,8 @@ export function getBaseLandscapeHeight(x: number, z: number): number {
     17.0 +
     northFoothill * 31.0 +
     (terracedHills - gullyCarve) * (0.45 + hillMask * 0.68) +
-    detail * 2.2;
+    detail * 2.3 +
+    ridgeCrag * (0.55 * Math.min(1, hillMask));
 
   // Outer perimeter basin hills rising smoothly outside road loop
   const dx = (x - 300) / 1280;
