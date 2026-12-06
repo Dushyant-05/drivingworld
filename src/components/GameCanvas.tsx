@@ -42,6 +42,7 @@ interface PhysicsLoopProps {
   resetSignal: number;
   audioSystem: EngineAudioSystem;
   onReady: () => void;
+  onStageChange?: (stage: string) => void;
 }
 
 interface HudSnapshot {
@@ -55,6 +56,14 @@ interface HudSnapshot {
   regionName: string;
 }
 
+const MENU_CONTROL_INPUTS: ControlInputs = {
+  throttle: 0,
+  brake: 0,
+  steer: 0,
+  handbrake: true,
+  resetPressed: false,
+};
+
 function PhysicsSimulation({
   gameMode,
   isMobile,
@@ -67,16 +76,21 @@ function PhysicsSimulation({
   resetSignal,
   audioSystem,
   onReady,
+  onStageChange,
 }: PhysicsLoopProps) {
   const controllerRef = useRef<RapierSportsCarController | null>(null);
   const hudTimerRef = useRef(0);
   const lastResetRef = useRef(resetSignal);
   const lastHudSnapshotRef = useRef<HudSnapshot | null>(null);
+  const backgroundCollidersDoneRef = useRef(false);
 
   useEffect(() => {
     let cancelled = false;
+    backgroundCollidersDoneRef.current = false;
 
-    createPhysicsWorld(isMobile ? 48 : 72)
+    createPhysicsWorld(isMobile ? 48 : 72, (stage) => {
+      if (!cancelled) onStageChange?.(stage);
+    })
       .then((env) => {
         if (cancelled) {
           env.dispose();
@@ -106,6 +120,7 @@ function PhysicsSimulation({
 
     return () => {
       cancelled = true;
+      backgroundCollidersDoneRef.current = false;
       if (physicsEnvRef.current) {
         physicsEnvRef.current.dispose();
         physicsEnvRef.current = null;
@@ -154,18 +169,15 @@ function PhysicsSimulation({
     const env = physicsEnvRef.current;
     if (env) {
       env.syncTerrainChunks(ctrl.telemetry.position[0], ctrl.telemetry.position[2]);
+      if (!backgroundCollidersDoneRef.current) {
+        backgroundCollidersDoneRef.current = env.syncBackgroundColliders(120);
+      }
     }
 
     const inputs =
       gameMode === 'playing'
         ? getControlInputs()
-        : {
-            throttle: 0,
-            brake: 0,
-            steer: 0,
-            handbrake: true,
-            resetPressed: false,
-          };
+        : MENU_CONTROL_INPUTS;
 
     ctrl.stepFrame(rawDelta, inputs);
     telemetryRef.current = ctrl.telemetry;
@@ -221,9 +233,12 @@ function PhysicsSimulation({
 }
 
 function ViewportResizeSync() {
-  const { camera, setSize } = useThree();
+  const { camera, setSize, invalidate } = useThree();
 
   useEffect(() => {
+    let timer1 = 0;
+    let timer2 = 0;
+
     const syncSize = () => {
       const w = window.innerWidth;
       const h = window.innerHeight;
@@ -234,23 +249,34 @@ function ViewportResizeSync() {
           persp.aspect = w / h;
           persp.updateProjectionMatrix();
         }
+        invalidate();
       }
     };
 
     const handleDelayedSync = () => {
+      window.clearTimeout(timer1);
+      window.clearTimeout(timer2);
       syncSize();
-      window.setTimeout(syncSize, 120);
-      window.setTimeout(syncSize, 320);
+      timer1 = window.setTimeout(syncSize, 120);
+      timer2 = window.setTimeout(syncSize, 320);
     };
 
+    window.addEventListener('resize', handleDelayedSync);
     window.addEventListener('orientationchange', handleDelayedSync);
     document.addEventListener('fullscreenchange', handleDelayedSync);
+    document.addEventListener('webkitfullscreenchange', handleDelayedSync);
+    document.addEventListener('mozfullscreenchange', handleDelayedSync);
 
     return () => {
+      window.clearTimeout(timer1);
+      window.clearTimeout(timer2);
+      window.removeEventListener('resize', handleDelayedSync);
       window.removeEventListener('orientationchange', handleDelayedSync);
       document.removeEventListener('fullscreenchange', handleDelayedSync);
+      document.removeEventListener('webkitfullscreenchange', handleDelayedSync);
+      document.removeEventListener('mozfullscreenchange', handleDelayedSync);
     };
-  }, [camera, setSize]);
+  }, [camera, setSize, invalidate]);
 
   return null;
 }
@@ -294,27 +320,6 @@ function RenderConfigSync({
   return null;
 }
 
-function SceneShaderWarmup({ ready }: { ready: boolean }) {
-  const { gl, scene, camera } = useThree();
-  const warmedRef = useRef(false);
-
-  useEffect(() => {
-    if (!ready || warmedRef.current) return;
-    warmedRef.current = true;
-    // Compile visible material shader programs once during startup rather than mid-drive
-    const timer = window.setTimeout(() => {
-      try {
-        gl.compile(scene, camera);
-      } catch {
-        // Ignore non-fatal warmup warnings on restricted drivers
-      }
-    }, 60);
-    return () => window.clearTimeout(timer);
-  }, [ready, gl, scene, camera]);
-
-  return null;
-}
-
 interface GameCanvasProps {
   gameMode: GameMode;
   cameraMode: CameraMode;
@@ -325,6 +330,7 @@ interface GameCanvasProps {
   resetSignal: number;
   audioSystem: EngineAudioSystem;
   onReady: () => void;
+  onStageChange?: (stage: string) => void;
 }
 
 const GameCanvas = memo(function GameCanvas({
@@ -337,10 +343,33 @@ const GameCanvas = memo(function GameCanvas({
   resetSignal,
   audioSystem,
   onReady,
+  onStageChange,
 }: GameCanvasProps) {
   const [contextLost, setContextLost] = useState(false);
   const [physicsReady, setPhysicsReady] = useState(false);
+  const [canvasReady, setCanvasReady] = useState(false);
+  const [sceneStage, setSceneStage] = useState<1 | 2 | 3>(1);
   const physicsEnvRef = useRef<PhysicsEnvironment | null>(null);
+
+  useEffect(() => {
+    if (!canvasReady) return;
+    let raf1 = 0;
+    let raf2 = 0;
+    let raf3 = 0;
+    raf1 = window.requestAnimationFrame(() => {
+      setSceneStage(2);
+      raf2 = window.requestAnimationFrame(() => {
+        raf3 = window.requestAnimationFrame(() => {
+          setSceneStage(3);
+        });
+      });
+    });
+    return () => {
+      window.cancelAnimationFrame(raf1);
+      window.cancelAnimationFrame(raf2);
+      window.cancelAnimationFrame(raf3);
+    };
+  }, [canvasReady]);
 
   // Initialize telemetryRef with spawn position immediately so menu camera & car are framed on frame 0
   const initialSpawn = useMemo(() => roadSpline.getSpawnTransform(0), []);
@@ -453,8 +482,10 @@ const GameCanvas = memo(function GameCanvas({
           canvas.addEventListener('webglcontextrestored', () => {
             setContextLost(false);
           });
+          setCanvasReady(true);
         }}
       >
+        {/* Priority 1: Essential Gameplay Area (Sky, Starting Terrain, Roads, Player Jeep, Camera & Physics) */}
         <SkyAndLighting
           telemetryRef={telemetryRef}
           shadowsEnabled={shadowsEnabled}
@@ -469,34 +500,45 @@ const GameCanvas = memo(function GameCanvas({
           isMobile={isMobile}
         />
         <MountainRoad isMobile={isMobile} />
-        <FoliageInstanced
-          telemetryRef={telemetryRef}
-          graphicsQuality={settings.graphicsQuality}
-          isMobile={isMobile}
-        />
-        <IndianStructures telemetryRef={telemetryRef} isMobile={isMobile} />
-        <HimalayanDetails
-          telemetryRef={telemetryRef}
-          graphicsQuality={settings.graphicsQuality}
-          isMobile={isMobile}
-        />
-        <LivingWorldDetails
-          telemetryRef={telemetryRef}
-          graphicsQuality={settings.graphicsQuality}
-          isMobile={isMobile}
-        />
-        <IndianTraffic
-          telemetryRef={telemetryRef}
-          physicsEnvRef={physicsEnvRef}
-          physicsReady={physicsReady}
-          isMobile={isMobile}
-        />
+
+        {/* Priority 2: Nearby Foliage, Structures, Living World & Traffic */}
+        {sceneStage >= 2 && (
+          <>
+            <FoliageInstanced
+              telemetryRef={telemetryRef}
+              graphicsQuality={settings.graphicsQuality}
+              isMobile={isMobile}
+            />
+            <IndianStructures telemetryRef={telemetryRef} isMobile={isMobile} />
+            <LivingWorldDetails
+              telemetryRef={telemetryRef}
+              graphicsQuality={settings.graphicsQuality}
+              isMobile={isMobile}
+            />
+            <IndianTraffic
+              telemetryRef={telemetryRef}
+              physicsEnvRef={physicsEnvRef}
+              physicsReady={physicsReady}
+              isMobile={isMobile}
+            />
+          </>
+        )}
+
+        {/* Priority 3: Distant Himalayan Landmarks & Alpine Props */}
+        {sceneStage >= 3 && (
+          <HimalayanDetails
+            telemetryRef={telemetryRef}
+            graphicsQuality={settings.graphicsQuality}
+            isMobile={isMobile}
+          />
+        )}
 
         <MahindraJeep
           telemetryRef={telemetryRef}
           paintColor={settings.paintColor}
           isMobile={isMobile}
           cameraMode={cameraMode}
+          graphicsQuality={settings.graphicsQuality}
         />
 
         <CameraRig
@@ -511,7 +553,6 @@ const GameCanvas = memo(function GameCanvas({
           targetDpr={effectiveMaxDpr}
           frameRateLimit={settings.frameRateLimit}
         />
-        <SceneShaderWarmup ready={physicsReady} />
 
         <PhysicsSimulation
           gameMode={gameMode}
@@ -524,6 +565,7 @@ const GameCanvas = memo(function GameCanvas({
           onHudTick={onHudTick}
           resetSignal={resetSignal}
           audioSystem={audioSystem}
+          onStageChange={onStageChange}
           onReady={() => {
             setPhysicsReady(true);
             onReady();

@@ -63,6 +63,8 @@ export function useDeviceEnvironment(): DeviceEnvironment {
 
     window.addEventListener('resize', sync);
     window.addEventListener('orientationchange', handleDelayedSync);
+    document.addEventListener('fullscreenchange', handleDelayedSync);
+    document.addEventListener('webkitfullscreenchange', handleDelayedSync);
     window.addEventListener('pointerdown', handlePointerDown, { passive: true });
     pointerMedia.addEventListener?.('change', sync);
     orientMedia.addEventListener?.('change', handleDelayedSync);
@@ -71,6 +73,8 @@ export function useDeviceEnvironment(): DeviceEnvironment {
       window.cancelAnimationFrame(rafId);
       window.removeEventListener('resize', sync);
       window.removeEventListener('orientationchange', handleDelayedSync);
+      document.removeEventListener('fullscreenchange', handleDelayedSync);
+      document.removeEventListener('webkitfullscreenchange', handleDelayedSync);
       window.removeEventListener('pointerdown', handlePointerDown);
       pointerMedia.removeEventListener?.('change', sync);
       orientMedia.removeEventListener?.('change', handleDelayedSync);

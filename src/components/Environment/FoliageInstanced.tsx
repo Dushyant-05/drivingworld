@@ -2685,6 +2685,23 @@ export default function FoliageInstanced({
     [runLodTask],
   );
 
+  const syncCoreMountLOD = useMemo(
+    () => (px: number, pz: number, quality: GraphicsQuality, mobile: boolean) => {
+      const coreTasks = [0, 25, 1, 2, 3, 15, 22, 28, 17];
+      for (let i = 0; i < coreTasks.length; i++) {
+        runLodTask(coreTasks[i], px, pz, quality, mobile);
+      }
+      pendingLodQueueRef.current = {
+        tasks: [4, 23, 18, 20, 27, 16, 10, 11, 12, 13, 14, 5, 26, 6, 7, 8, 9, 24, 19, 21],
+        px,
+        pz,
+        quality,
+        mobile,
+      };
+    },
+    [runLodTask],
+  );
+
   // Initial sync & rock population on mount or graphics quality change
   useEffect(() => {
     populateStaticRocks(worldProps.rocks, rockRef.current);
@@ -2694,8 +2711,8 @@ export default function FoliageInstanced({
     const px = tel ? tel.position[0] : 0;
     const pz = tel ? tel.position[2] : 0;
     lastSyncPosRef.current = { x: px, z: pz, quality: graphicsQuality, isMobile };
-    syncDistanceLOD(px, pz, graphicsQuality, isMobile);
-  }, [graphicsQuality, isMobile, syncDistanceLOD, telemetryRef, worldProps]);
+    syncCoreMountLOD(px, pz, graphicsQuality, isMobile);
+  }, [graphicsQuality, isMobile, syncCoreMountLOD, telemetryRef, worldProps]);
 
   useFrame((_, delta) => {
     if (graphicsQuality !== 'low' && windUniformRef.current) {

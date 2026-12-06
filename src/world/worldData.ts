@@ -2148,6 +2148,62 @@ export function getWorldPropsData(): WorldPropsData {
     return { x: st.position[0], z: st.position[2], r: r * st.scale };
   });
 
+  const ENV_CELL = 24;
+  const ENV_MAX_FLORA_R = 6.0;
+  type BuiltEnvCircle = { x: number; z: number; minBaseR: number };
+  const builtEnvGrid = new Map<number, BuiltEnvCircle[]>();
+  const envKey = (gx: number, gz: number) => (gx + 2048) * 4096 + (gz + 2048);
+  const insertBuiltEnvCircle = (x: number, z: number, minBaseR: number) => {
+    const reach = minBaseR + ENV_MAX_FLORA_R;
+    const minGx = Math.floor((x - reach) / ENV_CELL);
+    const maxGx = Math.floor((x + reach) / ENV_CELL);
+    const minGz = Math.floor((z - reach) / ENV_CELL);
+    const maxGz = Math.floor((z + reach) / ENV_CELL);
+    const entry: BuiltEnvCircle = { x, z, minBaseR };
+    for (let gx = minGx; gx <= maxGx; gx++) {
+      for (let gz = minGz; gz <= maxGz; gz++) {
+        const k = envKey(gx, gz);
+        let bucket = builtEnvGrid.get(k);
+        if (!bucket) {
+          bucket = [];
+          builtEnvGrid.set(k, bucket);
+        }
+        bucket.push(entry);
+      }
+    }
+  };
+
+  for (let i = 0; i < structureClearances.length; i++) {
+    const sc = structureClearances[i];
+    insertBuiltEnvCircle(sc.x, sc.z, sc.r);
+  }
+  for (let i = 0; i < boundaryWalls.length; i++) {
+    const bw = boundaryWalls[i];
+    insertBuiltEnvCircle(bw.position[0], bw.position[2], bw.length * 0.5 + 0.8);
+  }
+  for (let i = 0; i < fences.length; i++) {
+    const fn = fences[i];
+    insertBuiltEnvCircle(fn.position[0], fn.position[2], fn.length * 0.48 + 0.7);
+  }
+  for (let i = 0; i < cropRows.length; i += 2) {
+    const cr = cropRows[i];
+    insertBuiltEnvCircle(cr.position[0], cr.position[2], cr.scale[2] * 0.5 + 1.4);
+  }
+  for (let i = 0; i < footpathSlabs.length; i += 2) {
+    const fs = footpathSlabs[i];
+    insertBuiltEnvCircle(fs.position[0], fs.position[2], 1.8);
+  }
+  for (let i = 0; i < parkedVehicles.length; i++) {
+    const pv = parkedVehicles[i];
+    const baseR =
+      pv.kind === 'truck' ? 5.2 : pv.kind === 'pickup' ? 4.2 : pv.kind === 'van' ? 4.0 : 3.2;
+    insertBuiltEnvCircle(pv.position[0], pv.position[2], baseR);
+  }
+  for (let i = 0; i < electricPoles.length; i++) {
+    const ep = electricPoles[i];
+    insertBuiltEnvCircle(ep.position[0], ep.position[2], 1.6);
+  }
+
   const isBlockedByBuiltEnv = (x: number, z: number, floraRadius: number): boolean => {
     // Vehicle spawn overlook clearance
     const sdx = x - spawnX;
@@ -2184,7 +2240,24 @@ export function getWorldPropsData(): WorldPropsData {
       }
     }
 
-    // Villages, shops, temples, viewpoints, cabins, halls, sheds, towers, rest stops
+    // Villages, shops, temples, walls, fences, crops, slabs, parked vehicles & poles via 2D spatial hash
+    if (floraRadius <= ENV_MAX_FLORA_R) {
+      const gx = Math.floor(x / ENV_CELL);
+      const gz = Math.floor(z / ENV_CELL);
+      const bucket = builtEnvGrid.get(envKey(gx, gz));
+      if (bucket) {
+        for (let i = 0; i < bucket.length; i++) {
+          const item = bucket[i];
+          const dx = x - item.x;
+          const dz = z - item.z;
+          const minR = item.minBaseR + floraRadius;
+          if (dx * dx + dz * dz < minR * minR) return true;
+        }
+      }
+      return false;
+    }
+
+    // Fallback scan if a caller ever passes a floraRadius larger than ENV_MAX_FLORA_R
     for (let i = 0; i < structureClearances.length; i++) {
       const sc = structureClearances[i];
       const dx = x - sc.x;
@@ -2192,8 +2265,6 @@ export function getWorldPropsData(): WorldPropsData {
       const minR = sc.r + floraRadius;
       if (dx * dx + dz * dz < minR * minR) return true;
     }
-
-    // Boundary stone walls, fences, crop beds, and footpath flagstones keep clear of trees/boulders
     for (let i = 0; i < boundaryWalls.length; i++) {
       const bw = boundaryWalls[i];
       const dx = x - bw.position[0];
@@ -2222,8 +2293,6 @@ export function getWorldPropsData(): WorldPropsData {
       const minR = 1.8 + floraRadius;
       if (dx * dx + dz * dz < minR * minR) return true;
     }
-
-    // Parked vehicles clearance
     for (let i = 0; i < parkedVehicles.length; i++) {
       const pv = parkedVehicles[i];
       const dx = x - pv.position[0];
@@ -2233,8 +2302,6 @@ export function getWorldPropsData(): WorldPropsData {
         floraRadius;
       if (dx * dx + dz * dz < minR * minR) return true;
     }
-
-    // Utility poles & non-gantry signs
     for (let i = 0; i < electricPoles.length; i++) {
       const ep = electricPoles[i];
       const dx = x - ep.position[0];
@@ -3965,6 +4032,257 @@ function pushUpwardTri(
   indices.push(base, base + 1, base + 2);
 }
 
+let cachedRoadPhysicsBuffers: {
+  physicsVertices: Float32Array;
+  physicsIndices: Uint32Array;
+} | null = null;
+
+function buildApronGeometryData(): {
+  apronVerts: number[];
+  apronUvs: number[];
+  apronIndices: number[];
+} {
+  const apronVerts: number[] = [];
+  const apronUvs: number[] = [];
+  const apronIndices: number[] = [];
+  const mainSamples = roadSpline.roads[0].samples;
+  const mainCount = mainSamples.length;
+
+  for (const junc of roadSpline.junctions) {
+    const branch = roadSpline.getRoad(junc.branchId);
+    const isStart =
+      junc.mainIndex ===
+      findNearestMainSample(branch.samples[0].point.x, branch.samples[0].point.z).indexInRoad;
+    const exitIdx = isStart
+      ? Math.min(branch.samples.length - 1, 7)
+      : Math.max(0, branch.samples.length - 8);
+    const exitS = branch.samples[exitIdx];
+    const mCenter = mainSamples[junc.mainIndex];
+
+    const outDirX = exitS.point.x - mCenter.point.x;
+    const outDirZ = exitS.point.z - mCenter.point.z;
+    const outLen = Math.hypot(outDirX, outDirZ) || 1;
+    const ox = outDirX / outLen;
+    const oz = outDirZ / outLen;
+    const bRightX = -oz;
+    const bRightZ = ox;
+
+    const mouthDist = Math.max(mCenter.halfWidth + 11.5, outLen + 2.5);
+    const branchHw = exitS.halfWidth + 0.12;
+    const mouthCenter: [number, number, number] = [
+      mCenter.point.x + ox * mouthDist,
+      exitS.point.y - 0.008,
+      mCenter.point.z + oz * mouthDist,
+    ];
+    const mouthLeft: [number, number, number] = [
+      mouthCenter[0] - bRightX * branchHw,
+      mouthCenter[1],
+      mouthCenter[2] - bRightZ * branchHw,
+    ];
+    const mouthRight: [number, number, number] = [
+      mouthCenter[0] + bRightX * branchHw,
+      mouthCenter[1],
+      mouthCenter[2] + bRightZ * branchHw,
+    ];
+
+    const spanSteps = 5;
+    const arcPts: [number, number, number][] = [];
+    for (let k = -spanSteps; k <= spanSteps; k++) {
+      const idx = (junc.mainIndex + k + mainCount) % mainCount;
+      const ms = mainSamples[idx];
+      const lat = junc.side * (ms.halfWidth - 0.35);
+      arcPts.push([
+        ms.point.x + ms.right.x * lat,
+        ms.point.y - 0.012,
+        ms.point.z + ms.right.z * lat,
+      ]);
+    }
+
+    const midIdx = spanSteps;
+    for (let k = 0; k < arcPts.length - 1; k++) {
+      const pA = arcPts[k];
+      const pB = arcPts[k + 1];
+      const dAL = (pA[0] - mouthLeft[0]) ** 2 + (pA[2] - mouthLeft[2]) ** 2;
+      const dAR = (pA[0] - mouthRight[0]) ** 2 + (pA[2] - mouthRight[2]) ** 2;
+      const target =
+        k < midIdx - 1
+          ? dAL < dAR
+            ? mouthLeft
+            : mouthRight
+          : k >= midIdx + 1
+            ? dAR < dAL
+              ? mouthRight
+              : mouthLeft
+            : mouthCenter;
+      pushUpwardTri(apronVerts, apronUvs, apronIndices, pA, pB, target);
+    }
+    pushUpwardTri(apronVerts, apronUvs, apronIndices, arcPts[midIdx - 1], mouthCenter, mouthLeft);
+    pushUpwardTri(apronVerts, apronUvs, apronIndices, arcPts[midIdx + 1], mouthRight, mouthCenter);
+  }
+
+  for (const sp of [
+    { t: LANDMARK_T.PETROL_PUMP, side: 1 as const, halfMouth: 11.5 },
+    { t: LANDMARK_T.HIGHWAY_DHABA, side: -1 as const, halfMouth: 11.5 },
+    { t: LANDMARK_T.TOWN_INTERSECTION_1, side: 1 as const, halfMouth: 5.2 },
+    { t: LANDMARK_T.TOWN_INTERSECTION_1, side: -1 as const, halfMouth: 5.2 },
+    { t: LANDMARK_T.TOWN_INTERSECTION_2, side: 1 as const, halfMouth: 4.9 },
+    { t: LANDMARK_T.TOWN_INTERSECTION_2, side: -1 as const, halfMouth: 4.9 },
+  ]) {
+    const s = roadSpline.getSampleAtT(sp.t);
+    const y = s.point.y - 0.012;
+    const edgeBaseX = s.point.x + s.right.x * sp.side * (s.halfWidth - 0.3);
+    const edgeBaseZ = s.point.z + s.right.z * sp.side * (s.halfWidth - 0.3);
+    const outX = edgeBaseX + s.right.x * sp.side * 4.5;
+    const outZ = edgeBaseZ + s.right.z * sp.side * 4.5;
+    const flare = sp.halfMouth + 5.2;
+
+    const pBack: [number, number, number] = [edgeBaseX - s.tangent.x * flare, y, edgeBaseZ - s.tangent.z * flare];
+    const pFwd: [number, number, number] = [edgeBaseX + s.tangent.x * flare, y, edgeBaseZ + s.tangent.z * flare];
+    const pOutBack: [number, number, number] = [outX - s.tangent.x * sp.halfMouth, y, outZ - s.tangent.z * sp.halfMouth];
+    const pOutFwd: [number, number, number] = [outX + s.tangent.x * sp.halfMouth, y, outZ + s.tangent.z * sp.halfMouth];
+
+    pushUpwardTri(apronVerts, apronUvs, apronIndices, pBack, pFwd, pOutFwd);
+    pushUpwardTri(apronVerts, apronUvs, apronIndices, pBack, pOutFwd, pOutBack);
+  }
+
+  return { apronVerts, apronUvs, apronIndices };
+}
+
+function appendApronAndSpurRoadPhysics(
+  physicsVerts: number[],
+  physicsIndices: number[],
+  apronVerts: number[],
+  apronIndices: number[],
+) {
+  const apronPhysBase = physicsVerts.length / 3;
+  for (let i = 0; i < apronVerts.length; i++) {
+    physicsVerts.push(apronVerts[i]);
+  }
+  for (let i = 0; i < apronIndices.length; i++) {
+    physicsIndices.push(apronPhysBase + apronIndices[i]);
+  }
+
+  const tmpEuler = new THREE.Euler(-Math.PI * 0.5, 0, 0);
+  const tmpQuat = new THREE.Quaternion();
+  const tmpVec = new THREE.Vector3();
+  const dummyUvs: number[] = [];
+  for (const sp of getSpurRoadSpecs()) {
+    tmpEuler.set(-Math.PI * 0.5, 0, sp.rotationY);
+    tmpQuat.setFromEuler(tmpEuler);
+    const hx = sp.width * 0.5;
+    const hz = sp.length * 0.5;
+    const toWorld = (lx: number, ly: number): [number, number, number] => {
+      tmpVec.set(lx, ly, 0).applyQuaternion(tmpQuat);
+      return [
+        sp.position[0] + tmpVec.x,
+        sp.position[1] + tmpVec.y,
+        sp.position[2] + tmpVec.z,
+      ];
+    };
+    const pTL = toWorld(-hx, hz);
+    const pTR = toWorld(hx, hz);
+    const pBL = toWorld(-hx, -hz);
+    const pBR = toWorld(hx, -hz);
+    pushUpwardTri(physicsVerts, dummyUvs, physicsIndices, pTL, pBL, pTR);
+    pushUpwardTri(physicsVerts, dummyUvs, physicsIndices, pTR, pBL, pBR);
+  }
+}
+
+export function getRoadPhysicsBuffers(): {
+  physicsVertices: Float32Array;
+  physicsIndices: Uint32Array;
+} {
+  if (cachedRoadPhysicsBuffers) return cachedRoadPhysicsBuffers;
+
+  const physicsVerts: number[] = [];
+  const physicsIndices: number[] = [];
+
+  for (const road of roadSpline.roads) {
+    const count = road.samples.length;
+    const vertSteps = road.closed ? count + 1 : count;
+    const segCount = road.closed ? count : count - 1;
+    const physBase = physicsVerts.length / 3;
+
+    for (let i = 0; i < vertSteps; i++) {
+      const idx = i % count;
+      const s = road.samples[idx];
+      const hw = s.halfWidth;
+      const lx = s.point.x - s.right.x * hw;
+      const lz = s.point.z - s.right.z * hw;
+      const rx = s.point.x + s.right.x * hw;
+      const rz = s.point.z + s.right.z * hw;
+      const y = s.point.y;
+
+      let vlx = lx;
+      let vly = y;
+      let vlz = lz;
+      let vrx = rx;
+      let vry = y;
+      let vrz = rz;
+
+      if (!road.closed && (i < 24 || i > count - 25)) {
+        const anchorEnd = i < 24 ? 0 : count - 1;
+        const mS = findNearestMainSample(
+          road.samples[anchorEnd].point.x,
+          road.samples[anchorEnd].point.z,
+        );
+        const clampEdge = (ex: number, ey: number, ez: number): [number, number, number] => {
+          const dx = ex - mS.point.x;
+          const dz = ez - mS.point.z;
+          const lat = dx * mS.right.x + dz * mS.right.z;
+          const along = dx * mS.tangent.x + dz * mS.tangent.z;
+          if (Math.abs(lat) < mS.halfWidth - 0.02 && Math.abs(along) < 42) {
+            const sign = lat >= 0 ? 1 : -1;
+            const edgeLat = sign * (mS.halfWidth - 0.02);
+            return [
+              mS.point.x + mS.right.x * edgeLat + mS.tangent.x * along,
+              mS.point.y - 0.004,
+              mS.point.z + mS.right.z * edgeLat + mS.tangent.z * along,
+            ];
+          }
+          return [ex, ey, ez];
+        };
+        [vlx, vly, vlz] = clampEdge(lx, y, lz);
+        [vrx, vry, vrz] = clampEdge(rx, y, rz);
+      }
+
+      physicsVerts.push(vlx, vly, vlz);
+      physicsVerts.push(vrx, vry, vrz);
+    }
+
+    for (let i = 0; i < segCount; i++) {
+      const s = road.samples[i];
+      if (!road.closed && (i < 22 || i > segCount - 23)) {
+        const sNext = road.samples[i + 1];
+        const mx = (s.point.x + sNext.point.x) * 0.5;
+        const mz = (s.point.z + sNext.point.z) * 0.5;
+        const mS = findNearestMainSample(mx, mz);
+        const dx = mx - mS.point.x;
+        const dz = mz - mS.point.z;
+        const absLat = Math.abs(dx * mS.right.x + dz * mS.right.z);
+        const absAlong = Math.abs(dx * mS.tangent.x + dz * mS.tangent.z);
+        if (absLat < mS.halfWidth - 0.15 && absAlong < 30) {
+          continue;
+        }
+      }
+      const pa = physBase + i * 2;
+      const pb = physBase + i * 2 + 1;
+      const pc = physBase + (i + 1) * 2;
+      const pd = physBase + (i + 1) * 2 + 1;
+      physicsIndices.push(pa, pb, pc, pb, pd, pc);
+    }
+  }
+
+  const { apronVerts, apronIndices } = buildApronGeometryData();
+  appendApronAndSpurRoadPhysics(physicsVerts, physicsIndices, apronVerts, apronIndices);
+
+  cachedRoadPhysicsBuffers = {
+    physicsVertices: new Float32Array(physicsVerts),
+    physicsIndices: new Uint32Array(physicsIndices),
+  };
+  return cachedRoadPhysicsBuffers;
+}
+
 export function buildRoadMeshData(): {
   geometry2Lane: THREE.BufferGeometry;
   geometry4Lane: THREE.BufferGeometry;
@@ -4012,7 +4330,6 @@ export function buildRoadMeshData(): {
       const rz = s.point.z + s.right.z * hw;
       const y = s.point.y;
 
-      // For non-closed branch vertices near main road endpoints, clip edges cleanly to main's outer boundary
       let vlx = lx;
       let vly = y;
       let vlz = lz;
@@ -4046,8 +4363,10 @@ export function buildRoadMeshData(): {
         [vrx, vry, vrz] = clampEdge(rx, y, rz);
       }
 
-      physicsVerts.push(vlx, vly, vlz);
-      physicsVerts.push(vrx, vry, vrz);
+      if (!cachedRoadPhysicsBuffers) {
+        physicsVerts.push(vlx, vly, vlz);
+        physicsVerts.push(vrx, vry, vrz);
+      }
 
       visVerts.push(vlx, vly, vlz);
       visVerts.push(vrx, vry, vrz);
@@ -4061,7 +4380,6 @@ export function buildRoadMeshData(): {
     for (let i = 0; i < segCount; i++) {
       const s = road.samples[i];
 
-      // Skip branch quads whose midpoint lies completely inside the main roadbed
       let skipVisualQuad = false;
       if (!road.closed && (i < 22 || i > segCount - 23)) {
         const sNext = road.samples[i + 1];
@@ -4078,12 +4396,13 @@ export function buildRoadMeshData(): {
       }
 
       if (!skipVisualQuad) {
-        const pa = physBase + i * 2;
-        const pb = physBase + i * 2 + 1;
-        const pc = physBase + (i + 1) * 2;
-        const pd = physBase + (i + 1) * 2 + 1;
-        // Upward-wound triangles: (L0, R0, L1) and (R0, R1, L1)
-        physicsIndices.push(pa, pb, pc, pb, pd, pc);
+        if (!cachedRoadPhysicsBuffers) {
+          const pa = physBase + i * 2;
+          const pb = physBase + i * 2 + 1;
+          const pc = physBase + (i + 1) * 2;
+          const pd = physBase + (i + 1) * 2 + 1;
+          physicsIndices.push(pa, pb, pc, pb, pd, pc);
+        }
 
         const a = visBase + i * 2;
         const b = visBase + i * 2 + 1;
@@ -4111,7 +4430,6 @@ export function buildRoadMeshData(): {
         const y1Bot = sNext.point.y - 1.15;
 
         const bBase = bridgeVerts.length / 3;
-        // 0:L0Top, 1:R0Top, 2:L0Bot, 3:R0Bot, 4:L1Top, 5:R1Top, 6:L1Bot, 7:R1Bot
         bridgeVerts.push(
           s.point.x - s.right.x * hw0, y0Top, s.point.z - s.right.z * hw0,
           s.point.x + s.right.x * hw0, y0Top, s.point.z + s.right.z * hw0,
@@ -4122,15 +4440,13 @@ export function buildRoadMeshData(): {
           sNext.point.x - sNext.right.x * hw1, y1Bot, sNext.point.z - sNext.right.z * hw1,
           sNext.point.x + sNext.right.x * hw1, y1Bot, sNext.point.z + sNext.right.z * hw1,
         );
-        // Outward-wound top deck underside (-Y), bottom (-Y), left girder (-right), right girder (+right)
         bridgeIndices.push(
-          bBase + 0, bBase + 1, bBase + 4, bBase + 1, bBase + 5, bBase + 4, // Top deck backing
-          bBase + 2, bBase + 6, bBase + 3, bBase + 3, bBase + 6, bBase + 7, // Underside (-Y)
-          bBase + 0, bBase + 4, bBase + 2, bBase + 2, bBase + 4, bBase + 6, // Left girder (-right)
-          bBase + 1, bBase + 3, bBase + 5, bBase + 3, bBase + 7, bBase + 5, // Right girder (+right)
+          bBase + 0, bBase + 1, bBase + 4, bBase + 1, bBase + 5, bBase + 4,
+          bBase + 2, bBase + 6, bBase + 3, bBase + 3, bBase + 6, bBase + 7,
+          bBase + 0, bBase + 4, bBase + 2, bBase + 2, bBase + 4, bBase + 6,
+          bBase + 1, bBase + 3, bBase + 5, bBase + 3, bBase + 7, bBase + 5,
         );
 
-        // Raised concrete bridge parapet curbs on left & right shoulders (inside steel guardrails)
         for (const side of [-1, 1] as const) {
           const inOff0 = s.halfWidth + 0.04;
           const outOff0 = s.halfWidth + 0.56;
@@ -4142,7 +4458,6 @@ export function buildRoadMeshData(): {
           const cy1T = sNext.point.y + 0.26;
 
           const cBase = curbVerts.length / 3;
-          // 0:In0B, 1:In0T, 2:Out0T, 3:Out0B, 4:In1B, 5:In1T, 6:Out1T, 7:Out1B
           curbVerts.push(
             s.point.x + s.right.x * side * inOff0, cy0B, s.point.z + s.right.z * side * inOff0,
             s.point.x + s.right.x * side * inOff0, cy0T, s.point.z + s.right.z * side * inOff0,
@@ -4155,15 +4470,15 @@ export function buildRoadMeshData(): {
           );
           if (side === 1) {
             curbIndices.push(
-              cBase + 1, cBase + 2, cBase + 5, cBase + 2, cBase + 6, cBase + 5, // Top
-              cBase + 0, cBase + 1, cBase + 4, cBase + 1, cBase + 5, cBase + 4, // Inner face (-right)
-              cBase + 2, cBase + 3, cBase + 6, cBase + 3, cBase + 7, cBase + 6, // Outer face (+right)
+              cBase + 1, cBase + 2, cBase + 5, cBase + 2, cBase + 6, cBase + 5,
+              cBase + 0, cBase + 1, cBase + 4, cBase + 1, cBase + 5, cBase + 4,
+              cBase + 2, cBase + 3, cBase + 6, cBase + 3, cBase + 7, cBase + 6,
             );
           } else {
             curbIndices.push(
-              cBase + 1, cBase + 5, cBase + 2, cBase + 2, cBase + 5, cBase + 6, // Top
-              cBase + 0, cBase + 4, cBase + 1, cBase + 1, cBase + 4, cBase + 5, // Inner face (+right)
-              cBase + 2, cBase + 6, cBase + 3, cBase + 3, cBase + 6, cBase + 7, // Outer face (-right)
+              cBase + 1, cBase + 5, cBase + 2, cBase + 2, cBase + 5, cBase + 6,
+              cBase + 0, cBase + 4, cBase + 1, cBase + 1, cBase + 4, cBase + 5,
+              cBase + 2, cBase + 6, cBase + 3, cBase + 3, cBase + 6, cBase + 7,
             );
           }
         }
@@ -4171,148 +4486,15 @@ export function buildRoadMeshData(): {
     }
   }
 
-  // Build smooth flared T-junction bell-mouth aprons at all 8 branch intersections + 4 town/landmark mouths
-  const apronVerts: number[] = [];
-  const apronUvs: number[] = [];
-  const apronIndices: number[] = [];
-  const mainSamples = roadSpline.roads[0].samples;
-  const mainCount = mainSamples.length;
-
-  for (const junc of roadSpline.junctions) {
-    const branch = roadSpline.getRoad(junc.branchId);
-    const isStart = junc.mainIndex === findNearestMainSample(branch.samples[0].point.x, branch.samples[0].point.z).indexInRoad;
-    const exitIdx = isStart
-      ? Math.min(branch.samples.length - 1, 7)
-      : Math.max(0, branch.samples.length - 8);
-    const exitS = branch.samples[exitIdx];
-    const mCenter = mainSamples[junc.mainIndex];
-
-    // Direction from main centerline out along branch throat
-    const outDirX = exitS.point.x - mCenter.point.x;
-    const outDirZ = exitS.point.z - mCenter.point.z;
-    const outLen = Math.hypot(outDirX, outDirZ) || 1;
-    const ox = outDirX / outLen;
-    const oz = outDirZ / outLen;
-    const bRightX = -oz;
-    const bRightZ = ox;
-
-    const mouthDist = Math.max(mCenter.halfWidth + 11.5, outLen + 2.5);
-    const branchHw = exitS.halfWidth + 0.12;
-    const mouthCenter: [number, number, number] = [
-      mCenter.point.x + ox * mouthDist,
-      exitS.point.y - 0.008,
-      mCenter.point.z + oz * mouthDist,
-    ];
-    const mouthLeft: [number, number, number] = [
-      mouthCenter[0] - bRightX * branchHw,
-      mouthCenter[1],
-      mouthCenter[2] - bRightZ * branchHw,
-    ];
-    const mouthRight: [number, number, number] = [
-      mouthCenter[0] + bRightX * branchHw,
-      mouthCenter[1],
-      mouthCenter[2] + bRightZ * branchHw,
-    ];
-
-    // Span along main around junction for smooth curved flare radii
-    const spanSteps = 5;
-    const arcPts: [number, number, number][] = [];
-    for (let k = -spanSteps; k <= spanSteps; k++) {
-      const idx = (junc.mainIndex + k + mainCount) % mainCount;
-      const ms = mainSamples[idx];
-      const lat = junc.side * (ms.halfWidth - 0.35);
-      arcPts.push([
-        ms.point.x + ms.right.x * lat,
-        ms.point.y - 0.012,
-        ms.point.z + ms.right.z * lat,
-      ]);
-    }
-
-    // Fan curved fillet strips from main edge arc to branch throat points
-    const midIdx = spanSteps;
-    for (let k = 0; k < arcPts.length - 1; k++) {
-      const pA = arcPts[k];
-      const pB = arcPts[k + 1];
-      const dAL = (pA[0] - mouthLeft[0]) ** 2 + (pA[2] - mouthLeft[2]) ** 2;
-      const dAR = (pA[0] - mouthRight[0]) ** 2 + (pA[2] - mouthRight[2]) ** 2;
-      const target =
-        k < midIdx - 1
-          ? dAL < dAR
-            ? mouthLeft
-            : mouthRight
-          : k >= midIdx + 1
-            ? dAR < dAL
-              ? mouthRight
-              : mouthLeft
-            : mouthCenter;
-      pushUpwardTri(apronVerts, apronUvs, apronIndices, pA, pB, target);
-    }
-    pushUpwardTri(apronVerts, apronUvs, apronIndices, arcPts[midIdx - 1], mouthCenter, mouthLeft);
-    pushUpwardTri(apronVerts, apronUvs, apronIndices, arcPts[midIdx + 1], mouthRight, mouthCenter);
-  }
-
-  // Smooth corner fillets at town cross-streets & highway forecourt mouths
-  for (const sp of [
-    { t: LANDMARK_T.PETROL_PUMP, side: 1 as const, halfMouth: 11.5 },
-    { t: LANDMARK_T.HIGHWAY_DHABA, side: -1 as const, halfMouth: 11.5 },
-    { t: LANDMARK_T.TOWN_INTERSECTION_1, side: 1 as const, halfMouth: 5.2 },
-    { t: LANDMARK_T.TOWN_INTERSECTION_1, side: -1 as const, halfMouth: 5.2 },
-    { t: LANDMARK_T.TOWN_INTERSECTION_2, side: 1 as const, halfMouth: 4.9 },
-    { t: LANDMARK_T.TOWN_INTERSECTION_2, side: -1 as const, halfMouth: 4.9 },
-  ]) {
-    const s = roadSpline.getSampleAtT(sp.t);
-    const y = s.point.y - 0.012;
-    const edgeBaseX = s.point.x + s.right.x * sp.side * (s.halfWidth - 0.3);
-    const edgeBaseZ = s.point.z + s.right.z * sp.side * (s.halfWidth - 0.3);
-    const outX = edgeBaseX + s.right.x * sp.side * 4.5;
-    const outZ = edgeBaseZ + s.right.z * sp.side * 4.5;
-    const flare = sp.halfMouth + 5.2;
-
-    const pBack: [number, number, number] = [edgeBaseX - s.tangent.x * flare, y, edgeBaseZ - s.tangent.z * flare];
-    const pFwd: [number, number, number] = [edgeBaseX + s.tangent.x * flare, y, edgeBaseZ + s.tangent.z * flare];
-    const pOutBack: [number, number, number] = [outX - s.tangent.x * sp.halfMouth, y, outZ - s.tangent.z * sp.halfMouth];
-    const pOutFwd: [number, number, number] = [outX + s.tangent.x * sp.halfMouth, y, outZ + s.tangent.z * sp.halfMouth];
-
-    pushUpwardTri(apronVerts, apronUvs, apronIndices, pBack, pFwd, pOutFwd);
-    pushUpwardTri(apronVerts, apronUvs, apronIndices, pBack, pOutFwd, pOutBack);
-  }
-
-  // Include all T-junction bell-mouth aprons & corner fillets in road physics trimesh
-  const apronPhysBase = physicsVerts.length / 3;
-  for (let i = 0; i < apronVerts.length; i++) {
-    physicsVerts.push(apronVerts[i]);
-  }
-  for (let i = 0; i < apronIndices.length; i++) {
-    physicsIndices.push(apronPhysBase + apronIndices[i]);
-  }
-
-  // Include paved Petrol Pump forecourt, Dhaba forecourt, and Jorhat Town cross-streets in road physics trimesh
-  const tmpEuler = new THREE.Euler(-Math.PI * 0.5, 0, 0);
-  const tmpQuat = new THREE.Quaternion();
-  const tmpVec = new THREE.Vector3();
-  const dummyUvs: number[] = [];
-  for (const sp of getSpurRoadSpecs()) {
-    tmpEuler.set(-Math.PI * 0.5, 0, sp.rotationY);
-    tmpQuat.setFromEuler(tmpEuler);
-    const hx = sp.width * 0.5;
-    const hz = sp.length * 0.5;
-    const toWorld = (lx: number, ly: number): [number, number, number] => {
-      tmpVec.set(lx, ly, 0).applyQuaternion(tmpQuat);
-      return [
-        sp.position[0] + tmpVec.x,
-        sp.position[1] + tmpVec.y,
-        sp.position[2] + tmpVec.z,
-      ];
+  const { apronVerts, apronUvs, apronIndices } = buildApronGeometryData();
+  if (!cachedRoadPhysicsBuffers) {
+    appendApronAndSpurRoadPhysics(physicsVerts, physicsIndices, apronVerts, apronIndices);
+    cachedRoadPhysicsBuffers = {
+      physicsVertices: new Float32Array(physicsVerts),
+      physicsIndices: new Uint32Array(physicsIndices),
     };
-    const pTL = toWorld(-hx, hz);
-    const pTR = toWorld(hx, hz);
-    const pBL = toWorld(-hx, -hz);
-    const pBR = toWorld(hx, -hz);
-    pushUpwardTri(physicsVerts, dummyUvs, physicsIndices, pTL, pBL, pTR);
-    pushUpwardTri(physicsVerts, dummyUvs, physicsIndices, pTR, pBL, pBR);
   }
 
-  const physPosAttr = new Float32Array(physicsVerts);
   const visPosAttr = new Float32Array(visVerts);
   const visUvAttr = new Float32Array(visUvs);
 
@@ -4363,12 +4545,21 @@ export function buildRoadMeshData(): {
     junctionApronGeo,
     bridgeDeckGeo,
     bridgeCurbGeo,
-    physicsVertices: physPosAttr,
-    physicsIndices: new Uint32Array(physicsIndices),
+    physicsVertices: cachedRoadPhysicsBuffers.physicsVertices,
+    physicsIndices: cachedRoadPhysicsBuffers.physicsIndices,
   };
 }
 
-export function buildRoadVergeGeometry(): THREE.BufferGeometry {
+let cachedVergePhysicsBuffers: {
+  vertices: Float32Array;
+  indices: Uint32Array;
+} | null = null;
+
+function computeRoadVergeRaw(includeUvs: boolean): {
+  vertices: Float32Array;
+  indices: Uint32Array;
+  uvs: Float32Array | null;
+} {
   const vertices: number[] = [];
   const uvs: number[] = [];
   const indices: number[] = [];
@@ -4401,10 +4592,12 @@ export function buildRoadVergeGeometry(): THREE.BufferGeometry {
         vertices.push(ix, s.point.y - 0.02, iz);
         vertices.push(ox, s.point.y - (isBridgeAbutment ? 0.05 : 0.22), oz);
 
-        const vCoord = accum / 10.0;
-        uvs.push(0, vCoord);
-        uvs.push(1, vCoord);
-        accum += segLen;
+        if (includeUvs) {
+          const vCoord = accum / 10.0;
+          uvs.push(0, vCoord);
+          uvs.push(1, vCoord);
+          accum += segLen;
+        }
       }
 
       for (let i = 0; i < segCount; i++) {
@@ -4426,7 +4619,6 @@ export function buildRoadVergeGeometry(): THREE.BufferGeometry {
           }
           if (blockedByJunction) continue;
 
-          // Clear verges cleanly across forecourt & town cross-street mouths
           if (side === 1 && Math.abs(s.t - LANDMARK_T.PETROL_PUMP) < 0.011) continue;
           if (side === -1 && Math.abs(s.t - LANDMARK_T.HIGHWAY_DHABA) < 0.011) continue;
           if (
@@ -4436,8 +4628,6 @@ export function buildRoadVergeGeometry(): THREE.BufferGeometry {
             continue;
           }
         } else {
-          // Skip branch verges overlapping the main road corridor
-          const sNext = road.samples[i + 1];
           const mx = (s.point.x + sNext.point.x) * 0.5;
           const mz = (s.point.z + sNext.point.z) * 0.5;
           const mS = findNearestMainSample(mx, mz);
@@ -4452,7 +4642,6 @@ export function buildRoadVergeGeometry(): THREE.BufferGeometry {
         const b = base + i * 2 + 1;
         const c = base + (i + 1) * 2;
         const d = base + (i + 1) * 2 + 1;
-        // Upward-wound verge triangles for both road edges
         if (side === 1) {
           indices.push(a, b, c, b, d, c);
         } else {
@@ -4462,10 +4651,38 @@ export function buildRoadVergeGeometry(): THREE.BufferGeometry {
     }
   }
 
+  return {
+    vertices: new Float32Array(vertices),
+    indices: new Uint32Array(indices),
+    uvs: includeUvs ? new Float32Array(uvs) : null,
+  };
+}
+
+export function getRoadVergePhysicsBuffers(): {
+  vertices: Float32Array;
+  indices: Uint32Array;
+} {
+  if (cachedVergePhysicsBuffers) return cachedVergePhysicsBuffers;
+  const raw = computeRoadVergeRaw(false);
+  cachedVergePhysicsBuffers = {
+    vertices: raw.vertices,
+    indices: raw.indices,
+  };
+  return cachedVergePhysicsBuffers;
+}
+
+export function buildRoadVergeGeometry(): THREE.BufferGeometry {
+  const raw = computeRoadVergeRaw(true);
+  if (!cachedVergePhysicsBuffers) {
+    cachedVergePhysicsBuffers = {
+      vertices: raw.vertices,
+      indices: raw.indices,
+    };
+  }
   const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(vertices), 3));
-  geo.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(uvs), 2));
-  geo.setIndex(indices);
+  geo.setAttribute('position', new THREE.BufferAttribute(raw.vertices, 3));
+  geo.setAttribute('uv', new THREE.BufferAttribute(raw.uvs!, 2));
+  geo.setIndex(new THREE.BufferAttribute(raw.indices, 1));
   geo.computeVertexNormals();
   return geo;
 }

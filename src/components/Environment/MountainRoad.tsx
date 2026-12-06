@@ -16,12 +16,12 @@ import {
   type IndianSignKind,
 } from '@/src/world/worldData';
 import {
-  createConcreteNormalTexture,
-  createConcreteTexture,
+  acquireConcreteNormalTexture,
+  acquireConcreteTexture,
+  acquireStoneMasonryTexture,
   createCrosswalkTexture,
   createRoadTextures,
   createSignTexture,
-  createStoneMasonryTexture,
   createVergeNormalTexture,
 } from '@/src/systems/proceduralTextures';
 import { ATMOS_HAZE_GLSL_PARS } from '@/src/world/atmosphere';
@@ -771,9 +771,9 @@ export default function MountainRoad({ isMobile = false }: { isMobile?: boolean 
     vergeGeo,
     vergeTex,
     vergeNormal,
-    concreteTex,
-    concreteNormal,
-    masonryTex,
+    concreteTexHandle,
+    concreteNormalHandle,
+    masonryTexHandle,
     crosswalkTex,
     crosswalkSlabs,
     bridgeJoints,
@@ -831,9 +831,12 @@ export default function MountainRoad({ isMobile = false }: { isMobile?: boolean 
     const rTex = createRoadTextures(maxAniso);
     const vTex = createVergeGravelTexture(maxAniso);
     const vNorm = createVergeNormalTexture(maxAniso);
-    const cTex = createConcreteTexture(maxAniso);
-    const cNorm = createConcreteNormalTexture(maxAniso);
-    const mTex = createStoneMasonryTexture(maxAniso);
+    const cTexHandle = acquireConcreteTexture(maxAniso);
+    const cNormHandle = acquireConcreteNormalTexture(maxAniso);
+    const mTexHandle = acquireStoneMasonryTexture(maxAniso);
+    const cTex = cTexHandle.texture;
+    const cNorm = cNormHandle.texture;
+    const mTex = mTexHandle;
     const cwTex = createCrosswalkTexture(maxAniso);
 
     const cTimeUniform = { value: 0 };
@@ -1088,9 +1091,9 @@ export default function MountainRoad({ isMobile = false }: { isMobile?: boolean 
       vergeGeo: vGeo,
       vergeTex: vTex,
       vergeNormal: vNorm,
-      concreteTex: cTex,
-      concreteNormal: cNorm,
-      masonryTex: mTex,
+      concreteTexHandle: cTexHandle,
+      concreteNormalHandle: cNormHandle,
+      masonryTexHandle: mTexHandle,
       crosswalkTex: cwTex,
       crosswalkSlabs: cwSlabs,
       bridgeJoints: joints,
@@ -1372,10 +1375,9 @@ export default function MountainRoad({ isMobile = false }: { isMobile?: boolean 
       vergeGeo.dispose();
       vergeTex.dispose();
       vergeNormal.dispose();
-      concreteTex.dispose();
-      concreteNormal.dispose();
-      masonryTex.map.dispose();
-      masonryTex.normalMap.dispose();
+      concreteTexHandle.release();
+      concreteNormalHandle.release();
+      masonryTexHandle.release();
       crosswalkTex.dispose();
       railBeamGeo.dispose();
       drainCurbGeo.dispose();
@@ -1425,9 +1427,9 @@ export default function MountainRoad({ isMobile = false }: { isMobile?: boolean 
     vergeGeo,
     vergeTex,
     vergeNormal,
-    concreteTex,
-    concreteNormal,
-    masonryTex,
+    concreteTexHandle,
+    concreteNormalHandle,
+    masonryTexHandle,
     crosswalkTex,
     railBeamGeo,
     drainCurbGeo,
@@ -1792,7 +1794,7 @@ export default function MountainRoad({ isMobile = false }: { isMobile?: boolean 
             args={[milestoneBaseGeo, undefined, worldProps.milestones.length]}
             castShadow={!isMobile}
           >
-            <meshStandardMaterial map={concreteTex} color="#f1f5f9" roughness={0.82} />
+            <meshStandardMaterial map={concreteTexHandle.texture} color="#f1f5f9" roughness={0.82} />
           </instancedMesh>
           <instancedMesh
             ref={milestoneCapRef}
@@ -1812,7 +1814,7 @@ export default function MountainRoad({ isMobile = false }: { isMobile?: boolean 
             args={[poleMastGeo, undefined, worldProps.electricPoles.length]}
             castShadow
           >
-            <meshStandardMaterial map={concreteTex} color="#ffffff" roughness={0.86} />
+            <meshStandardMaterial map={concreteTexHandle.texture} color="#ffffff" roughness={0.86} />
           </instancedMesh>
           <instancedMesh
             ref={poleArmRef}

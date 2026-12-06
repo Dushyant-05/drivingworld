@@ -897,7 +897,7 @@ export default function TerrainMesh({
           let built = 0;
           for (let i = 0; i < missing.length; i++) {
             const item = missing[i];
-            if (item.distSq > 2) continue;
+            if (item.distSq > 0) continue;
             const geo = buildTerrainChunkGeometry(item.cx, item.cz, chunkSegs);
             const mesh = new THREE.Mesh(geo, terrainMaterial);
             mesh.receiveShadow = true;

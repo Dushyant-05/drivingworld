@@ -286,7 +286,7 @@ export default function SkyAndLighting({
                 : 256
         }
         frames={1}
-        environmentIntensity={0.85}
+        environmentIntensity={0.90}
       >
         <color attach="background" args={['#8fb8df']} />
         <Lightformer
@@ -363,9 +363,9 @@ export default function SkyAndLighting({
         shadow-camera-right={shadowFrustumHalf}
         shadow-camera-top={shadowFrustumHalf}
         shadow-camera-bottom={-shadowFrustumHalf}
-        shadow-bias={-0.00028}
-        shadow-normalBias={0.028}
-        shadow-radius={isMobile ? 1.8 : 2.6}
+        shadow-bias={-0.00024}
+        shadow-normalBias={0.024}
+        shadow-radius={isMobile ? 1.8 : 2.5}
       />
     </>
   );

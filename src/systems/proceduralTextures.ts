@@ -2606,3 +2606,152 @@ export function createInfoBoardTexture(variant: number): THREE.CanvasTexture {
   return tex;
 }
 
+// Reference-counted shared texture pools to avoid duplicate procedural canvas/data generation across scene modules
+let sharedContactShadow: { tex: THREE.CanvasTexture; refs: number } | null = null;
+export function acquireContactShadowTexture(): {
+  texture: THREE.CanvasTexture;
+  release: () => void;
+} {
+  if (!sharedContactShadow) {
+    sharedContactShadow = { tex: createContactShadowTexture(), refs: 0 };
+  }
+  const entry = sharedContactShadow;
+  entry.refs += 1;
+  let released = false;
+  return {
+    texture: entry.tex,
+    release: () => {
+      if (released) return;
+      released = true;
+      entry.refs -= 1;
+      if (entry.refs <= 0) {
+        entry.tex.dispose();
+        if (sharedContactShadow === entry) sharedContactShadow = null;
+      }
+    },
+  };
+}
+
+let sharedTireTex: { map: THREE.CanvasTexture; bump: THREE.CanvasTexture; refs: number } | null = null;
+export function acquireTireTexture(): {
+  map: THREE.CanvasTexture;
+  bump: THREE.CanvasTexture;
+  release: () => void;
+} {
+  if (!sharedTireTex) {
+    const built = createTireTexture();
+    sharedTireTex = { map: built.map, bump: built.bump, refs: 0 };
+  }
+  const entry = sharedTireTex;
+  entry.refs += 1;
+  let released = false;
+  return {
+    map: entry.map,
+    bump: entry.bump,
+    release: () => {
+      if (released) return;
+      released = true;
+      entry.refs -= 1;
+      if (entry.refs <= 0) {
+        entry.map.dispose();
+        entry.bump.dispose();
+        if (sharedTireTex === entry) sharedTireTex = null;
+      }
+    },
+  };
+}
+
+let sharedConcreteTex: { tex: THREE.CanvasTexture; refs: number } | null = null;
+export function acquireConcreteTexture(maxAnisotropy = 4): {
+  texture: THREE.CanvasTexture;
+  release: () => void;
+} {
+  if (!sharedConcreteTex) {
+    sharedConcreteTex = { tex: createConcreteTexture(maxAnisotropy), refs: 0 };
+  } else if (maxAnisotropy > sharedConcreteTex.tex.anisotropy) {
+    sharedConcreteTex.tex.anisotropy = maxAnisotropy;
+    sharedConcreteTex.tex.needsUpdate = true;
+  }
+  const entry = sharedConcreteTex;
+  entry.refs += 1;
+  let released = false;
+  return {
+    texture: entry.tex,
+    release: () => {
+      if (released) return;
+      released = true;
+      entry.refs -= 1;
+      if (entry.refs <= 0) {
+        entry.tex.dispose();
+        if (sharedConcreteTex === entry) sharedConcreteTex = null;
+      }
+    },
+  };
+}
+
+let sharedConcreteNormal: { tex: THREE.DataTexture; refs: number } | null = null;
+export function acquireConcreteNormalTexture(maxAnisotropy = 4): {
+  texture: THREE.DataTexture;
+  release: () => void;
+} {
+  if (!sharedConcreteNormal) {
+    sharedConcreteNormal = { tex: createConcreteNormalTexture(maxAnisotropy), refs: 0 };
+  } else if (maxAnisotropy > sharedConcreteNormal.tex.anisotropy) {
+    sharedConcreteNormal.tex.anisotropy = maxAnisotropy;
+    sharedConcreteNormal.tex.needsUpdate = true;
+  }
+  const entry = sharedConcreteNormal;
+  entry.refs += 1;
+  let released = false;
+  return {
+    texture: entry.tex,
+    release: () => {
+      if (released) return;
+      released = true;
+      entry.refs -= 1;
+      if (entry.refs <= 0) {
+        entry.tex.dispose();
+        if (sharedConcreteNormal === entry) sharedConcreteNormal = null;
+      }
+    },
+  };
+}
+
+let sharedStoneMasonry: {
+  map: THREE.CanvasTexture;
+  normalMap: THREE.DataTexture;
+  refs: number;
+} | null = null;
+export function acquireStoneMasonryTexture(maxAnisotropy = 4): {
+  map: THREE.CanvasTexture;
+  normalMap: THREE.DataTexture;
+  release: () => void;
+} {
+  if (!sharedStoneMasonry) {
+    const built = createStoneMasonryTexture(maxAnisotropy);
+    sharedStoneMasonry = { map: built.map, normalMap: built.normalMap, refs: 0 };
+  } else if (maxAnisotropy > sharedStoneMasonry.map.anisotropy) {
+    sharedStoneMasonry.map.anisotropy = maxAnisotropy;
+    sharedStoneMasonry.map.needsUpdate = true;
+    sharedStoneMasonry.normalMap.anisotropy = maxAnisotropy;
+    sharedStoneMasonry.normalMap.needsUpdate = true;
+  }
+  const entry = sharedStoneMasonry;
+  entry.refs += 1;
+  let released = false;
+  return {
+    map: entry.map,
+    normalMap: entry.normalMap,
+    release: () => {
+      if (released) return;
+      released = true;
+      entry.refs -= 1;
+      if (entry.refs <= 0) {
+        entry.map.dispose();
+        entry.normalMap.dispose();
+        if (sharedStoneMasonry === entry) sharedStoneMasonry = null;
+      }
+    },
+  };
+}
+

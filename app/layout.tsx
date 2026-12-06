@@ -2,20 +2,56 @@ import type { Metadata, Viewport } from 'next';
 import './globals.css';
 
 export const metadata: Metadata = {
-  title: 'OPENROAD — Mountain Highway Driving Simulator',
+  metadataBase: new URL('https://drivingworld.xyz'),
+  applicationName: 'DrivingWorld',
+  title: {
+    default: 'DrivingWorld – Free Open World Driving Simulator',
+    template: '%s | DrivingWorld',
+  },
   description:
-    'An open-world mountain highway driving simulator with realistic Rapier vehicle physics, dynamic cameras, and procedural 3D environments.',
+    'Explore a free 3D open-world driving simulator. Drive through scenic roads, forests, villages and highways directly in your browser.',
+  alternates: {
+    canonical: '/',
+  },
   openGraph: {
-    title: 'OPENROAD — Mountain Highway Driving Simulator',
-    description:
-      'An open-world mountain highway driving simulator with realistic Rapier vehicle physics, dynamic cameras, and procedural 3D environments.',
     type: 'website',
+    siteName: 'DrivingWorld',
+    title: 'DrivingWorld – Free Open World Driving Simulator',
+    description:
+      'Explore a free 3D open-world driving simulator. Drive through scenic roads, forests, villages and highways directly in your browser.',
+    url: 'https://drivingworld.xyz',
+    images: [
+      {
+        url: '/icon-512.png',
+        width: 512,
+        height: 512,
+        alt: 'DrivingWorld',
+      },
+    ],
   },
   twitter: {
     card: 'summary_large_image',
-    title: 'OPENROAD — Mountain Highway Driving Simulator',
+    title: 'DrivingWorld – Free Open World Driving Simulator',
     description:
-      'An open-world mountain highway driving simulator with realistic Rapier vehicle physics, dynamic cameras, and procedural 3D environments.',
+      'Explore a free 3D open-world driving simulator. Drive through scenic roads, forests, villages and highways directly in your browser.',
+    images: ['/icon-512.png'],
+  },
+  icons: {
+    icon: [
+      { url: '/favicon.ico', sizes: 'any' },
+      { url: '/favicon-16x16.png', sizes: '16x16', type: 'image/png' },
+      { url: '/favicon-32x32.png', sizes: '32x32', type: 'image/png' },
+      { url: '/icon-192.png', sizes: '192x192', type: 'image/png' },
+      { url: '/icon-512.png', sizes: '512x512', type: 'image/png' },
+    ],
+    shortcut: '/favicon.ico',
+    apple: [{ url: '/apple-touch-icon.png', sizes: '180x180', type: 'image/png' }],
+  },
+  manifest: '/manifest.webmanifest',
+  appleWebApp: {
+    capable: true,
+    title: 'DrivingWorld',
+    statusBarStyle: 'black-translucent',
   },
 };
 
@@ -25,6 +61,7 @@ export const viewport: Viewport = {
   maximumScale: 1,
   userScalable: false,
   viewportFit: 'cover',
+  themeColor: '#090C12',
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {

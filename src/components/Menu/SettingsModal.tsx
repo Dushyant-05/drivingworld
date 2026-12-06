@@ -255,12 +255,16 @@ export default function SettingsModal({
     const docEl = document.documentElement as HTMLElement & {
       webkitRequestFullscreen?: () => Promise<void> | void;
     };
-    const supported = Boolean(
-      document.fullscreenEnabled ||
-        doc.webkitFullscreenEnabled ||
-        typeof docEl.requestFullscreen === 'function' ||
-        typeof docEl.webkitRequestFullscreen === 'function',
-    );
+    const hasMethod =
+      typeof docEl.requestFullscreen === 'function' ||
+      typeof docEl.webkitRequestFullscreen === 'function';
+    const policyEnabled =
+      typeof document.fullscreenEnabled === 'boolean'
+        ? document.fullscreenEnabled
+        : typeof doc.webkitFullscreenEnabled === 'boolean'
+          ? doc.webkitFullscreenEnabled
+          : true;
+    const supported = Boolean(hasMethod && policyEnabled);
     const active = Boolean(document.fullscreenElement || doc.webkitFullscreenElement);
 
     setViewportInfo({
@@ -303,13 +307,13 @@ export default function SettingsModal({
         }
       } else {
         if (typeof docEl.requestFullscreen === 'function') {
-          await docEl.requestFullscreen({ navigationUI: 'hide' });
+          await docEl.requestFullscreen();
         } else if (typeof docEl.webkitRequestFullscreen === 'function') {
           await Promise.resolve(docEl.webkitRequestFullscreen());
         }
       }
-    } catch {
-      // Browser blocked fullscreen request; sync actual state
+    } catch (error: unknown) {
+      console.warn('[DrivingWorld] Fullscreen unavailable:', error);
     } finally {
       syncViewportState();
     }

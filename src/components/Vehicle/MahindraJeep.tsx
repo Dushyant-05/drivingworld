@@ -4,8 +4,8 @@ import { useEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
 import { useFrame, useThree } from '@react-three/fiber';
 import {
+  acquireContactShadowTexture,
   createBannerTexture,
-  createContactShadowTexture,
 } from '@/src/systems/proceduralTextures';
 import {
   JEEP_EQ_SUSP_OFFSET,
@@ -13,6 +13,7 @@ import {
   JEEP_TIRE_WIDTH,
   JEEP_WHEEL_MOUNTS,
   createAllTerrainTireTextures,
+  createBrakeRotorTexture,
   createCabinTrimTextures,
   createChassisAndMechanicalsGeometry,
   createCompoundBonnetGeometry,
@@ -34,29 +35,51 @@ import {
   createSevenSlotGrilleGeometry,
   createShiftBootGeometry,
   createSideTubGeometry,
+  createSteeringWheelGeometries,
+  createSteeringWheelLeatherTexture,
   createStitchedLeatherTextures,
   createTailgateGeometry,
   createWindshieldFrameGeometry,
 } from './jeepAssets';
-import type { CameraMode, VehicleTelemetry } from '@/src/types/game';
+import type { CameraMode, GraphicsQuality, VehicleTelemetry } from '@/src/types/game';
 
 interface MahindraJeepProps {
   telemetryRef: React.MutableRefObject<VehicleTelemetry | null>;
   paintColor?: string;
   isMobile?: boolean;
   cameraMode?: CameraMode;
+  graphicsQuality?: GraphicsQuality;
 }
 
 const _shadowInvQuat = new THREE.Quaternion();
 const _shadowLocalUp = new THREE.Vector3();
 const _planeNormalZ = new THREE.Vector3(0, 0, 1);
 const _shadowRotQuat = new THREE.Quaternion();
+const _shadowSteerQuat = new THREE.Quaternion();
+
+function drawGearLcd(
+  ctx: CanvasRenderingContext2D,
+  label: string,
+  accentColor: string,
+) {
+  ctx.fillStyle = '#070a0f';
+  ctx.fillRect(0, 0, 128, 64);
+  ctx.strokeStyle = '#334155';
+  ctx.lineWidth = 3;
+  ctx.strokeRect(2, 2, 124, 60);
+  ctx.fillStyle = accentColor;
+  ctx.font = 'bold 38px monospace';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(label, 64, 33);
+}
 
 export default function MahindraJeep({
   telemetryRef,
   paintColor = '#efe8d8',
   isMobile = false,
   cameraMode = 'chase',
+  graphicsQuality = 'high',
 }: MahindraJeepProps) {
   const gl = useThree((s) => s.gl);
   const maxAnisotropy = Math.min(isMobile ? 4 : 8, gl.capabilities.getMaxAnisotropy());
@@ -65,6 +88,8 @@ export default function MahindraJeep({
   const engineVibrRef = useRef<THREE.Group>(null);
   const shadowRef = useRef<THREE.Mesh>(null);
   const shadowMatRef = useRef<THREE.MeshBasicMaterial>(null);
+  const wheelShadowRefs = useRef<(THREE.Mesh | null)[]>([null, null, null, null]);
+  const wheelShadowMatRefs = useRef<(THREE.MeshBasicMaterial | null)[]>([null, null, null, null]);
   const wheelMountRefs = useRef<(THREE.Group | null)[]>([null, null, null, null]);
   const wheelSteerRefs = useRef<(THREE.Group | null)[]>([null, null, null, null]);
   const wheelSpinRefs = useRef<(THREE.Group | null)[]>([null, null, null, null]);
@@ -73,20 +98,36 @@ export default function MahindraJeep({
   const steeringWheelRef = useRef<THREE.Group>(null);
   const speedNeedleRef = useRef<THREE.Group>(null);
   const rpmNeedleRef = useRef<THREE.Group>(null);
-  const brakeMatRef = useRef<THREE.MeshStandardMaterial>(null);
-  const reverseMatRef = useRef<THREE.MeshStandardMaterial>(null);
+  const headlightSpotRef = useRef<THREE.SpotLight>(null);
+  const headlightTargetRef = useRef<THREE.Object3D>(null);
+  const lastGearLabelRef = useRef<string>('');
+  const liveTargetsRef = useRef<{
+    brakeLampMat: THREE.MeshStandardMaterial;
+    reverseLampMat: THREE.MeshStandardMaterial;
+    leftIndicatorMat: THREE.MeshStandardMaterial;
+    rightIndicatorMat: THREE.MeshStandardMaterial;
+    clusterParkMat: THREE.MeshBasicMaterial;
+    clusterRevMat: THREE.MeshBasicMaterial;
+    clusterLeftTurnMat: THREE.MeshBasicMaterial;
+    clusterRightTurnMat: THREE.MeshBasicMaterial;
+    gearLcdTex: THREE.CanvasTexture;
+    gearCtx: CanvasRenderingContext2D;
+  } | null>(null);
 
   const showCockpitMicroDetails = cameraMode === 'driver' || !isMobile;
 
   const assets = useMemo(() => {
     const paintTex = createJeepPaintTextures(maxAnisotropy);
     const tireTex = createAllTerrainTireTextures(maxAnisotropy);
+    const rotorTex = createBrakeRotorTexture(maxAnisotropy);
     const leatherTex = createStitchedLeatherTextures(maxAnisotropy);
+    const wheelLeatherTex = createSteeringWheelLeatherTexture(maxAnisotropy);
     const cabinTex = createCabinTrimTextures(maxAnisotropy);
     const dashTex = createDashboardClusterTexture(maxAnisotropy);
     const lensBump = createHeadlampLensBump(maxAnisotropy);
     const gearTex = createGearPatternTexture(maxAnisotropy);
-    const shadowTex = createContactShadowTexture();
+    const shadowHandle = acquireContactShadowTexture();
+    const shadowTex = shadowHandle.texture;
     const plateTex = createBannerTexture(
       'AS 01 · MM 540',
       'CLASSIC 4X4',
@@ -95,6 +136,15 @@ export default function MahindraJeep({
       '#1e293b',
     );
 
+    const gearCanvas = document.createElement('canvas');
+    gearCanvas.width = 128;
+    gearCanvas.height = 64;
+    const gearCtx = gearCanvas.getContext('2d')!;
+    drawGearLcd(gearCtx, 'P', '#f87171');
+    const gearLcdTex = new THREE.CanvasTexture(gearCanvas);
+    gearLcdTex.colorSpace = THREE.SRGBColorSpace;
+    gearLcdTex.anisotropy = maxAnisotropy;
+
     const { dishGeo, chromeTrimGeo, brakeDiscGeo, caliperGeo } = createDeepDishRimGeometry();
     const { frameGeo: windshieldFrameGeo, gasketGeo: windshieldGasketGeo } =
       createWindshieldFrameGeometry();
@@ -102,6 +152,8 @@ export default function MahindraJeep({
       createSculptedDashboardGeometries();
     const { powderSteelGeo, shockBodyGeo, chromeHardwareGeo } =
       createChassisAndMechanicalsGeometry();
+    const { rimLeatherGeo, hornPadVinylGeo, spokesBrushedGeo } =
+      createSteeringWheelGeometries();
 
     const geos = {
       sideTubGeo: createSideTubGeometry(),
@@ -126,6 +178,9 @@ export default function MahindraJeep({
       powderSteelGeo,
       shockBodyGeo,
       chromeHardwareGeo,
+      steeringRimGeo: rimLeatherGeo,
+      steeringHornPadGeo: hornPadVinylGeo,
+      steeringSpokesGeo: spokesBrushedGeo,
       tireCarcassGeo: createLatheTireGeometry(
         JEEP_TIRE_RADIUS,
         JEEP_TIRE_WIDTH,
@@ -147,15 +202,15 @@ export default function MahindraJeep({
       }),
       brushedMetalMat: new THREE.MeshStandardMaterial({
         color: '#9aa3b0',
-        metalness: 0.82,
-        roughness: 0.34,
+        metalness: 0.84,
+        roughness: 0.32,
         envMapIntensity: 1.15,
       }),
       powderSteelMat: new THREE.MeshStandardMaterial({
-        color: '#191c22',
-        metalness: 0.58,
-        roughness: 0.44,
-        envMapIntensity: 1.05,
+        color: '#181b21',
+        metalness: 0.56,
+        roughness: 0.48,
+        envMapIntensity: 1.0,
       }),
       shockYellowMat: new THREE.MeshStandardMaterial({
         color: '#ca8a04',
@@ -163,25 +218,34 @@ export default function MahindraJeep({
         roughness: 0.38,
       }),
       vinylTrimMat: new THREE.MeshStandardMaterial({
-        color: '#181b21',
+        color: '#171a20',
         metalness: 0.04,
-        roughness: 0.85,
+        roughness: 0.86,
         roughnessMap: cabinTex.vinylRoughness,
         bumpMap: cabinTex.vinylBump,
-        bumpScale: 0.004,
+        bumpScale: 0.0045,
+      }),
+      steeringWheelMat: new THREE.MeshStandardMaterial({
+        map: wheelLeatherTex.map,
+        bumpMap: wheelLeatherTex.bumpMap,
+        bumpScale: 0.006,
+        roughnessMap: wheelLeatherTex.roughnessMap,
+        color: '#ffffff',
+        metalness: 0.04,
+        roughness: 0.68,
       }),
       matteRubberMat: new THREE.MeshStandardMaterial({
         color: '#14171c',
-        metalness: 0.04,
-        roughness: 0.86,
+        metalness: 0.03,
+        roughness: 0.88,
       }),
       floorMat: new THREE.MeshStandardMaterial({
         map: cabinTex.floorMatMap,
         bumpMap: cabinTex.floorMatBump,
         bumpScale: 0.012,
         color: '#ffffff',
-        roughness: 0.92,
-        metalness: 0.04,
+        roughness: 0.93,
+        metalness: 0.03,
       }),
       tireMat: new THREE.MeshStandardMaterial({
         map: tireTex.map,
@@ -194,14 +258,17 @@ export default function MahindraJeep({
       }),
       rimDishMat: new THREE.MeshStandardMaterial({
         color: '#2d333d',
-        metalness: 0.72,
-        roughness: 0.32,
-        envMapIntensity: 1.2,
+        metalness: 0.74,
+        roughness: 0.30,
+        envMapIntensity: 1.22,
       }),
       brakeDiscMat: new THREE.MeshStandardMaterial({
-        color: '#6e7681',
+        map: rotorTex.map,
+        bumpMap: rotorTex.bumpMap,
+        bumpScale: 0.004,
+        color: '#ffffff',
         metalness: 0.86,
-        roughness: 0.36,
+        roughness: 0.34,
       }),
       caliperMat: new THREE.MeshStandardMaterial({
         color: '#7f1d1d',
@@ -214,32 +281,32 @@ export default function MahindraJeep({
         bumpScale: 0.0085,
         roughnessMap: leatherTex.roughnessMap,
         color: '#ffffff',
-        roughness: 0.78,
+        roughness: 0.76,
         metalness: 0.03,
       }),
       glassMat: new THREE.MeshPhysicalMaterial({
         color: '#bdd4e3',
         transparent: true,
-        opacity: 0.2,
+        opacity: 0.14,
         roughness: 0.04,
-        metalness: 0.12,
+        metalness: 0.1,
         reflectivity: 0.92,
-        envMapIntensity: 1.65,
+        envMapIntensity: 1.55,
         depthWrite: false,
         side: THREE.DoubleSide,
       }),
       sunBandMat: new THREE.MeshBasicMaterial({
         color: '#0f172a',
         transparent: true,
-        opacity: 0.34,
+        opacity: 0.30,
         depthWrite: false,
         side: THREE.DoubleSide,
       }),
       headlampGlassMat: new THREE.MeshPhysicalMaterial({
         color: '#f8fafc',
         transparent: true,
-        opacity: 0.34,
-        roughness: 0.08,
+        opacity: 0.32,
+        roughness: 0.07,
         metalness: 0.08,
         bumpMap: lensBump,
         bumpScale: 0.009,
@@ -257,25 +324,79 @@ export default function MahindraJeep({
         map: dashTex.map,
         emissiveMap: dashTex.emissiveMap,
         emissive: new THREE.Color('#fff2d6'),
-        emissiveIntensity: 0.48,
+        emissiveIntensity: 0.58,
         roughness: 0.34,
         metalness: 0.1,
+      }),
+      gearLcdMat: new THREE.MeshBasicMaterial({
+        map: gearLcdTex,
+        toneMapped: false,
       }),
       gearKnobMat: new THREE.MeshStandardMaterial({
         map: gearTex,
         roughness: 0.35,
         metalness: 0.12,
       }),
+      brakeLampMat: new THREE.MeshStandardMaterial({
+        color: '#dc2626',
+        emissive: '#ef4444',
+        emissiveIntensity: 0.72,
+        roughness: 0.18,
+        toneMapped: false,
+      }),
+      reverseLampMat: new THREE.MeshStandardMaterial({
+        color: '#f8fafc',
+        emissive: '#ffffff',
+        emissiveIntensity: 0.08,
+        roughness: 0.2,
+        toneMapped: false,
+      }),
+      leftIndicatorMat: new THREE.MeshStandardMaterial({
+        color: '#f59e0b',
+        emissive: '#f59e0b',
+        emissiveIntensity: 0.32,
+        roughness: 0.2,
+        toneMapped: false,
+      }),
+      rightIndicatorMat: new THREE.MeshStandardMaterial({
+        color: '#f59e0b',
+        emissive: '#f59e0b',
+        emissiveIntensity: 0.32,
+        roughness: 0.2,
+        toneMapped: false,
+      }),
+      clusterParkMat: new THREE.MeshBasicMaterial({
+        color: '#ef4444',
+        toneMapped: false,
+      }),
+      clusterRevMat: new THREE.MeshBasicMaterial({
+        color: '#fbbf24',
+        toneMapped: false,
+      }),
+      clusterLeftTurnMat: new THREE.MeshBasicMaterial({
+        color: '#22c55e',
+        toneMapped: false,
+      }),
+      clusterRightTurnMat: new THREE.MeshBasicMaterial({
+        color: '#22c55e',
+        toneMapped: false,
+      }),
     };
 
     return {
       paintTex,
       tireTex,
+      rotorTex,
       leatherTex,
+      wheelLeatherTex,
       cabinTex,
       dashTex,
       lensBump,
       gearTex,
+      gearCanvas,
+      gearCtx,
+      gearLcdTex,
+      shadowHandle,
       shadowTex,
       plateTex,
       geos,
@@ -287,17 +408,25 @@ export default function MahindraJeep({
     () =>
       new THREE.MeshPhysicalMaterial({
         color: paintColor,
-        metalness: 0.08,
-        roughness: 0.26,
+        metalness: 0.10,
+        roughness: 0.30,
         roughnessMap: assets.paintTex.roughnessMap,
         bumpMap: assets.paintTex.bumpMap,
-        bumpScale: 0.0016,
-        clearcoat: isMobile ? 0.58 : 0.92,
-        clearcoatRoughness: 0.08,
-        envMapIntensity: 1.35,
+        bumpScale: 0.0014,
+        clearcoat: isMobile ? 0.55 : 0.82,
+        clearcoatRoughness: 0.11,
+        envMapIntensity: 1.25,
       }),
     [paintColor, isMobile, assets],
   );
+
+  useEffect(() => {
+    const spot = headlightSpotRef.current;
+    const tgt = headlightTargetRef.current;
+    if (spot && tgt) {
+      spot.target = tgt;
+    }
+  }, [isMobile, graphicsQuality]);
 
   useEffect(() => {
     return () => {
@@ -312,9 +441,14 @@ export default function MahindraJeep({
       assets.tireTex.map.dispose();
       assets.tireTex.bump.dispose();
       assets.tireTex.roughnessMap.dispose();
+      assets.rotorTex.map.dispose();
+      assets.rotorTex.bumpMap.dispose();
       assets.leatherTex.map.dispose();
       assets.leatherTex.bumpMap.dispose();
       assets.leatherTex.roughnessMap.dispose();
+      assets.wheelLeatherTex.map.dispose();
+      assets.wheelLeatherTex.bumpMap.dispose();
+      assets.wheelLeatherTex.roughnessMap.dispose();
       assets.cabinTex.vinylBump.dispose();
       assets.cabinTex.vinylRoughness.dispose();
       assets.cabinTex.floorMatMap.dispose();
@@ -323,10 +457,29 @@ export default function MahindraJeep({
       assets.dashTex.emissiveMap.dispose();
       assets.lensBump.dispose();
       assets.gearTex.dispose();
-      assets.shadowTex.dispose();
+      assets.gearLcdTex.dispose();
+      assets.shadowHandle.release();
       assets.plateTex.dispose();
       Object.values(assets.geos).forEach((g) => g.dispose());
       Object.values(assets.mats).forEach((m) => m.dispose());
+    };
+  }, [assets]);
+
+  useEffect(() => {
+    liveTargetsRef.current = {
+      brakeLampMat: assets.mats.brakeLampMat,
+      reverseLampMat: assets.mats.reverseLampMat,
+      leftIndicatorMat: assets.mats.leftIndicatorMat,
+      rightIndicatorMat: assets.mats.rightIndicatorMat,
+      clusterParkMat: assets.mats.clusterParkMat,
+      clusterRevMat: assets.mats.clusterRevMat,
+      clusterLeftTurnMat: assets.mats.clusterLeftTurnMat,
+      clusterRightTurnMat: assets.mats.clusterRightTurnMat,
+      gearLcdTex: assets.gearLcdTex,
+      gearCtx: assets.gearCtx,
+    };
+    return () => {
+      liveTargetsRef.current = null;
     };
   }, [assets]);
 
@@ -344,21 +497,24 @@ export default function MahindraJeep({
     );
 
     if (engineVibrRef.current) {
-      const idleFactor = Math.max(0, 1 - tel.speedKmh / 18) * 0.00042;
+      const idleFactor = Math.max(0, 1 - tel.speedKmh / 18) * 0.00038;
       engineVibrRef.current.position.y = Math.sin(state.clock.elapsedTime * 28) * idleFactor;
     }
 
+    // Contact shadow orientation (shared across chassis & 4 tire patches)
+    _shadowInvQuat.copy(root.quaternion).invert();
+    _shadowLocalUp.set(0, 1, 0).applyQuaternion(_shadowInvQuat).normalize();
+    _shadowRotQuat.setFromUnitVectors(_planeNormalZ, _shadowLocalUp);
+
+    let groundedCount = 0;
+    for (let i = 0; i < 4; i++) {
+      if (tel.wheels[i].grounded) groundedCount++;
+    }
+
     if (shadowRef.current && shadowMatRef.current) {
-      _shadowInvQuat.copy(root.quaternion).invert();
-      _shadowLocalUp.set(0, 1, 0).applyQuaternion(_shadowInvQuat).normalize();
-      _shadowRotQuat.setFromUnitVectors(_planeNormalZ, _shadowLocalUp);
       shadowRef.current.quaternion.copy(_shadowRotQuat);
       shadowRef.current.position.y = -0.14;
-      let groundedCount = 0;
-      for (let i = 0; i < 4; i++) {
-        if (tel.wheels[i].grounded) groundedCount++;
-      }
-      shadowMatRef.current.opacity = 0.28 + (groundedCount / 4) * 0.42;
+      shadowMatRef.current.opacity = 0.24 + (groundedCount / 4) * 0.36;
     }
 
     let flY = JEEP_WHEEL_MOUNTS[0][1] + JEEP_EQ_SUSP_OFFSET;
@@ -371,6 +527,8 @@ export default function MahindraJeep({
       const mount = wheelMountRefs.current[i];
       const steer = wheelSteerRefs.current[i];
       const spin = wheelSpinRefs.current[i];
+      const wShadow = wheelShadowRefs.current[i];
+      const wShadowMat = wheelShadowMatRefs.current[i];
       const hubY = JEEP_WHEEL_MOUNTS[i][1] + w.suspensionOffset;
 
       if (i === 0) flY = hubY;
@@ -380,7 +538,21 @@ export default function MahindraJeep({
 
       if (mount) mount.position.y = hubY;
       if (steer && i < 2) steer.rotation.y = w.steerAngle;
-      if (spin) spin.rotation.x = -w.spinAngle;
+      // Local forward is -Z: rolling forward decreases rotation.x (negative w.spinAngle)
+      if (spin) spin.rotation.x = w.spinAngle;
+
+      if (wShadow && wShadowMat) {
+        wShadow.quaternion.copy(_shadowRotQuat);
+        if (i < 2) {
+          _shadowSteerQuat.setFromAxisAngle(_shadowLocalUp, w.steerAngle * 0.65);
+          wShadow.quaternion.premultiply(_shadowSteerQuat);
+        }
+        wShadow.position.y = hubY - JEEP_TIRE_RADIUS + 0.025;
+        const suspCompression = w.suspensionOffset - JEEP_EQ_SUSP_OFFSET;
+        wShadowMat.opacity = w.grounded
+          ? THREE.MathUtils.clamp(0.46 + suspCompression * 0.65, 0.26, 0.58)
+          : 0.04;
+      }
     }
 
     if (frontAxleRef.current) {
@@ -394,7 +566,7 @@ export default function MahindraJeep({
 
     // Articulating steering wheel (RHD driver side)
     if (steeringWheelRef.current) {
-      steeringWheelRef.current.rotation.z = tel.steerAngle * 2.1;
+      steeringWheelRef.current.rotation.z = tel.steerAngle * 2.15;
     }
 
     // Live analog speedometer needle (0..140 km/h mapped from +135° to -135°)
@@ -409,11 +581,43 @@ export default function MahindraJeep({
       rpmNeedleRef.current.rotation.z = 2.356 - rpmFrac * 4.712;
     }
 
-    if (brakeMatRef.current) {
-      brakeMatRef.current.emissiveIntensity = tel.isBraking || tel.handbrake ? 3.2 : 0.72;
-    }
-    if (reverseMatRef.current) {
-      reverseMatRef.current.emissiveIntensity = tel.isReversing ? 3.0 : 0.08;
+    // Reactive exterior brake, reverse & steering-synced turn indicators
+    const live = liveTargetsRef.current;
+    if (!live) return;
+
+    const isBrakingNow = tel.isBraking || tel.handbrake;
+    live.brakeLampMat.emissiveIntensity = isBrakingNow ? 3.4 : 0.72;
+    live.reverseLampMat.emissiveIntensity = tel.isReversing ? 3.2 : 0.06;
+
+    const blinkPulse = Math.sin(state.clock.elapsedTime * 10.5) > 0 ? 1 : 0;
+    const leftSignalActive = tel.steering > 0.28 && blinkPulse > 0;
+    const rightSignalActive = tel.steering < -0.28 && blinkPulse > 0;
+
+    live.leftIndicatorMat.emissiveIntensity = leftSignalActive ? 3.0 : 0.28;
+    live.rightIndicatorMat.emissiveIntensity = rightSignalActive ? 3.0 : 0.28;
+
+    // Live cockpit cluster telltales & gear indicator (canvas redraws ONLY on gear change)
+    live.clusterParkMat.color.setHex(
+      tel.handbrake || tel.gearMode === 'P' ? 0xef4444 : 0x261214,
+    );
+    live.clusterRevMat.color.setHex(tel.isReversing ? 0xfbbf24 : 0x241d10);
+    live.clusterLeftTurnMat.color.setHex(leftSignalActive ? 0x22c55e : 0x102216);
+    live.clusterRightTurnMat.color.setHex(rightSignalActive ? 0x22c55e : 0x102216);
+
+    const gearLabel =
+      tel.gearMode === 'D' && tel.gear > 0 ? String(tel.gear) : tel.gearMode;
+    if (lastGearLabelRef.current !== gearLabel) {
+      lastGearLabelRef.current = gearLabel;
+      const accent =
+        gearLabel === 'P'
+          ? '#f87171'
+          : gearLabel === 'R'
+            ? '#fbbf24'
+            : gearLabel === 'N'
+              ? '#94a3b8'
+              : '#4ade80';
+      drawGearLcd(live.gearCtx, gearLabel, accent);
+      live.gearLcdTex.needsUpdate = true;
     }
   });
 
@@ -421,22 +625,64 @@ export default function MahindraJeep({
 
   return (
     <group ref={rootRef}>
-      {/* Contact shadow grounded cleanly beneath tires */}
+      {/* Main chassis contact shadow */}
       <mesh ref={shadowRef} position={[0, -0.14, 0.02]} rotation={[-Math.PI / 2, 0, 0]}>
-        <planeGeometry args={[2.38, 4.35]} />
+        <planeGeometry args={[2.34, 4.25]} />
         <meshBasicMaterial
           ref={shadowMatRef}
           map={shadowTex}
           transparent
-          opacity={0.7}
+          opacity={0.58}
           depthWrite={false}
           polygonOffset
           polygonOffsetFactor={-1}
         />
       </mesh>
 
+      {/* Four per-wheel tire contact shadow patches grounded cleanly under each tire */}
+      {JEEP_WHEEL_MOUNTS.map((pos, idx) => (
+        <mesh
+          key={`ws-${idx}`}
+          ref={(el) => {
+            wheelShadowRefs.current[idx] = el;
+          }}
+          position={[pos[0], pos[1] + JEEP_EQ_SUSP_OFFSET - JEEP_TIRE_RADIUS + 0.025, pos[2]]}
+          rotation={[-Math.PI / 2, 0, 0]}
+        >
+          <planeGeometry args={[0.54, 0.94]} />
+          <meshBasicMaterial
+            ref={(el) => {
+              wheelShadowMatRefs.current[idx] = el;
+            }}
+            map={shadowTex}
+            transparent
+            opacity={0.46}
+            depthWrite={false}
+            polygonOffset
+            polygonOffsetFactor={-2}
+          />
+        </mesh>
+      ))}
+
+      {/* Non-shadow warm halogen forward road beam for grounded lighting depth */}
+      {!(isMobile && graphicsQuality === 'low') && (
+        <>
+          <object3D ref={headlightTargetRef} position={[0, -0.35, -18]} />
+          <spotLight
+            ref={headlightSpotRef}
+            position={[0, 0.72, -1.86]}
+            color="#fff2cc"
+            intensity={isMobile ? 1.4 : 2.2}
+            distance={38}
+            angle={0.52}
+            penumbra={0.75}
+            decay={1.7}
+          />
+        </>
+      )}
+
       <group ref={engineVibrRef}>
-        {/* Merged Steel Chassis Frame, Beveled Bumpers, A-Bar, Roll Cage, Coil Springs, Exhaust & Hinges */}
+        {/* Merged Steel Chassis Frame, Wheel-Well Arch Liners, Bumpers, A-Bar, Roll Cage, Coil Springs & Hinges */}
         <mesh geometry={geos.powderSteelGeo} material={mats.powderSteelMat} castShadow receiveShadow />
         <mesh geometry={geos.shockBodyGeo} material={mats.shockYellowMat} />
         <mesh geometry={geos.chromeHardwareGeo} material={mats.chromeMat} />
@@ -500,10 +746,9 @@ export default function MahindraJeep({
           </mesh>
         ))}
 
-        {/* Curved Front Fender Wing Decks, Louvers, Latches, Door Shut Lines, Arch Flares & Mudflaps */}
+        {/* Curved Front Fender Wing Decks, Side Repeaters, Louvers, Latches, Arch Flares & Mudflaps */}
         {[-1, 1].map((side) => (
           <group key={side}>
-            {/* Curved sculpted front wing deck */}
             <mesh
               position={[side === -1 ? -0.46 : 0.685, 0, 0]}
               geometry={geos.frontWingDeckGeo}
@@ -511,6 +756,13 @@ export default function MahindraJeep({
               castShadow
               receiveShadow
             />
+            {/* Front fender amber side-repeater indicator */}
+            <mesh
+              position={[side * 0.742, 0.75, -0.76]}
+              material={side < 0 ? mats.leftIndicatorMat : mats.rightIndicatorMat}
+            >
+              <boxGeometry args={[0.014, 0.022, 0.052]} />
+            </mesh>
             {/* Rubber hood hold-down T-latches */}
             <mesh position={[side * 0.455, 0.88, -1.56]} material={mats.matteRubberMat}>
               <boxGeometry args={[0.028, 0.095, 0.038]} />
@@ -526,7 +778,7 @@ export default function MahindraJeep({
                 <boxGeometry args={[0.02, 0.048, 0.022]} />
               </mesh>
             ))}
-            {/* Front & Rear Sculpted Wheel Arch Flares (aligned to front & rear axles) */}
+            {/* Front & Rear Sculpted Wheel Arch Flares */}
             <mesh
               position={[side === -1 ? -0.71 : 0.92, 0, 0]}
               geometry={geos.frontFenderGeo}
@@ -602,14 +854,12 @@ export default function MahindraJeep({
             <boxGeometry args={[0.165, 0.024, 0.012]} />
           </mesh>
 
-          {/* Left & Right Parabolic Chrome Headlamps with H4 Bulb Core + Fluted Glass Lens */}
+          {/* Left & Right Parabolic Chrome Headlamps with DRL Ring, H4 Bulb & Fluted Glass Lens */}
           {[-0.45, 0.45].map((hx, idx) => (
             <group key={idx} position={[hx, 0.035, -0.015]}>
-              {/* Chrome retaining bezel */}
               <mesh position={[0, 0, -0.015]} material={mats.chromeMat}>
                 <torusGeometry args={[0.098, 0.013, 14, 30]} />
               </mesh>
-              {/* Parabolic reflector dish */}
               <mesh position={[0, 0, 0.006]} rotation={[-Math.PI / 2, 0, 0]}>
                 <cylinderGeometry args={[0.094, 0.052, 0.042, 26]} />
                 <meshStandardMaterial
@@ -618,6 +868,16 @@ export default function MahindraJeep({
                   roughness={0.08}
                   envMapIntensity={1.6}
                   side={THREE.DoubleSide}
+                />
+              </mesh>
+              {/* Warm DRL / park light halo ring */}
+              <mesh position={[0, 0, -0.004]}>
+                <torusGeometry args={[0.072, 0.0045, 8, 26]} />
+                <meshStandardMaterial
+                  color="#fef9c3"
+                  emissive="#fde68a"
+                  emissiveIntensity={1.3}
+                  roughness={0.15}
                 />
               </mesh>
               {/* Warm H4 halogen bulb & diffuser cap */}
@@ -639,16 +899,13 @@ export default function MahindraJeep({
               >
                 <sphereGeometry args={[0.092, 22, 12, 0, Math.PI * 2, 0, Math.PI * 0.4]} />
               </mesh>
-              {/* Round amber indicator with chrome trim ring */}
+              {/* Round amber turn indicator with chrome trim ring */}
               <group position={[hx > 0 ? 0.05 : -0.05, -0.145, -0.016]}>
-                <mesh rotation={[Math.PI / 2, 0, 0]}>
+                <mesh
+                  rotation={[Math.PI / 2, 0, 0]}
+                  material={hx < 0 ? mats.leftIndicatorMat : mats.rightIndicatorMat}
+                >
                   <cylinderGeometry args={[0.031, 0.033, 0.024, 16]} />
-                  <meshStandardMaterial
-                    color="#f59e0b"
-                    emissive="#d97706"
-                    emissiveIntensity={0.68}
-                    roughness={0.2}
-                  />
                 </mesh>
                 <mesh position={[0, 0, -0.01]} material={mats.chromeMat}>
                   <torusGeometry args={[0.032, 0.004, 8, 18]} />
@@ -697,17 +954,17 @@ export default function MahindraJeep({
           <mesh geometry={geos.windshieldGasketGeo} material={mats.matteRubberMat} />
           {/* Thin center defroster divider strip */}
           <mesh position={[0, 0, 0]} material={mats.powderSteelMat}>
-            <boxGeometry args={[0.015, 0.44, 0.02]} />
+            <boxGeometry args={[0.014, 0.44, 0.02]} />
           </mesh>
           {/* Clear laminated glass + subtle top tint strip */}
           <mesh position={[0, 0, 0.002]} material={mats.glassMat} renderOrder={5}>
             <planeGeometry args={[1.31, 0.43]} />
           </mesh>
-          <mesh position={[0, 0.175, 0.003]} material={mats.sunBandMat} renderOrder={5}>
-            <planeGeometry args={[1.29, 0.072]} />
+          <mesh position={[0, 0.185, 0.003]} material={mats.sunBandMat} renderOrder={5}>
+            <planeGeometry args={[1.29, 0.055]} />
           </mesh>
 
-          {/* Interior rear-view mirror on swivel stem */}
+          {/* Interior rear-view mirror on swivel stem + overhead dome light */}
           <mesh position={[0, 0.195, 0.035]} material={mats.powderSteelMat}>
             <cylinderGeometry args={[0.007, 0.007, 0.055, 8]} />
           </mesh>
@@ -718,37 +975,54 @@ export default function MahindraJeep({
             <planeGeometry args={[0.15, 0.034]} />
           </mesh>
 
-          {/* Slender pantograph wipers */}
+          {/* Detailed twin-arm windshield wipers with pivot nuts & rubber blades */}
           {[-0.31, 0.25].map((wx, idx) => (
-            <group key={idx} position={[wx, -0.19, -0.024]} rotation={[0, 0, 0.28]}>
-              <mesh position={[0, 0.11, 0]} material={mats.powderSteelMat}>
-                <boxGeometry args={[0.01, 0.22, 0.008]} />
+            <group key={idx} position={[wx, -0.19, -0.024]} rotation={[0, 0, 0.26]}>
+              <mesh position={[0, 0, 0.004]} rotation={[Math.PI / 2, 0, 0]} material={mats.powderSteelMat}>
+                <cylinderGeometry args={[0.011, 0.012, 0.016, 10]} />
               </mesh>
-              <mesh position={[0.04, 0.21, 0]} rotation={[0, 0, 0.4]} material={mats.matteRubberMat}>
-                <boxGeometry args={[0.009, 0.24, 0.01]} />
+              <mesh position={[0, 0.105, 0]} material={mats.powderSteelMat}>
+                <boxGeometry args={[0.009, 0.21, 0.007]} />
+              </mesh>
+              <mesh position={[0.038, 0.205, 0]} rotation={[0, 0, 0.38]} material={mats.matteRubberMat}>
+                <boxGeometry args={[0.008, 0.24, 0.011]} />
               </mesh>
             </group>
           ))}
 
-          {/* Vintage round chrome-backed side mirrors with reflective glass */}
+          {/* Dual-arm sculpted wing mirrors with body-colored caps & reflective mirror glass */}
           {[-1, 1].map((side) => (
             <group key={side} position={[side * 0.725, -0.08, -0.01]}>
               <mesh
                 position={[side * 0.085, 0.045, 0]}
                 rotation={[0, 0, side * -0.45]}
-                material={mats.chromeMat}
+                material={mats.powderSteelMat}
               >
                 <cylinderGeometry args={[0.007, 0.008, 0.19, 10]} />
               </mesh>
               <mesh
-                position={[side * 0.15, 0.105, -0.004]}
-                rotation={[Math.PI / 2, 0, 0]}
-                material={mats.chromeMat}
+                position={[side * 0.072, -0.012, 0.008]}
+                rotation={[0, 0, side * -0.95]}
+                material={mats.powderSteelMat}
               >
-                <cylinderGeometry args={[0.064, 0.052, 0.022, 22]} />
+                <cylinderGeometry args={[0.0055, 0.006, 0.145, 8]} />
               </mesh>
-              <mesh position={[side * 0.15, 0.105, 0.009]} material={mats.mirrorGlassMat}>
-                <circleGeometry args={[0.056, 22]} />
+              <mesh
+                position={[side * 0.152, 0.105, -0.005]}
+                rotation={[Math.PI / 2, 0, 0]}
+                material={mats.powderSteelMat}
+              >
+                <cylinderGeometry args={[0.068, 0.056, 0.026, 22]} />
+              </mesh>
+              <mesh
+                position={[side * 0.152, 0.105, -0.019]}
+                rotation={[Math.PI / 2, 0, 0]}
+                material={paintMat}
+              >
+                <cylinderGeometry args={[0.052, 0.038, 0.008, 18]} />
+              </mesh>
+              <mesh position={[side * 0.152, 0.105, 0.010]} material={mats.mirrorGlassMat}>
+                <circleGeometry args={[0.058, 22]} />
               </mesh>
             </group>
           ))}
@@ -756,10 +1030,7 @@ export default function MahindraJeep({
 
         {/* HIGH-FIDELITY FIRST-PERSON RHD DRIVER COCKPIT */}
         <group>
-          {/* Sculpted Painted Metal Dash Fascia + Recessed Glovebox */}
           <mesh geometry={geos.dashSteelGeo} material={paintMat} castShadow receiveShadow />
-
-          {/* Sculpted Vinyl Dash Crash Pad, Arched Binnacle Hood, Knee Bolster, Inner Door Cards & Sun Visors */}
           <mesh geometry={geos.dashPadVinylGeo} material={mats.vinylTrimMat} castShadow receiveShadow />
 
           {/* Brushed Gauge Bezel Plate + 1024x512 Analog Instrument Cluster + Glass Cover */}
@@ -774,6 +1045,23 @@ export default function MahindraJeep({
               <planeGeometry args={[0.322, 0.157]} />
             </mesh>
           )}
+
+          {/* Live Cluster Telltales: Left/Right Turn Pips, Park, Reverse & Gear LCD Readout */}
+          <mesh position={[0.258, 0.941, -0.177]} material={mats.clusterLeftTurnMat}>
+            <planeGeometry args={[0.014, 0.008]} />
+          </mesh>
+          <mesh position={[0.442, 0.941, -0.177]} material={mats.clusterRightTurnMat}>
+            <planeGeometry args={[0.014, 0.008]} />
+          </mesh>
+          <mesh position={[0.382, 0.941, -0.177]} material={mats.clusterParkMat}>
+            <planeGeometry args={[0.016, 0.007]} />
+          </mesh>
+          <mesh position={[0.402, 0.941, -0.177]} material={mats.clusterRevMat}>
+            <planeGeometry args={[0.016, 0.007]} />
+          </mesh>
+          <mesh position={[0.312, 0.822, -0.177]} material={mats.gearLcdMat}>
+            <planeGeometry args={[0.028, 0.014]} />
+          </mesh>
 
           {/* Chrome Gauge Surround Rings (Speedo, Tachometer, Fuel, Temp) */}
           {[
@@ -813,7 +1101,6 @@ export default function MahindraJeep({
           <mesh position={[0.01, 0.825, -0.176]} material={mats.powderSteelMat}>
             <boxGeometry args={[0.22, 0.13, 0.014]} />
           </mesh>
-          {/* Left & Center Slotted Air Vents */}
           {[0.58, 0.01, -0.13].map((vx, idx) => (
             <group key={`vent-${idx}`} position={[vx, 0.875, -0.174]}>
               <mesh material={mats.matteRubberMat}>
@@ -829,7 +1116,6 @@ export default function MahindraJeep({
 
           {showCockpitMicroDetails && (
             <>
-              {/* Toggle switches, rotary blower/temp knobs & red hazard switch */}
               {[-0.055, -0.015, 0.025, 0.065].map((tx, idx) => (
                 <mesh
                   key={idx}
@@ -854,7 +1140,6 @@ export default function MahindraJeep({
                 <boxGeometry args={[0.016, 0.014, 0.01]} />
                 <meshStandardMaterial color="#dc2626" emissive="#991b1b" emissiveIntensity={0.4} />
               </mesh>
-              {/* Classic Single-DIN AM/FM Radio Strip */}
               <mesh position={[0.01, 0.735, -0.175]} material={mats.matteRubberMat}>
                 <boxGeometry args={[0.175, 0.044, 0.014]} />
               </mesh>
@@ -891,7 +1176,7 @@ export default function MahindraJeep({
             <boxGeometry args={[0.044, 0.016, 0.012]} />
           </mesh>
 
-          {/* RHD Steering Column, Nacelle Shroud, Stalks, Ignition Key + 3-Spoke Leather Wheel */}
+          {/* RHD Steering Column, Nacelle Shroud, Stalks, Ignition Key */}
           <mesh
             position={[0.35, 0.855, -0.09]}
             rotation={[Math.PI / 2 - 0.38, 0, 0]}
@@ -919,39 +1204,31 @@ export default function MahindraJeep({
             </group>
           )}
 
-          {/* Classic 3-Spoke Leather-Wrapped Steering Wheel */}
+          {/* Sculpted Stitched-Leather 3-Spoke Steering Wheel with Center Horn Pad & Emblem */}
           <group ref={steeringWheelRef} position={[0.35, 0.95, -0.015]} rotation={[-0.38, 0, 0]}>
-            <mesh material={mats.vinylTrimMat}>
-              <torusGeometry args={[0.162, 0.0175, 16, 40]} />
+            <mesh geometry={geos.steeringRimGeo} material={mats.steeringWheelMat} />
+            {/* Heritage tan 12-o'clock top-center leather alignment ring */}
+            <mesh position={[0, 0.162, 0]} rotation={[0, Math.PI / 2, 0]}>
+              <torusGeometry args={[0.0195, 0.003, 8, 16]} />
+              <meshStandardMaterial color="#b45309" roughness={0.65} />
             </mesh>
-            <mesh rotation={[Math.PI / 2, 0, 0]} material={mats.vinylTrimMat}>
-              <cylinderGeometry args={[0.043, 0.045, 0.034, 22]} />
+            <mesh geometry={geos.steeringHornPadGeo} material={mats.vinylTrimMat} />
+            <mesh geometry={geos.steeringSpokesGeo} material={mats.brushedMetalMat} />
+            <mesh position={[0, 0.002, 0.024]} material={mats.chromeMat}>
+              <torusGeometry args={[0.024, 0.0025, 8, 22]} />
             </mesh>
-            <mesh position={[0, 0, 0.018]} material={mats.chromeMat}>
-              <torusGeometry args={[0.031, 0.003, 8, 22]} />
+            <mesh position={[0, 0.002, 0.024]} rotation={[Math.PI / 2, 0, 0]} material={mats.chromeMat}>
+              <cylinderGeometry args={[0.011, 0.011, 0.005, 16]} />
             </mesh>
-            <mesh position={[0, 0, 0.019]} rotation={[Math.PI / 2, 0, 0]} material={mats.chromeMat}>
-              <cylinderGeometry args={[0.014, 0.014, 0.006, 16]} />
-            </mesh>
-            {[0, 2.09, -2.09].map((ang, i) => (
-              <mesh
-                key={i}
-                position={[Math.sin(ang) * 0.083, Math.cos(ang) * 0.083, -0.002]}
-                rotation={[0, 0, -ang]}
-                material={mats.brushedMetalMat}
-              >
-                <boxGeometry args={[0.024, 0.142, 0.01]} />
-              </mesh>
-            ))}
           </group>
 
           {/* Hanging Footwell Clutch, Brake & Accelerator Pedals */}
           {showCockpitMicroDetails && (
             <group position={[0.33, 0.56, -0.35]}>
               {[
-                { x: -0.10, w: 0.056, h: 0.048 }, // Clutch
-                { x: 0.0, w: 0.062, h: 0.05 }, // Brake
-                { x: 0.095, w: 0.042, h: 0.088 }, // Accelerator
+                { x: -0.10, w: 0.056, h: 0.048 },
+                { x: 0.0, w: 0.062, h: 0.05 },
+                { x: 0.095, w: 0.042, h: 0.088 },
               ].map((ped, idx) => (
                 <group key={`ped-${idx}`} position={[ped.x, 0, 0]}>
                   <mesh position={[0, -0.06, 0.02]} rotation={[-0.28, 0, 0]} material={mats.powderSteelMat}>
@@ -988,7 +1265,6 @@ export default function MahindraJeep({
               <meshStandardMaterial color="#7f1d1d" roughness={0.42} />
             </mesh>
 
-            {/* Handbrake lever & ratchet grip between front seats */}
             <group position={[0.02, -0.03, 0.24]}>
               <mesh position={[0, 0.04, 0.02]} rotation={[-0.36, 0, 0]} material={mats.powderSteelMat}>
                 <boxGeometry args={[0.018, 0.16, 0.022]} />
@@ -1002,11 +1278,10 @@ export default function MahindraJeep({
             </group>
           </group>
 
-          {/* Stitched Quilted Leatherette Bucket Seats + Contoured Headrests + Steel Runners */}
+          {/* Bolstered Stitched Quilted Leatherette Bucket Seats + Contoured Headrests + Steel Runners */}
           {[-0.35, 0.35].map((sx, idx) => (
             <group key={idx} position={[sx, 0.46, 0.34]}>
               <mesh geometry={geos.seatGeo} material={mats.leatherMat} castShadow receiveShadow />
-              {/* Steel seat mounting base frame */}
               <mesh position={[0, -0.055, 0.02]} material={mats.powderSteelMat}>
                 <boxGeometry args={[0.38, 0.09, 0.36]} />
               </mesh>
@@ -1036,7 +1311,7 @@ export default function MahindraJeep({
           />
         </group>
 
-        {/* REAR TAILGATE, CARRIER SPARE WHEEL, X-RIBBED JERRYCAN & MULTI-CHAMBER TAIL LAMPS */}
+        {/* REAR TAILGATE, CARRIER SPARE WHEEL, CHMSL, X-RIBBED JERRYCAN & MULTI-CHAMBER TAIL LAMPS */}
         <group>
           <mesh
             position={[0, 0.635, 1.725]}
@@ -1054,37 +1329,37 @@ export default function MahindraJeep({
             <meshStandardMaterial map={plateTex} roughness={0.32} />
           </mesh>
 
-          {/* Recessed Multi-Chamber Rear Tail Lamps */}
+          {/* Recessed Multi-Chamber Rear Tail Lamps (reactive brake + turn indicators on both sides) */}
           {[-0.64, 0.64].map((tx, idx) => (
             <group key={idx} position={[tx, 0.60, 1.758]}>
               <mesh material={mats.matteRubberMat}>
                 <boxGeometry args={[0.098, 0.214, 0.026]} />
               </mesh>
-              <mesh position={[0, 0.04, 0.015]}>
+              <mesh position={[0, 0.04, 0.015]} material={mats.brakeLampMat}>
                 <boxGeometry args={[0.074, 0.10, 0.01]} />
-                <meshStandardMaterial
-                  ref={idx === 0 ? brakeMatRef : undefined}
-                  color="#dc2626"
-                  emissive="#ef4444"
-                  emissiveIntensity={0.72}
-                  roughness={0.18}
-                />
               </mesh>
-              <mesh position={[0, -0.055, 0.015]}>
+              <mesh
+                position={[0, -0.055, 0.015]}
+                material={tx < 0 ? mats.leftIndicatorMat : mats.rightIndicatorMat}
+              >
                 <boxGeometry args={[0.074, 0.055, 0.01]} />
-                <meshStandardMaterial color="#d97706" emissive="#b45309" emissiveIntensity={0.24} />
               </mesh>
             </group>
           ))}
-          <mesh position={[0.45, 0.44, 1.758]}>
-            <boxGeometry args={[0.092, 0.055, 0.022]} />
-            <meshStandardMaterial
-              ref={reverseMatRef}
-              color="#f8fafc"
-              emissive="#ffffff"
-              emissiveIntensity={0.08}
-              roughness={0.2}
-            />
+
+          {/* Dual Rear Reverse Lamps (left & right lower corners) */}
+          {[-0.45, 0.45].map((rx, idx) => (
+            <mesh key={`rev-${idx}`} position={[rx, 0.42, 1.758]} material={mats.reverseLampMat}>
+              <boxGeometry args={[0.086, 0.046, 0.02]} />
+            </mesh>
+          ))}
+
+          {/* Center High-Mount LED Stop Lamp (CHMSL) above spare carrier */}
+          <mesh position={[0.14, 1.12, 1.85]} material={mats.powderSteelMat}>
+            <boxGeometry args={[0.18, 0.032, 0.03]} />
+          </mesh>
+          <mesh position={[0.14, 1.12, 1.868]} material={mats.brakeLampMat}>
+            <boxGeometry args={[0.155, 0.018, 0.008]} />
           </mesh>
 
           {/* Matching Lathe-Sculpted Full-Size Spare AT Wheel on Tailgate */}
@@ -1126,7 +1401,6 @@ export default function MahindraJeep({
         <mesh position={[0.14, 0, 0]} material={mats.powderSteelMat}>
           <sphereGeometry args={[0.095, 14, 12]} />
         </mesh>
-        {/* Front steering drag link / tie rod */}
         <mesh position={[0, 0.028, 0.08]} rotation={[0, 0, Math.PI / 2]} material={mats.brushedMetalMat}>
           <cylinderGeometry args={[0.012, 0.012, 1.24, 8]} />
         </mesh>
@@ -1141,7 +1415,7 @@ export default function MahindraJeep({
         </mesh>
       </group>
 
-      {/* FOUR ARTICULATED LATHE AT WHEELS, 5-SLOT DEEP-DISH RIMS, BRAKE DISCS & CALIPERS */}
+      {/* FOUR ARTICULATED LATHE AT WHEELS, 5-SLOT DEEP-DISH RIMS, SLOTTED BRAKE DISCS & CALIPERS */}
       {JEEP_WHEEL_MOUNTS.map((pos, idx) => {
         const isLeft = idx % 2 === 0;
         const isFront = idx < 2;
@@ -1158,7 +1432,6 @@ export default function MahindraJeep({
                 wheelSteerRefs.current[idx] = el;
               }}
             >
-              {/* Fixed Brake Caliper on Knuckle (non-spinning) */}
               <group rotation={[0, isLeft ? Math.PI : 0, 0]}>
                 <mesh geometry={geos.caliperGeo} material={mats.caliperMat} />
               </group>
@@ -1168,7 +1441,6 @@ export default function MahindraJeep({
                   wheelSpinRefs.current[idx] = el;
                 }}
               >
-                {/* Lathe AT Tire Carcass */}
                 <mesh
                   geometry={geos.tireCarcassGeo}
                   material={mats.tireMat}
@@ -1176,7 +1448,6 @@ export default function MahindraJeep({
                   receiveShadow
                 />
 
-                {/* Rim & Ventilated Brake Disc */}
                 <group rotation={[0, isLeft ? Math.PI : 0, 0]}>
                   <mesh geometry={geos.brakeDiscGeo} material={mats.brakeDiscMat} />
                   <mesh geometry={geos.rimDishGeo} material={mats.rimDishMat} />

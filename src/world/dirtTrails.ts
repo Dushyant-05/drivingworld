@@ -109,6 +109,10 @@ class DirtTrailNetwork {
   public readonly trails: DirtTrailSample[][] = [];
   private readonly allSamples: DirtTrailSample[] = [];
   private readonly spatialGrid = new Map<number, number[]>();
+  private minX = Infinity;
+  private maxX = -Infinity;
+  private minZ = Infinity;
+  private maxZ = -Infinity;
 
   constructor(getBaseHeightXZ?: (x: number, z: number) => number) {
     for (const spec of DIRT_TRAIL_SPECS) {
@@ -192,6 +196,12 @@ class DirtTrailNetwork {
           t: i / (count - 1),
         };
         trailSamples.push(sample);
+        const pad = spec.halfWidth + spec.shoulderWidth + 2;
+        if (sample.x - pad < this.minX) this.minX = sample.x - pad;
+        if (sample.x + pad > this.maxX) this.maxX = sample.x + pad;
+        if (sample.z - pad < this.minZ) this.minZ = sample.z - pad;
+        if (sample.z + pad > this.maxZ) this.maxZ = sample.z + pad;
+
         const globalIdx = this.allSamples.length;
         this.allSamples.push(sample);
 
@@ -210,6 +220,16 @@ class DirtTrailNetwork {
   }
 
   public queryXZInto(x: number, z: number, out: DirtTrailQueryResult): DirtTrailQueryResult {
+    if (x < this.minX || x > this.maxX || z < this.minZ || z > this.maxZ) {
+      out.distance = Infinity;
+      out.signedLateral = 0;
+      out.trailY = 0;
+      out.isOnTrail = false;
+      out.isInShoulder = false;
+      out.blendWeight = 0;
+      return out;
+    }
+
     const gx = Math.floor(x / TRAIL_GRID_CELL);
     const gz = Math.floor(z / TRAIL_GRID_CELL);
 

@@ -6,6 +6,7 @@ import { Play, Settings, Info } from 'lucide-react';
 
 interface MainMenuProps {
   physicsReady: boolean;
+  loadingStage?: string;
   isTouchDevice: boolean;
   onStartDriving: () => void;
   onOpenSettings: () => void;
@@ -14,6 +15,7 @@ interface MainMenuProps {
 
 export default function MainMenu({
   physicsReady,
+  loadingStage,
   isTouchDevice,
   onStartDriving,
   onOpenSettings,
@@ -49,29 +51,26 @@ export default function MainMenu({
       <div className="absolute inset-0 bg-gradient-to-r from-[#090C12]/90 via-[#090C12]/52 to-transparent" />
 
       <div
-        className="relative z-10 w-full max-w-xl max-h-full overflow-y-auto touch-pan-y px-6 sm:px-14 lg:px-20 py-6 sm:py-10 lg:py-12 pointer-events-auto"
+        className="relative z-10 w-full max-w-2xl max-h-full overflow-y-auto touch-pan-y px-6 sm:px-14 lg:px-20 py-6 sm:py-10 lg:py-12 pointer-events-auto"
         style={{
           paddingLeft: 'max(1.5rem, env(safe-area-inset-left))',
         }}
       >
         <div className="menu-reveal">
-          <p className="text-[11px] sm:text-xs font-medium tracking-[0.28em] text-amber-400">
-            NH-37 · ASSAM &amp; NORTHEAST INDIA
-          </p>
-          <h1 className="mt-2 sm:mt-3 font-[family-name:var(--font-display)] text-4xl sm:text-6xl lg:text-7xl font-bold tracking-tight text-white leading-[0.95]">
-            OPENROAD
+          <h1 className="font-[family-name:var(--font-display)] text-3xl sm:text-5xl lg:text-6xl font-bold tracking-tight text-white leading-[0.95]">
+            DRIVINGWORLD
           </h1>
         </div>
 
         {/* Primary Menu Actions */}
-        <div className="menu-reveal mt-6 sm:mt-9 flex flex-col items-start gap-2.5 sm:gap-3 w-full max-w-xs">
+        <div className="menu-reveal mt-5 sm:mt-7 flex flex-col items-start gap-2.5 sm:gap-3 w-full max-w-xs">
           <button
             type="button"
             disabled={!physicsReady}
             onClick={onStartDriving}
             className="group w-full flex items-center justify-between px-5 sm:px-6 py-3.5 sm:py-4 rounded-xl bg-amber-500 hover:bg-amber-400 disabled:bg-slate-700 disabled:text-slate-400 text-[#090C12] font-semibold text-sm tracking-wider transition-colors cursor-pointer whitespace-nowrap"
           >
-            <span>{physicsReady ? 'START DRIVING' : 'INITIALIZING PHYSICS…'}</span>
+            <span>{physicsReady ? 'START DRIVING' : (loadingStage || 'INITIALIZING PHYSICS…')}</span>
             <Play className="w-4 h-4 fill-current transition-transform group-hover:translate-x-0.5" />
           </button>
 

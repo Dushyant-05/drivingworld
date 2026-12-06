@@ -4,10 +4,10 @@ import { useEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
 import { useFrame } from '@react-three/fiber';
 import {
+  acquireContactShadowTexture,
+  acquireTireTexture,
   createBannerTexture,
   createCarbonTexture,
-  createContactShadowTexture,
-  createTireTexture,
 } from '@/src/systems/proceduralTextures';
 import type { VehicleTelemetry } from '@/src/types/game';
 
@@ -469,10 +469,13 @@ export default function SportsCar({
     wingGeo,
     mirrorGeo,
     carbonTex,
+    shadowHandle,
     shadowTex,
     tireTex,
     plateTex,
   } = useMemo(() => {
+    const sh = acquireContactShadowTexture();
+    const tt = acquireTireTexture();
     return {
       bodyGeo: createSculptedBodyGeometry(),
       cabinGeo: createSculptedCabinGeometry(),
@@ -480,9 +483,10 @@ export default function SportsCar({
       wingGeo: createSpoilerWingGeometry(),
       mirrorGeo: createAeroMirrorGeometry(),
       carbonTex: createCarbonTexture(),
-      shadowTex: createContactShadowTexture(),
-      tireTex: createTireTexture(),
-      plateTex: createBannerTexture('AS 01 · OR 26', 'OPENROAD GT-R', '#f8fafc', '#0f172a', '#1e40af'),
+      shadowHandle: sh,
+      shadowTex: sh.texture,
+      tireTex: tt,
+      plateTex: createBannerTexture('AS 01 · OR 26', 'DRIVINGWORLD GT-R', '#f8fafc', '#0f172a', '#1e40af'),
     };
   }, []);
 
@@ -494,12 +498,11 @@ export default function SportsCar({
       wingGeo.dispose();
       mirrorGeo.dispose();
       carbonTex.dispose();
-      shadowTex.dispose();
-      tireTex.map.dispose();
-      tireTex.bump.dispose();
+      shadowHandle.release();
+      tireTex.release();
       plateTex.dispose();
     };
-  }, [bodyGeo, cabinGeo, roofGeo, wingGeo, mirrorGeo, carbonTex, shadowTex, tireTex, plateTex]);
+  }, [bodyGeo, cabinGeo, roofGeo, wingGeo, mirrorGeo, carbonTex, shadowHandle, tireTex, plateTex]);
 
   useFrame((_, rawDelta) => {
     const tel = telemetryRef.current;

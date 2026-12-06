@@ -1,21 +1,21 @@
 'use client';
 
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { useFrame, useThree } from '@react-three/fiber';
 import type { VehicleTelemetry } from '@/src/types/game';
 import { getWorldPropsData, type StructurePlacement } from '@/src/world/worldData';
 import {
+  acquireConcreteNormalTexture,
+  acquireConcreteTexture,
+  acquireStoneMasonryTexture,
   createBannerTexture,
   createBrickPlasterTexture,
   createBuildingFacadeTexture,
-  createConcreteNormalTexture,
-  createConcreteTexture,
   createCorrugatedRoofTexture,
   createIkraWallTexture,
   createInfoBoardTexture,
   createSlateRoofTexture,
-  createStoneMasonryTexture,
   createWoodPlankTexture,
 } from '@/src/systems/proceduralTextures';
 
@@ -2136,8 +2136,11 @@ export default function IndianStructures({
   const { gl } = useThree();
   const sectorSize = isMobile ? 480 : 800;
   const worldProps = useMemo(() => getWorldPropsData(), []);
-  const sectorGroupRefs = useRef<Map<string, THREE.Group>>(new Map());
-  const lastSectorRef = useRef<{ px: number; pz: number } | null>(null);
+  const [activeSector, setActiveSector] = useState<[number, number]>(() => [
+    Math.floor(-2.6 / sectorSize),
+    0,
+  ]);
+  const activeSectorRef = useRef<[number, number]>(activeSector);
 
   const sectorBuckets = useMemo(() => {
     const map = new Map<string, StructureBucket>();
@@ -2155,22 +2158,24 @@ export default function IndianStructures({
     return Array.from(map.values());
   }, [worldProps, sectorSize]);
 
+  const visibleSectorBuckets = useMemo(
+    () =>
+      sectorBuckets.filter(
+        (b) => Math.abs(b.gx - activeSector[0]) <= 1 && Math.abs(b.gz - activeSector[1]) <= 1,
+      ),
+    [sectorBuckets, activeSector],
+  );
+
   useFrame(() => {
     const pos = telemetryRef?.current?.position;
     if (!pos) return;
     const px = Math.floor(pos[0] / sectorSize);
     const pz = Math.floor(pos[2] / sectorSize);
-    const prev = lastSectorRef.current;
-    if (prev && prev.px === px && prev.pz === pz) return;
+    const prev = activeSectorRef.current;
+    if (prev[0] === px && prev[1] === pz) return;
 
-    lastSectorRef.current = { px, pz };
-    for (let i = 0; i < sectorBuckets.length; i++) {
-      const b = sectorBuckets[i];
-      const grp = sectorGroupRefs.current.get(b.key);
-      if (grp) {
-        grp.visible = Math.abs(b.gx - px) <= 1 && Math.abs(b.gz - pz) <= 1;
-      }
-    }
+    activeSectorRef.current = [px, pz];
+    setActiveSector([px, pz]);
   });
 
   const textures = useMemo(() => {
@@ -2178,8 +2183,10 @@ export default function IndianStructures({
     const roofTex = createCorrugatedRoofTexture(maxAniso);
     const facadeTex = createBuildingFacadeTexture(maxAniso);
     const ikraTex = createIkraWallTexture(maxAniso);
-    const concreteTex = createConcreteTexture(maxAniso);
-    const concreteNormal = createConcreteNormalTexture(maxAniso);
+    const concreteHandle = acquireConcreteTexture(maxAniso);
+    const concreteNormalHandle = acquireConcreteNormalTexture(maxAniso);
+    const concreteTex = concreteHandle.texture;
+    const concreteNormal = concreteNormalHandle.texture;
     const tollBanner = createBannerTexture(
       'FASTag TOLL PLAZA · NH-37',
       'KEEP LEFT  ·  ALL LANES OPEN',
@@ -2280,7 +2287,7 @@ export default function IndianStructures({
     const woodTex = createWoodPlankTexture(maxAniso);
     const slateTex = createSlateRoofTexture(maxAniso);
     const brickPlasterTex = createBrickPlasterTexture(maxAniso);
-    const stoneMasonry = createStoneMasonryTexture(maxAniso);
+    const stoneMasonry = acquireStoneMasonryTexture(maxAniso);
     const hallBanners = [
       createBannerTexture(
         'GRAM PANCHAYAT BHAWAN',
@@ -2330,11 +2337,14 @@ export default function IndianStructures({
       ikraTex,
       concreteTex,
       concreteNormal,
+      concreteHandle,
+      concreteNormalHandle,
       woodTex,
       slateTex,
       brickPlasterTex,
       stoneMap: stoneMasonry.map,
       stoneNormal: stoneMasonry.normalMap,
+      stoneMasonryHandle: stoneMasonry,
       tollBanner,
       pumpBanner,
       dhabaBanner,
@@ -2357,13 +2367,12 @@ export default function IndianStructures({
       textures.roofTex.dispose();
       textures.facadeTex.dispose();
       textures.ikraTex.dispose();
-      textures.concreteTex.dispose();
-      textures.concreteNormal.dispose();
+      textures.concreteHandle.release();
+      textures.concreteNormalHandle.release();
       textures.woodTex.dispose();
       textures.slateTex.dispose();
       textures.brickPlasterTex.dispose();
-      textures.stoneMap.dispose();
-      textures.stoneNormal.dispose();
+      textures.stoneMasonryHandle.release();
       textures.tollBanner.dispose();
       textures.pumpBanner.dispose();
       textures.dhabaBanner.dispose();
@@ -2527,15 +2536,9 @@ export default function IndianStructures({
         ))}
       </group>
 
-      {/* 4. Sector-Culled Roadside Villages, Tea Estate Structures, Shops, Town Buildings, Temples, Bus Stops & Hoardings */}
-      {sectorBuckets.map((bucket) => (
-        <group
-          key={`sector-${bucket.key}`}
-          ref={(el) => {
-            if (el) sectorGroupRefs.current.set(bucket.key, el);
-            else sectorGroupRefs.current.delete(bucket.key);
-          }}
-        >
+      {/* 4. Sector-Windowed Roadside Villages, Tea Estate Structures, Shops, Town Buildings, Temples, Bus Stops & Hoardings */}
+      {visibleSectorBuckets.map((bucket) => (
+        <group key={`sector-${bucket.key}`}>
           {bucket.items.map(({ s, idx }) => {
             if (s.kind === 'assam-house') {
               return (

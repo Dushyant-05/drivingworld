@@ -11,7 +11,7 @@ export default function ErrorBoundary({
   reset: () => void;
 }) {
   useEffect(() => {
-    console.error('[OpenRoad ErrorBoundary]:', error);
+    console.error('[DrivingWorld] ErrorBoundary:', error);
 
     const isChunkError =
       error.message &&
@@ -21,8 +21,10 @@ export default function ErrorBoundary({
         error.name === 'ChunkLoadError');
 
     if (isChunkError && typeof window !== 'undefined') {
-      const reloadKey = 'openroad_chunk_reload_attempt';
-      const lastAttempt = sessionStorage.getItem(reloadKey);
+      const reloadKey = 'drivingworld_chunk_reload_attempt';
+      const lastAttempt =
+        sessionStorage.getItem(reloadKey) ??
+        sessionStorage.getItem('openroad_chunk_reload_attempt');
       const now = Date.now();
 
       // Only attempt automatic reload once every 15 seconds to prevent reload loops
@@ -45,7 +47,7 @@ export default function ErrorBoundary({
     <div className="flex h-screen w-screen flex-col items-center justify-center bg-[#090C12] text-slate-100 font-sans p-6 select-none">
       <div className="max-w-md w-full p-8 text-center bg-slate-900/90 border border-slate-800 rounded-2xl shadow-2xl backdrop-blur-md">
         <div className="font-[family-name:var(--font-display)] text-2xl font-bold tracking-[0.2em] text-amber-400 mb-2">
-          OPENROAD
+          DRIVINGWORLD
         </div>
         <h2 className="text-sm font-semibold tracking-wider text-slate-300 uppercase mb-3">
           Session Update Detected

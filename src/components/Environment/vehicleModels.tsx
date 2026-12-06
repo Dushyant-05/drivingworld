@@ -1,7 +1,11 @@
 'use client';
 
 import * as THREE from 'three';
-import { createTireTexture } from '@/src/systems/proceduralTextures';
+import {
+  acquireContactShadowTexture,
+  acquireTireTexture,
+  createTireTexture,
+} from '@/src/systems/proceduralTextures';
 
 export type AnyVehicleKind =
   | 'bus'
@@ -222,8 +226,11 @@ function createSteelRimGeo(radius: number, halfWidth: number): THREE.BufferGeome
 export function createSharedVehicleResources(
   shadowTex: THREE.CanvasTexture,
   isMobile: boolean,
+  onDisposeExtra?: () => void,
+  externalTireTex?: { map: THREE.CanvasTexture; bump: THREE.CanvasTexture },
 ): SharedVehicleResources {
-  const tireTex = createTireTexture();
+  const ownsTireTex = !externalTireTex;
+  const tireTex = externalTireTex ?? createTireTexture();
   tireTex.map.anisotropy = isMobile ? 2 : 4;
   tireTex.bump.anisotropy = isMobile ? 2 : 4;
 
@@ -701,8 +708,10 @@ export function createSharedVehicleResources(
       hatchGlassGeo.dispose();
       autoBodyGeo.dispose();
       autoCanopyGeo.dispose();
-      tireTex.map.dispose();
-      tireTex.bump.dispose();
+      if (ownsTireTex) {
+        tireTex.map.dispose();
+        tireTex.bump.dispose();
+      }
       tireMat.dispose();
       rimMat.dispose();
       steelRimMat.dispose();
@@ -718,9 +727,67 @@ export function createSharedVehicleResources(
       plateMat.dispose();
       cargoMat.dispose();
       contactShadowMat.dispose();
-      shadowTex.dispose();
+      if (ownsTireTex) {
+        shadowTex.dispose();
+      }
       for (const m of pooledPaintMats.values()) m.dispose();
       pooledPaintMats.clear();
+      onDisposeExtra?.();
+    },
+  };
+}
+
+const sharedVehiclePool: Record<
+  'mobile' | 'desktop',
+  { res: SharedVehicleResources; rawDispose: () => void; refs: number } | null
+> = {
+  mobile: null,
+  desktop: null,
+};
+
+export function acquireSharedVehicleResources(isMobile: boolean): SharedVehicleResources {
+  const key = isMobile ? 'mobile' : 'desktop';
+  let entry = sharedVehiclePool[key];
+  if (!entry) {
+    const shadowHandle = acquireContactShadowTexture();
+    const tireHandle = acquireTireTexture();
+    const base = createSharedVehicleResources(
+      shadowHandle.texture,
+      isMobile,
+      () => {
+        tireHandle.release();
+        shadowHandle.release();
+      },
+      { map: tireHandle.map, bump: tireHandle.bump },
+    );
+    const rawDispose = base.dispose;
+    entry = {
+      res: {
+        ...base,
+        dispose: () => {
+          // Each handle below decrements once per acquireSharedVehicleResources call
+        },
+      },
+      rawDispose,
+      refs: 0,
+    };
+    sharedVehiclePool[key] = entry;
+  }
+  const activeEntry = entry;
+  activeEntry.refs += 1;
+  let released = false;
+  return {
+    ...activeEntry.res,
+    dispose: () => {
+      if (released) return;
+      released = true;
+      activeEntry.refs -= 1;
+      if (activeEntry.refs <= 0) {
+        activeEntry.rawDispose();
+        if (sharedVehiclePool[key] === activeEntry) {
+          sharedVehiclePool[key] = null;
+        }
+      }
     },
   };
 }

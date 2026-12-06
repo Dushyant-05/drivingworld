@@ -5,7 +5,6 @@ import * as THREE from 'three';
 import { useFrame } from '@react-three/fiber';
 import type RAPIER from '@dimforge/rapier3d-compat';
 import type { PhysicsEnvironment } from '@/src/physics/rapierWorld';
-import { createContactShadowTexture } from '@/src/systems/proceduralTextures';
 import type { VehicleTelemetry } from '@/src/types/game';
 import {
   IndianTrafficManager,
@@ -14,7 +13,7 @@ import {
   type TrafficVehicleKind,
 } from '@/src/world/trafficSystem';
 import {
-  createSharedVehicleResources,
+  acquireSharedVehicleResources,
   DetailedVehicleMesh,
   type SharedVehicleResources,
 } from './vehicleModels';
@@ -48,6 +47,8 @@ const WHEEL_SPIN_FACTOR: Record<TrafficVehicleKind, number> = {
 const _upOffset = new THREE.Vector3();
 const _kPos = { x: 0, y: 0, z: 0 };
 const _kRot = { x: 0, y: 0, z: 0, w: 1 };
+const _fallbackPos: [number, number, number] = [0, 10, 0];
+const _playerInput: TrafficPlayerInput = { position: _fallbackPos };
 
 function TrafficVehicleModel({
   spec,
@@ -139,7 +140,7 @@ export default function IndianTraffic({
   const rapierHandlesRef = useRef<RapierTrafficHandle[]>([]);
 
   const shared = useMemo<SharedVehicleResources>(
-    () => createSharedVehicleResources(createContactShadowTexture(), isMobile),
+    () => acquireSharedVehicleResources(isMobile),
     [isMobile],
   );
 
@@ -217,18 +218,20 @@ export default function IndianTraffic({
 
   useFrame((_, rawDelta) => {
     const tel = telemetryRef.current;
-    const playerInput: TrafficPlayerInput = tel
-      ? {
-          position: tel.position,
-          velocity: tel.velocity,
-          quaternion: tel.quaternion,
-        }
-      : { position: [0, 10, 0] };
+    if (tel) {
+      _playerInput.position = tel.position;
+      _playerInput.velocity = tel.velocity;
+      _playerInput.quaternion = tel.quaternion;
+    } else {
+      _playerInput.position = _fallbackPos;
+      _playerInput.velocity = undefined;
+      _playerInput.quaternion = undefined;
+    }
 
-    trafficManager.step(rawDelta, playerInput);
+    trafficManager.step(rawDelta, _playerInput);
 
-    const px = playerInput.position[0];
-    const pz = playerInput.position[2];
+    const px = _playerInput.position[0];
+    const pz = _playerInput.position[2];
     const units = trafficManager.units;
     const handles = rapierHandlesRef.current;
 

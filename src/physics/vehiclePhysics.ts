@@ -19,9 +19,9 @@ const YAW_INERTIA = 2650;
 const WHEEL_RADIUS = 0.39;
 const SUSPENSION_REST = 0.28;
 const SUSPENSION_STIFFNESS = 29000;
-const SUSPENSION_BUMP_DAMPING = 3550;
-const SUSPENSION_REBOUND_DAMPING = 4950;
-const ANTI_ROLL_STIFFNESS = 10500;
+const SUSPENSION_BUMP_DAMPING = 3750;
+const SUSPENSION_REBOUND_DAMPING = 5200;
+const ANTI_ROLL_STIFFNESS = 10800;
 const MAX_SUSPENSION_FORCE = 25000;
 const EQ_COMPRESSION = 0.145;
 const EQ_SUSP_OFFSET = -0.135;
@@ -165,6 +165,17 @@ export class RapierSportsCarController {
   private readonly roadQueryScratch = createRoadQueryResult();
   private readonly terrainSampleScratch = createTerrainSample();
   private readonly groundRayFilter: (collider: RAPIER.Collider) => boolean;
+  private readonly wheelRay: RAPIER.Ray;
+  private readonly fallbackRay: RAPIER.Ray;
+  private readonly compressions = [0, 0, 0, 0];
+  private readonly springForces = [0, 0, 0, 0];
+  private readonly groundedFlags = [false, false, false, false];
+  private readonly _rayDir = { x: 0, y: -1, z: 0 };
+  private readonly _tmpForce = { x: 0, y: 0, z: 0 };
+  private readonly _tmpPoint = { x: 0, y: 0, z: 0 };
+  private readonly _tmpTorque = { x: 0, y: 0, z: 0 };
+  private readonly _tmpVel = { x: 0, y: 0, z: 0 };
+  private readonly _tmpAngVel = { x: 0, y: 0, z: 0 };
 
   public readonly telemetry: VehicleTelemetry;
 
@@ -180,6 +191,8 @@ export class RapierSportsCarController {
     this.groundHandles = groundHandles ?? new Set<number>();
     this.groundRayFilter = (col: RAPIER.Collider) =>
       this.groundHandles.size === 0 || this.groundHandles.has(col.handle);
+    this.wheelRay = new rapier.Ray({ x: 0, y: 0, z: 0 }, { x: 0, y: -1, z: 0 });
+    this.fallbackRay = new rapier.Ray({ x: 0, y: 0, z: 0 }, { x: 0, y: -1, z: 0 });
 
     const spawn = roadSpline.getSpawnTransform(0);
     // Static equilibrium ride height puts chassis origin at roadY + 0.165m (ground clearance ~0.295m)
@@ -424,10 +437,10 @@ export class RapierSportsCarController {
   public stepFrame(frameDelta: number, inputs: ControlInputs) {
     const clampedDelta = Math.min(frameDelta, 0.05);
     this.accumulator += clampedDelta;
-    const fixedDt = 1 / 60;
+    const fixedDt = 1 / 120;
 
     let substeps = 0;
-    while (this.accumulator >= fixedDt && substeps < 4) {
+    while (this.accumulator >= fixedDt && substeps < 8) {
       this.prevPos.copy(this.currPos);
       this.prevQuat.copy(this.currQuat);
       for (let i = 0; i < 4; i++) {
@@ -452,6 +465,9 @@ export class RapierSportsCarController {
 
       this.accumulator -= fixedDt;
       substeps++;
+    }
+    if (this.accumulator > fixedDt * 2) {
+      this.accumulator = fixedDt;
     }
 
     // Physics-to-visual interpolation eliminates 60Hz vs display refresh micro-jitter
@@ -553,24 +569,24 @@ export class RapierSportsCarController {
       this.smoothThrottle,
       this.throttleVelocity,
       inputs.throttle,
-      throttlePressing ? 11.5 : 13.0,
+      throttlePressing ? 10.2 : 13.5,
       dt,
-      throttlePressing ? 4.2 : 5.0,
+      throttlePressing ? 3.8 : 5.2,
     );
     [this.smoothBrake, this.brakeVelocity] = smoothCriticallyDamped(
       this.smoothBrake,
       this.brakeVelocity,
       inputs.brake,
-      brakePressing ? 12.5 : 14.5,
+      brakePressing ? 11.5 : 15.0,
       dt,
-      brakePressing ? 4.5 : 5.5,
+      brakePressing ? 4.2 : 5.6,
     );
     this.smoothThrottle = THREE.MathUtils.clamp(this.smoothThrottle, 0, 1);
     this.smoothBrake = THREE.MathUtils.clamp(this.smoothBrake, 0, 1);
 
     // Gradual grip recovery when releasing handbrake makes drifts predictable & smooth
-    const targetRearGripScale = inputs.handbrake ? 0.48 : 1.0;
-    const rearGripRate = inputs.handbrake ? 11.5 : this.driftFactor > 0.2 ? 3.8 : 5.6;
+    const targetRearGripScale = inputs.handbrake ? 0.50 : 1.0;
+    const rearGripRate = inputs.handbrake ? 11.5 : this.driftFactor > 0.2 ? 4.2 : 6.0;
     this.rearGripScale = THREE.MathUtils.damp(
       this.rearGripScale,
       targetRearGripScale,
@@ -602,7 +618,7 @@ export class RapierSportsCarController {
       } else {
         if (isStopped) {
           this.reverseHoldTimer += dt;
-          if (this.reverseHoldTimer >= 0.24) {
+          if (this.reverseHoldTimer >= 0.22) {
             this.gearMode = 'R';
           }
         } else {
@@ -634,33 +650,33 @@ export class RapierSportsCarController {
         : 0;
 
     // 3. Progressive Speed-Sensitive Steering with Critically Damped Rack & Self-Centering
-    const speedRatio = THREE.MathUtils.clamp(speedKmh / 135, 0, 1);
+    const speedRatio = THREE.MathUtils.clamp(speedKmh / 140, 0, 1);
     const isSteeringActive = Math.abs(inputs.steer) > 0.02;
     const steerTarget = isSteeringActive ? THREE.MathUtils.clamp(inputs.steer, -1, 1) : 0;
 
     // Smooth rational speed curve (finite slope near 0 km/h avoids low-speed steering twitch)
-    const speedCurve = (speedRatio * 1.25) / (speedRatio + 0.35);
+    const speedCurve = (speedRatio * 1.28) / (speedRatio + 0.34);
 
     let steerOmega: number;
     let maxSteerSpeed: number;
     if (isSteeringActive) {
       const counterSteerBlend = THREE.MathUtils.clamp(-steerTarget * this.smoothSteerInput, 0, 1);
-      const baseOmega = THREE.MathUtils.lerp(16.5, 11.2, speedCurve) * this.steeringSensitivity;
-      const baseMaxSpeed = THREE.MathUtils.lerp(5.2, 3.2, speedCurve) * this.steeringSensitivity;
-      steerOmega = baseOmega * (1.0 + 0.22 * counterSteerBlend);
-      maxSteerSpeed = baseMaxSpeed * (1.0 + 0.28 * counterSteerBlend);
+      const baseOmega = THREE.MathUtils.lerp(14.0, 9.4, speedCurve) * this.steeringSensitivity;
+      const baseMaxSpeed = THREE.MathUtils.lerp(4.4, 2.5, speedCurve) * this.steeringSensitivity;
+      steerOmega = baseOmega * (1.0 + 0.25 * counterSteerBlend);
+      maxSteerSpeed = baseMaxSpeed * (1.0 + 0.32 * counterSteerBlend);
     } else {
-      const movingBlend = THREE.MathUtils.smoothstep(speedKmh, 1.5, 38);
+      const movingBlend = THREE.MathUtils.smoothstep(speedKmh, 1.2, 34);
       const driftReturnScale =
-        1.0 - THREE.MathUtils.smoothstep(this.driftFactor, 0.14, 0.58) * 0.22;
+        1.0 - THREE.MathUtils.smoothstep(this.driftFactor, 0.14, 0.58) * 0.20;
       steerOmega =
         THREE.MathUtils.lerp(
-          7.8,
-          12.0,
-          THREE.MathUtils.lerp(0.22, 1.0, speedCurve) * movingBlend,
+          6.2,
+          12.4,
+          THREE.MathUtils.lerp(0.26, 1.0, speedCurve) * movingBlend,
         ) * driftReturnScale;
       maxSteerSpeed =
-        THREE.MathUtils.lerp(2.8, 3.8, movingBlend * speedCurve) * driftReturnScale;
+        THREE.MathUtils.lerp(2.4, 3.8, movingBlend * speedCurve) * driftReturnScale;
     }
 
     [this.smoothSteerInput, this.steerVelocity] = smoothCriticallyDamped(
@@ -673,10 +689,10 @@ export class RapierSportsCarController {
     );
     this.smoothSteerInput = THREE.MathUtils.clamp(this.smoothSteerInput, -1, 1);
 
-    // Tight MM540 turning lock (~34 deg at low speed -> ~11 deg at highway cruise)
-    const baseMaxSteer = THREE.MathUtils.lerp(0.59, 0.11, speedCurve);
+    // Tight MM540 turning lock (~34 deg at low speed -> ~5.5 deg highway stability limit)
+    const baseMaxSteer = THREE.MathUtils.lerp(0.60, 0.095, speedCurve);
     const driftSteerAuthority =
-      1.0 + THREE.MathUtils.smoothstep(this.driftFactor, 0.14, 0.55) * 0.38;
+      1.0 + THREE.MathUtils.smoothstep(this.driftFactor, 0.14, 0.55) * 0.40;
     this.steerAngle = this.smoothSteerInput * baseMaxSteer * driftSteerAuthority;
 
     // 4. 5-Speed Classic Diesel Gearbox, Low-End Torque & Shift Blending
@@ -759,8 +775,8 @@ export class RapierSportsCarController {
     // Authentic vintage diesel off-road top speed taper (~148-154 km/h)
     const highSpeedTaper = 1.0 - THREE.MathUtils.smoothstep(speedKmh, 138, 156) * 0.65;
 
-    const progressiveThrottle = this.smoothThrottle * (0.64 + 0.36 * this.smoothThrottle);
-    const progressiveBrake = this.smoothBrake * (0.68 + 0.32 * this.smoothBrake);
+    const progressiveThrottle = this.smoothThrottle * (0.52 + 0.48 * this.smoothThrottle);
+    const progressiveBrake = this.smoothBrake * (0.56 + 0.44 * this.smoothBrake);
 
     let driveForceTotal = 0;
     let isBrakingFlag = false;
@@ -809,26 +825,40 @@ export class RapierSportsCarController {
       isBrakingFlag = true;
     }
 
-    // 6. Four-Wheel Raycast Suspension with Ground-Only Filtering & Asymmetric Damping
-    const compressions = [0, 0, 0, 0];
-    const springForces = [0, 0, 0, 0];
-    const groundedFlags = [false, false, false, false];
+    // 6. Four-Wheel Raycast Suspension with Ground-Only Filtering & Asymmetric Damping (zero-alloc)
+    const compressions = this.compressions;
+    const springForces = this.springForces;
+    const groundedFlags = this.groundedFlags;
 
     const RAY_START_OFFSET = 0.22;
-    const rayDir = { x: -_up.x, y: -_up.y, z: -_up.z };
+    this._rayDir.x = -_up.x;
+    this._rayDir.y = -_up.y;
+    this._rayDir.z = -_up.z;
     const maxRayDist = RAY_START_OFFSET + SUSPENSION_REST + WHEEL_RADIUS + 0.06;
 
+    const ray = this.wheelRay;
+    const fbRay = this.fallbackRay;
+    ray.dir.x = this._rayDir.x;
+    ray.dir.y = this._rayDir.y;
+    ray.dir.z = this._rayDir.z;
+    fbRay.dir.x = this._rayDir.x;
+    fbRay.dir.y = this._rayDir.y;
+    fbRay.dir.z = this._rayDir.z;
+
     for (let i = 0; i < 4; i++) {
+      compressions[i] = 0;
+      springForces[i] = 0;
+      groundedFlags[i] = false;
+
       const mount = WHEEL_MOUNTS[i];
       _wheelWorldPos.set(mount[0], mount[1] + RAY_START_OFFSET, mount[2]).applyQuaternion(_quat);
       _wheelWorldPos.x += bodyPos.x;
       _wheelWorldPos.y += bodyPos.y;
       _wheelWorldPos.z += bodyPos.z;
 
-      const ray = new this.rapier.Ray(
-        { x: _wheelWorldPos.x, y: _wheelWorldPos.y, z: _wheelWorldPos.z },
-        rayDir,
-      );
+      ray.origin.x = _wheelWorldPos.x;
+      ray.origin.y = _wheelWorldPos.y;
+      ray.origin.z = _wheelWorldPos.z;
 
       let hit = this.world.castRay(
         ray,
@@ -849,18 +879,14 @@ export class RapierSportsCarController {
       let rawToi = hit ? hit.timeOfImpact - RAY_START_OFFSET : Infinity;
       const needsSeamFallback =
         !hit ||
-        (this.prevCompressions[i] > 0.02 && rawToi > prevToi + 0.08);
+        (this.prevCompressions[i] > 0.02 && rawToi > prevToi + 0.032);
 
       if (needsSeamFallback) {
-        for (const offsetDist of [0.14, -0.14]) {
-          const fbRay = new this.rapier.Ray(
-            {
-              x: _wheelWorldPos.x + _forward.x * offsetDist,
-              y: _wheelWorldPos.y + _forward.y * offsetDist,
-              z: _wheelWorldPos.z + _forward.z * offsetDist,
-            },
-            rayDir,
-          );
+        for (let fIdx = 0; fIdx < 2; fIdx++) {
+          const offsetDist = fIdx === 0 ? 0.13 : -0.13;
+          fbRay.origin.x = _wheelWorldPos.x + _forward.x * offsetDist;
+          fbRay.origin.y = _wheelWorldPos.y + _forward.y * offsetDist;
+          fbRay.origin.z = _wheelWorldPos.z + _forward.z * offsetDist;
           const fbHit = this.world.castRay(
             fbRay,
             maxRayDist,
@@ -893,15 +919,16 @@ export class RapierSportsCarController {
           -4.8,
           4.8,
         );
-        // Minimal smoothing eliminates damper phase-lag ringing while softening single-step terrain quantization
-        const compVel = this.filteredCompVels[i] * 0.18 + rawCompVel * 0.82;
+        // Clean 120Hz low-pass smooths terrain triangle quantization without phase-lag bounce
+        const compVel = this.filteredCompVels[i] * 0.35 + rawCompVel * 0.65;
         this.filteredCompVels[i] = compVel;
 
         const damperRate =
           compVel >= 0 ? SUSPENSION_BUMP_DAMPING : SUSPENSION_REBOUND_DAMPING;
+        const bumpStopExcess = Math.max(0, compression - SUSPENSION_REST);
         const bumpStopForce =
-          compression > SUSPENSION_REST
-            ? (compression - SUSPENSION_REST) * 52000
+          bumpStopExcess > 0
+            ? bumpStopExcess * 42000 + bumpStopExcess * bumpStopExcess * 240000
             : 0;
 
         const springF = THREE.MathUtils.clamp(
@@ -968,23 +995,21 @@ export class RapierSportsCarController {
       _contactPoint.x += bodyPos.x;
       _contactPoint.y += bodyPos.y;
       _contactPoint.z += bodyPos.z;
+      this._tmpPoint.x = _contactPoint.x;
+      this._tmpPoint.y = _contactPoint.y;
+      this._tmpPoint.z = _contactPoint.z;
 
       // Vertical suspension force
       _forceVec.copy(_up).multiplyScalar(springForces[i]);
-      this.chassisBody.addForceAtPoint(
-        { x: _forceVec.x, y: _forceVec.y, z: _forceVec.z },
-        { x: _contactPoint.x, y: _contactPoint.y, z: _contactPoint.z },
-        true,
-      );
+      this._tmpForce.x = _forceVec.x;
+      this._tmpForce.y = _forceVec.y;
+      this._tmpForce.z = _forceVec.z;
+      this.chassisBody.addForceAtPoint(this._tmpForce, this._tmpPoint, true);
 
       _wheelForward.copy(_forward).applyAxisAngle(_up, wheelSteer).normalize();
       _wheelRight.copy(_right).applyAxisAngle(_up, wheelSteer).normalize();
 
-      const wheelVel = this.chassisBody.velocityAtPoint({
-        x: _contactPoint.x,
-        y: _contactPoint.y,
-        z: _contactPoint.z,
-      });
+      const wheelVel = this.chassisBody.velocityAtPoint(this._tmpPoint);
 
       const vLong =
         wheelVel.x * _wheelForward.x +
@@ -1153,24 +1178,19 @@ export class RapierSportsCarController {
         .addScaledVector(_wheelForward, fLong)
         .addScaledVector(_wheelRight, fLat);
 
-      this.chassisBody.addForceAtPoint(
-        { x: _forceVec.x, y: _forceVec.y, z: _forceVec.z },
-        { x: _contactPoint.x, y: _contactPoint.y, z: _contactPoint.z },
-        true,
-      );
+      this._tmpForce.x = _forceVec.x;
+      this._tmpForce.y = _forceVec.y;
+      this._tmpForce.z = _forceVec.z;
+      this.chassisBody.addForceAtPoint(this._tmpForce, this._tmpPoint, true);
     }
 
     // 8. Bluff-body Aerodynamic Drag & Subtle Yaw Stability Control
     const aeroDrag = -0.58 * speedMs * forwardSpeed;
     const downforce = -0.35 * speedMs * speedMs;
-    this.chassisBody.addForce(
-      {
-        x: _forward.x * aeroDrag + _up.x * downforce,
-        y: _forward.y * aeroDrag + _up.y * downforce,
-        z: _forward.z * aeroDrag + _up.z * downforce,
-      },
-      true,
-    );
+    this._tmpForce.x = _forward.x * aeroDrag + _up.x * downforce;
+    this._tmpForce.y = _forward.y * aeroDrag + _up.y * downforce;
+    this._tmpForce.z = _forward.z * aeroDrag + _up.z * downforce;
+    this.chassisBody.addForce(this._tmpForce, true);
 
     // Smooth continuous cornering yaw stability & straight-line directional composure
     const speedStabBlend = THREE.MathUtils.smoothstep(speedKmh, 12, 30);
@@ -1185,20 +1205,26 @@ export class RapierSportsCarController {
       const slipCoeff = (3100 + speedRatio * 2000) * slipStabBlend;
       const yawDampCoeff = Math.max(straightCoeff, slipCoeff) * speedStabBlend * handbrakeStabFade;
       if (yawDampCoeff > 1) {
-        this.chassisBody.addTorque({ x: 0, y: -angVel.y * yawDampCoeff, z: 0 }, true);
+        this._tmpTorque.x = 0;
+        this._tmpTorque.y = -angVel.y * yawDampCoeff;
+        this._tmpTorque.z = 0;
+        this.chassisBody.addTorque(this._tmpTorque, true);
       }
     }
 
     // Gentle upright recovery torque when leaning past normal corner roll
     if (_up.y < 0.72) {
-      this.chassisBody.addTorque(
-        { x: _up.z * 3200, y: 0, z: -_up.x * 3200 },
-        true,
-      );
+      this._tmpTorque.x = _up.z * 3200;
+      this._tmpTorque.y = 0;
+      this._tmpTorque.z = -_up.x * 3200;
+      this.chassisBody.addTorque(this._tmpTorque, true);
     }
 
     // Controlled automatic upright recovery if overturned and stuck at low speed
-    const groundedCount = groundedFlags.filter(Boolean).length;
+    let groundedCount = 0;
+    for (let i = 0; i < 4; i++) {
+      if (groundedFlags[i]) groundedCount++;
+    }
     this.preStepGrounded = groundedCount;
     if (_up.y < 0.38 && speedMs < 1.3) {
       this.overturnedTimer += dt;
@@ -1211,8 +1237,11 @@ export class RapierSportsCarController {
           { x: 0, y: Math.sin(halfYaw), z: 0, w: Math.cos(halfYaw) },
           true,
         );
-        this.chassisBody.setLinvel({ x: 0, y: 0, z: 0 }, true);
-        this.chassisBody.setAngvel({ x: 0, y: 0, z: 0 }, true);
+        this._tmpVel.x = 0;
+        this._tmpVel.y = 0;
+        this._tmpVel.z = 0;
+        this.chassisBody.setLinvel(this._tmpVel, true);
+        this.chassisBody.setAngvel(this._tmpVel, true);
         this.overturnedTimer = 0;
       }
     } else {
@@ -1226,10 +1255,11 @@ export class RapierSportsCarController {
       speedMs < 0.35 &&
       noPedals
     ) {
-      this.chassisBody.setLinvel(
-        { x: linVel.x * 0.62, y: linVel.y, z: linVel.z * 0.62 },
-        true,
-      );
+      const holdDamp = Math.exp(-28.0 * dt);
+      this._tmpVel.x = linVel.x * holdDamp;
+      this._tmpVel.y = linVel.y;
+      this._tmpVel.z = linVel.z * holdDamp;
+      this.chassisBody.setLinvel(this._tmpVel, true);
     }
 
     // Cool down soft-obstacle, collision & impact feedback timers
@@ -1337,7 +1367,11 @@ export class RapierSportsCarController {
     const dvY = lv.y - this.preStepVel.y;
     const dvZ = lv.z - this.preStepVel.z;
     const dvHoriz = Math.hypot(dvX, dvZ);
-    const isCollisionSpike = hasSolidObstacleContact || dvHoriz > 0.75 || dvY > 1.25;
+    const spikeHorizThresh = Math.max(0.45, 45.0 * dt);
+    const spikeUpThresh = Math.max(0.75, 75.0 * dt);
+    const impactTriggerThresh = Math.max(1.2, 108.0 * dt);
+    const isCollisionSpike =
+      hasSolidObstacleContact || dvHoriz > spikeHorizThresh || dvY > spikeUpThresh;
 
     let vx = lv.x;
     let vy = lv.y;
@@ -1356,15 +1390,15 @@ export class RapierSportsCarController {
         vy = maxAllowedUp;
         changedVel = true;
       }
-      if (dvHoriz > 1.8) {
+      if (dvHoriz > impactTriggerThresh) {
         this.collisionCooldown = 0.16;
         // Proportional engine RPM dip & restrained camera/visual impact intensity
-        const impactRatio = THREE.MathUtils.clamp((dvHoriz - 1.8) / 14.0, 0.08, 0.65);
+        const impactRatio = THREE.MathUtils.clamp((dvHoriz - impactTriggerThresh) / 14.0, 0.08, 0.65);
         this.currentRpm = Math.max(IDLE_RPM, this.currentRpm * (1 - impactRatio * 0.55));
         this.shiftBlendTimer = Math.max(this.shiftBlendTimer, 0.18);
         this.impactIntensity = Math.max(
           this.impactIntensity,
-          THREE.MathUtils.clamp((dvHoriz - 2.0) / 14.0, 0.15, 1.0),
+          THREE.MathUtils.clamp((dvHoriz - impactTriggerThresh) / 14.0, 0.15, 1.0),
         );
       } else if (hasSolidObstacleContact) {
         this.collisionCooldown = Math.max(this.collisionCooldown, 0.08);
@@ -1389,7 +1423,10 @@ export class RapierSportsCarController {
     }
 
     if (changedVel) {
-      this.chassisBody.setLinvel({ x: vx, y: vy, z: vz }, true);
+      this._tmpVel.x = vx;
+      this._tmpVel.y = vy;
+      this._tmpVel.z = vz;
+      this.chassisBody.setLinvel(this._tmpVel, true);
     }
 
     // Clamp pitch/roll & yaw rates in chassis local frame to prevent tumbling launches
@@ -1402,8 +1439,9 @@ export class RapierSportsCarController {
 
     let changedAng = false;
     if (isCollisionSpike) {
-      pitchRate *= 0.48;
-      rollRate *= 0.48;
+      const spikeAngDamp = Math.exp(-44.0 * dt);
+      pitchRate *= spikeAngDamp;
+      rollRate *= spikeAngDamp;
       changedAng = true;
     }
     if (Math.abs(pitchRate) > maxPitchRoll) {
@@ -1428,14 +1466,10 @@ export class RapierSportsCarController {
     }
 
     if (changedAng) {
-      this.chassisBody.setAngvel(
-        {
-          x: _right.x * pitchRate + _up.x * yawRate + _forward.x * rollRate,
-          y: _right.y * pitchRate + _up.y * yawRate + _forward.y * rollRate,
-          z: _right.z * pitchRate + _up.z * yawRate + _forward.z * rollRate,
-        },
-        true,
-      );
+      this._tmpAngVel.x = _right.x * pitchRate + _up.x * yawRate + _forward.x * rollRate;
+      this._tmpAngVel.y = _right.y * pitchRate + _up.y * yawRate + _forward.y * rollRate;
+      this._tmpAngVel.z = _right.z * pitchRate + _up.z * yawRate + _forward.z * rollRate;
+      this.chassisBody.setAngvel(this._tmpAngVel, true);
     }
   }
 }

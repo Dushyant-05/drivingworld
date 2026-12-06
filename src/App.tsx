@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AnimatePresence, MotionConfig } from 'motion/react';
+import dynamic from 'next/dynamic';
 import { RotateCw, Smartphone } from 'lucide-react';
 import { useControls } from '@/src/hooks/useControls';
 import { useDeviceEnvironment } from '@/src/hooks/useDeviceEnvironment';
@@ -12,11 +12,12 @@ import type {
   GameSettings,
   VehicleTelemetry,
 } from '@/src/types/game';
-import GameCanvas from './components/GameCanvas';
-import DrivingHUD from './components/HUD/DrivingHUD';
 import MainMenu from './components/Menu/MainMenu';
-import SettingsModal from './components/Menu/SettingsModal';
-import AboutModal from './components/Menu/AboutModal';
+
+const GameCanvas = dynamic(() => import('./components/GameCanvas'), { ssr: false });
+const DrivingHUD = dynamic(() => import('./components/HUD/DrivingHUD'), { ssr: false });
+const SettingsModal = dynamic(() => import('./components/Menu/SettingsModal'), { ssr: false });
+const AboutModal = dynamic(() => import('./components/Menu/AboutModal'), { ssr: false });
 
 const INITIAL_TELEMETRY: VehicleTelemetry = {
   speedKmh: 0,
@@ -48,37 +49,46 @@ const INITIAL_TELEMETRY: VehicleTelemetry = {
   ],
 };
 
-async function requestImmersiveLandscape(lockLandscape: boolean) {
-  try {
-    const docEl = document.documentElement as HTMLElement & {
-      webkitRequestFullscreen?: () => Promise<void> | void;
-    };
-    const doc = document as Document & {
-      webkitFullscreenElement?: Element;
-    };
+type FullscreenDocument = Document & {
+  webkitFullscreenElement?: Element | null;
+  mozFullScreenElement?: Element | null;
+  msFullscreenElement?: Element | null;
+  webkitFullscreenEnabled?: boolean;
+  mozFullScreenEnabled?: boolean;
+  msFullscreenEnabled?: boolean;
+};
 
-    if (!document.fullscreenElement && !doc.webkitFullscreenElement) {
-      if (typeof docEl.requestFullscreen === 'function') {
-        await docEl.requestFullscreen({ navigationUI: 'hide' });
-      } else if (typeof docEl.webkitRequestFullscreen === 'function') {
-        await Promise.resolve(docEl.webkitRequestFullscreen());
-      }
+type FullscreenRootElement = HTMLElement & {
+  webkitRequestFullscreen?: () => Promise<void> | void;
+  mozRequestFullScreen?: () => Promise<void> | void;
+  msRequestFullscreen?: () => Promise<void> | void;
+};
+
+function getActiveFullscreenElement(): Element | null {
+  if (typeof document === 'undefined') return null;
+  const doc = document as FullscreenDocument;
+  return (
+    document.fullscreenElement ||
+    doc.webkitFullscreenElement ||
+    doc.mozFullScreenElement ||
+    doc.msFullscreenElement ||
+    null
+  );
+}
+
+function tryLockLandscape(lockLandscape: boolean) {
+  if (!lockLandscape || typeof screen === 'undefined') return;
+  try {
+    const orientation = screen.orientation as ScreenOrientation & {
+      lock?: (mode: string) => Promise<void>;
+    };
+    if (orientation && typeof orientation.lock === 'function') {
+      void orientation.lock('landscape').catch(() => {
+        // Orientation lock unsupported — portrait prompt handles fallback
+      });
     }
   } catch {
-    // Fullscreen unavailable or denied — continue gameplay seamlessly
-  }
-
-  if (lockLandscape) {
-    try {
-      const orientation = screen.orientation as ScreenOrientation & {
-        lock?: (mode: string) => Promise<void>;
-      };
-      if (orientation && typeof orientation.lock === 'function') {
-        await orientation.lock('landscape');
-      }
-    } catch {
-      // Orientation lock unsupported (e.g. iOS Safari) — portrait prompt handles fallback
-    }
+    // Orientation lock unsupported
   }
 }
 
@@ -106,6 +116,7 @@ export default function App() {
   const [activeModal, setActiveModal] = useState<'none' | 'settings' | 'about'>('none');
   const [hudHidden, setHudHidden] = useState(false);
   const [physicsReady, setPhysicsReady] = useState(false);
+  const [loadingStage, setLoadingStage] = useState('LOADING 3D ENGINE…');
   const [resetSignal, setResetSignal] = useState(0);
   const [telemetry, setTelemetry] = useState<VehicleTelemetry>(INITIAL_TELEMETRY);
   const liveTelemetryRef = useRef<VehicleTelemetry | null>(INITIAL_TELEMETRY);
@@ -138,6 +149,31 @@ export default function App() {
     };
   }, [audioSystem]);
 
+  const fullscreenInFlightRef = useRef(false);
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+
+    const handleFullscreenChange = () => {
+      fullscreenInFlightRef.current = false;
+      if (getActiveFullscreenElement()) {
+        tryLockLandscape(isTouchDevice);
+      }
+    };
+
+    document.addEventListener('fullscreenchange', handleFullscreenChange);
+    document.addEventListener('webkitfullscreenchange', handleFullscreenChange);
+    document.addEventListener('mozfullscreenchange', handleFullscreenChange);
+    document.addEventListener('MSFullscreenChange', handleFullscreenChange);
+
+    return () => {
+      document.removeEventListener('fullscreenchange', handleFullscreenChange);
+      document.removeEventListener('webkitfullscreenchange', handleFullscreenChange);
+      document.removeEventListener('mozfullscreenchange', handleFullscreenChange);
+      document.removeEventListener('MSFullscreenChange', handleFullscreenChange);
+    };
+  }, [isTouchDevice]);
+
   const handleToggleCamera = useCallback(() => {
     setCameraMode((prev) => (prev === 'chase' ? 'driver' : 'chase'));
   }, []);
@@ -163,7 +199,65 @@ export default function App() {
   }, []);
 
   const handleStartDriving = useCallback(() => {
-    void requestImmersiveLandscape(isTouchDevice);
+    if (typeof document !== 'undefined') {
+      const doc = document as FullscreenDocument;
+      const docEl = document.documentElement as FullscreenRootElement;
+      const activeFullscreen = getActiveFullscreenElement();
+
+      if (activeFullscreen) {
+        tryLockLandscape(isTouchDevice);
+      } else if (!fullscreenInFlightRef.current) {
+        const policyEnabled =
+          typeof document.fullscreenEnabled === 'boolean'
+            ? document.fullscreenEnabled
+            : typeof doc.webkitFullscreenEnabled === 'boolean'
+              ? doc.webkitFullscreenEnabled
+              : typeof doc.mozFullScreenEnabled === 'boolean'
+                ? doc.mozFullScreenEnabled
+                : typeof doc.msFullscreenEnabled === 'boolean'
+                  ? doc.msFullscreenEnabled
+                  : true;
+
+        if (!policyEnabled) {
+          console.warn('[DrivingWorld] Fullscreen unavailable: blocked by browser or iframe permissions.');
+        } else {
+          try {
+            let fsResult: Promise<void> | void = undefined;
+            if (typeof docEl.requestFullscreen === 'function') {
+              fsResult = docEl.requestFullscreen();
+            } else if (typeof docEl.webkitRequestFullscreen === 'function') {
+              fsResult = docEl.webkitRequestFullscreen();
+            } else if (typeof docEl.mozRequestFullScreen === 'function') {
+              fsResult = docEl.mozRequestFullScreen();
+            } else if (typeof docEl.msRequestFullscreen === 'function') {
+              fsResult = docEl.msRequestFullscreen();
+            } else {
+              console.warn('[DrivingWorld] Fullscreen unavailable: API not supported by this browser.');
+            }
+
+            if (fsResult instanceof Promise) {
+              fullscreenInFlightRef.current = true;
+              void fsResult
+                .then(() => {
+                  tryLockLandscape(isTouchDevice);
+                })
+                .catch((error: unknown) => {
+                  console.warn('[DrivingWorld] Fullscreen unavailable:', error);
+                })
+                .finally(() => {
+                  fullscreenInFlightRef.current = false;
+                });
+            } else {
+              tryLockLandscape(isTouchDevice);
+            }
+          } catch (error: unknown) {
+            fullscreenInFlightRef.current = false;
+            console.warn('[DrivingWorld] Fullscreen unavailable:', error);
+          }
+        }
+      }
+    }
+
     audioSystem.start();
     audioSystem.setConfig(
       settings.audioEnabled,
@@ -194,8 +288,7 @@ export default function App() {
   });
 
   return (
-    <MotionConfig reducedMotion="user">
-      <main className="fixed inset-0 w-full h-full overflow-hidden bg-[#090C12] select-none touch-none">
+    <main className="fixed inset-0 w-full h-full overflow-hidden bg-[#090C12] select-none touch-none">
       <GameCanvas
         gameMode={gameMode}
         cameraMode={cameraMode}
@@ -206,11 +299,13 @@ export default function App() {
         resetSignal={resetSignal}
         audioSystem={audioSystem}
         onReady={handlePhysicsReady}
+        onStageChange={setLoadingStage}
       />
 
       {gameMode === 'menu' && (
         <MainMenu
           physicsReady={physicsReady}
+          loadingStage={loadingStage}
           isTouchDevice={isTouchDevice}
           onStartDriving={handleStartDriving}
           onOpenSettings={() => setActiveModal('settings')}
@@ -266,29 +361,26 @@ export default function App() {
         </div>
       )}
 
-      <AnimatePresence>
-        {activeModal === 'settings' && (
-          <SettingsModal
-            key="settings-screen"
-            settings={settings}
-            cameraMode={cameraMode}
-            isTouchDevice={isTouchDevice}
-            onChange={setSettings}
-            onCameraModeChange={setCameraMode}
-            onResetDefaults={() => setSettings(DEFAULT_SETTINGS)}
-            onClose={() => setActiveModal('none')}
-          />
-        )}
+      {activeModal === 'settings' && (
+        <SettingsModal
+          key="settings-screen"
+          settings={settings}
+          cameraMode={cameraMode}
+          isTouchDevice={isTouchDevice}
+          onChange={setSettings}
+          onCameraModeChange={setCameraMode}
+          onResetDefaults={() => setSettings(DEFAULT_SETTINGS)}
+          onClose={() => setActiveModal('none')}
+        />
+      )}
 
-        {activeModal === 'about' && (
-          <AboutModal
-            key="about-screen"
-            isTouchDevice={isTouchDevice}
-            onClose={() => setActiveModal('none')}
-          />
-        )}
-      </AnimatePresence>
-      </main>
-    </MotionConfig>
+      {activeModal === 'about' && (
+        <AboutModal
+          key="about-screen"
+          isTouchDevice={isTouchDevice}
+          onClose={() => setActiveModal('none')}
+        />
+      )}
+    </main>
   );
 }

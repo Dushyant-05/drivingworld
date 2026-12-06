@@ -210,6 +210,10 @@ export function getRoadHalfWidthAtT(t: number): number {
 }
 
 const GRID_CELL_SIZE = 44;
+const GRID_MIN_X = -1450;
+const GRID_MIN_Z = -1900;
+const GRID_COLS = 84;
+const GRID_ROWS = 84;
 
 function gridCellKey(gx: number, gz: number): number {
   return (gx + 2048) * 4096 + (gz + 2048);
@@ -218,6 +222,8 @@ function gridCellKey(gx: number, gz: number): number {
 interface SpatialEntry {
   roadIdx: number;
   sampleIdx: number;
+  x: number;
+  z: number;
 }
 
 export function createRoadQueryResult(): RoadQueryResult {
@@ -323,7 +329,10 @@ class IndianRoadNetwork {
   public readonly junctions: RoadJunction[] = [];
 
   private readonly roadById = new Map<RoadId, RoadBranch>();
-  private readonly spatialGrid = new Map<number, SpatialEntry[]>();
+  private readonly flatSpatialGrid: (SpatialEntry[] | null)[] = new Array(
+    GRID_COLS * GRID_ROWS,
+  ).fill(null);
+  private readonly overflowSpatialGrid = new Map<number, SpatialEntry[]>();
   private readonly coarseEntries: SpatialEntry[] = [];
   private readonly coarseNearestRoad = new Int16Array(COARSE_COLS * COARSE_ROWS);
   private readonly coarseNearestSample = new Int16Array(COARSE_COLS * COARSE_ROWS);
@@ -573,24 +582,37 @@ class IndianRoadNetwork {
           : { id: 'riverside', name: 'Kopili Riverside' },
     });
 
-    // Build fast 2D spatial grid & coarse fallback list over ALL roads
+    // Build fast flat 2D spatial grid & coarse fallback list over ALL roads
     for (let rIdx = 0; rIdx < this.roads.length; rIdx++) {
       const road = this.roads[rIdx];
       const samples = road.samples;
       for (let sIdx = 0; sIdx < samples.length; sIdx++) {
         const p = samples[sIdx].point;
-        const gx = Math.floor(p.x / GRID_CELL_SIZE);
-        const gz = Math.floor(p.z / GRID_CELL_SIZE);
-        const key = gridCellKey(gx, gz);
-        let list = this.spatialGrid.get(key);
-        if (!list) {
-          list = [];
-          this.spatialGrid.set(key, list);
+        const entry: SpatialEntry = { roadIdx: rIdx, sampleIdx: sIdx, x: p.x, z: p.z };
+        const fgx = Math.floor((p.x - GRID_MIN_X) / GRID_CELL_SIZE);
+        const fgz = Math.floor((p.z - GRID_MIN_Z) / GRID_CELL_SIZE);
+        if (fgx >= 0 && fgx < GRID_COLS && fgz >= 0 && fgz < GRID_ROWS) {
+          const flatIdx = fgz * GRID_COLS + fgx;
+          let list = this.flatSpatialGrid[flatIdx];
+          if (!list) {
+            list = [];
+            this.flatSpatialGrid[flatIdx] = list;
+          }
+          list.push(entry);
+        } else {
+          const gx = Math.floor(p.x / GRID_CELL_SIZE);
+          const gz = Math.floor(p.z / GRID_CELL_SIZE);
+          const key = gridCellKey(gx, gz);
+          let list = this.overflowSpatialGrid.get(key);
+          if (!list) {
+            list = [];
+            this.overflowSpatialGrid.set(key, list);
+          }
+          list.push(entry);
         }
-        list.push({ roadIdx: rIdx, sampleIdx: sIdx });
 
         if (sIdx % 10 === 0) {
-          this.coarseEntries.push({ roadIdx: rIdx, sampleIdx: sIdx });
+          this.coarseEntries.push(entry);
         }
       }
     }
@@ -605,9 +627,8 @@ class IndianRoadNetwork {
         let cBestSample = 0;
         for (let i = 0; i < this.coarseEntries.length; i++) {
           const entry = this.coarseEntries[i];
-          const p = this.roads[entry.roadIdx].samples[entry.sampleIdx].point;
-          const dx = cx - p.x;
-          const dz = cz - p.z;
+          const dx = cx - entry.x;
+          const dz = cz - entry.z;
           const dSq = dx * dx + dz * dz;
           if (dSq < cBestDistSq) {
             cBestDistSq = dSq;
@@ -640,8 +661,8 @@ class IndianRoadNetwork {
   }
 
   public queryXZInto(x: number, z: number, out: RoadQueryResult): RoadQueryResult {
-    const gx = Math.floor(x / GRID_CELL_SIZE);
-    const gz = Math.floor(z / GRID_CELL_SIZE);
+    const fgx = Math.floor((x - GRID_MIN_X) / GRID_CELL_SIZE);
+    const fgz = Math.floor((z - GRID_MIN_Z) / GRID_CELL_SIZE);
 
     let bestRoadIdx = 0;
     let bestSampleIdx = 0;
@@ -650,26 +671,56 @@ class IndianRoadNetwork {
     let mainBestIdx = -1;
     let mainBestDistSq = Infinity;
 
-    // Fast 3x3 spatial cell lookup (covers ~132m square around query point)
-    for (let ox = -1; ox <= 1; ox++) {
-      const cx = gx + ox;
+    if (fgx >= 1 && fgx < GRID_COLS - 1 && fgz >= 1 && fgz < GRID_ROWS - 1) {
       for (let oz = -1; oz <= 1; oz++) {
-        const bucket = this.spatialGrid.get(gridCellKey(cx, gz + oz));
-        if (!bucket) continue;
-        for (let i = 0; i < bucket.length; i++) {
-          const entry = bucket[i];
-          const p = this.roads[entry.roadIdx].samples[entry.sampleIdx].point;
-          const dx = x - p.x;
-          const dz = z - p.z;
-          const dSq = dx * dx + dz * dz;
-          if (dSq < bestDistSq) {
-            bestDistSq = dSq;
-            bestRoadIdx = entry.roadIdx;
-            bestSampleIdx = entry.sampleIdx;
+        const rowBase = (fgz + oz) * GRID_COLS + fgx;
+        for (let ox = -1; ox <= 1; ox++) {
+          const bucket = this.flatSpatialGrid[rowBase + ox];
+          if (!bucket) continue;
+          for (let i = 0; i < bucket.length; i++) {
+            const entry = bucket[i];
+            const dx = x - entry.x;
+            const dz = z - entry.z;
+            const dSq = dx * dx + dz * dz;
+            if (dSq < bestDistSq) {
+              bestDistSq = dSq;
+              bestRoadIdx = entry.roadIdx;
+              bestSampleIdx = entry.sampleIdx;
+            }
+            if (entry.roadIdx === 0 && dSq < mainBestDistSq) {
+              mainBestDistSq = dSq;
+              mainBestIdx = entry.sampleIdx;
+            }
           }
-          if (entry.roadIdx === 0 && dSq < mainBestDistSq) {
-            mainBestDistSq = dSq;
-            mainBestIdx = entry.sampleIdx;
+        }
+      }
+    } else {
+      const gx = Math.floor(x / GRID_CELL_SIZE);
+      const gz = Math.floor(z / GRID_CELL_SIZE);
+      for (let ox = -1; ox <= 1; ox++) {
+        const cx = gx + ox;
+        for (let oz = -1; oz <= 1; oz++) {
+          const fcx = Math.floor((cx * GRID_CELL_SIZE + 1 - GRID_MIN_X) / GRID_CELL_SIZE);
+          const fcz = Math.floor(((gz + oz) * GRID_CELL_SIZE + 1 - GRID_MIN_Z) / GRID_CELL_SIZE);
+          const bucket =
+            fcx >= 0 && fcx < GRID_COLS && fcz >= 0 && fcz < GRID_ROWS
+              ? this.flatSpatialGrid[fcz * GRID_COLS + fcx]
+              : this.overflowSpatialGrid.get(gridCellKey(cx, gz + oz));
+          if (!bucket) continue;
+          for (let i = 0; i < bucket.length; i++) {
+            const entry = bucket[i];
+            const dx = x - entry.x;
+            const dz = z - entry.z;
+            const dSq = dx * dx + dz * dz;
+            if (dSq < bestDistSq) {
+              bestDistSq = dSq;
+              bestRoadIdx = entry.roadIdx;
+              bestSampleIdx = entry.sampleIdx;
+            }
+            if (entry.roadIdx === 0 && dSq < mainBestDistSq) {
+              mainBestDistSq = dSq;
+              mainBestIdx = entry.sampleIdx;
+            }
           }
         }
       }
@@ -689,7 +740,7 @@ class IndianRoadNetwork {
       }
     }
 
-    // If not found within immediate 3x3 cells (deep off-road), use O(1) 2x2 coarse grid cells + refine
+    // If not found within immediate 3x3 cells (deep off-road), use O(1) 2x2 coarse grid cells + refine (deduped)
     if (bestDistSq > 44 * 44) {
       const fx = (x - COARSE_MIN_X) / COARSE_CELL_SIZE - 0.5;
       const fz = (z - COARSE_MIN_Z) / COARSE_CELL_SIZE - 0.5;
@@ -704,17 +755,43 @@ class IndianRoadNetwork {
         const cIdx2 = gz1 * COARSE_COLS + gx0;
         const cIdx3 = gz1 * COARSE_COLS + gx1;
 
+        let seenR0 = -1;
+        let seenS0 = -1;
+        let seenR1 = -1;
+        let seenS1 = -1;
+        let seenR2 = -1;
+        let seenS2 = -1;
+
         for (let k = 0; k < 4; k++) {
           const cellIdx = k === 0 ? cIdx0 : k === 1 ? cIdx1 : k === 2 ? cIdx2 : cIdx3;
           const rIdx = this.coarseNearestRoad[cellIdx];
           const centerSample = this.coarseNearestSample[cellIdx];
+          if (
+            (rIdx === seenR0 && centerSample === seenS0) ||
+            (rIdx === seenR1 && centerSample === seenS1) ||
+            (rIdx === seenR2 && centerSample === seenS2)
+          ) {
+            continue;
+          }
+          if (k === 0) {
+            seenR0 = rIdx;
+            seenS0 = centerSample;
+          } else if (k === 1) {
+            seenR1 = rIdx;
+            seenS1 = centerSample;
+          } else if (k === 2) {
+            seenR2 = rIdx;
+            seenS2 = centerSample;
+          }
+
           const road = this.roads[rIdx];
-          const count = road.samples.length;
+          const samples = road.samples;
+          const count = samples.length;
           for (let offset = -14; offset <= 14; offset++) {
             const idx = road.closed
               ? (centerSample + offset + count) % count
               : Math.max(0, Math.min(count - 1, centerSample + offset));
-            const p = road.samples[idx].point;
+            const p = samples[idx].point;
             const dx = x - p.x;
             const dz = z - p.z;
             const dSq = dx * dx + dz * dz;
@@ -728,9 +805,8 @@ class IndianRoadNetwork {
       } else {
         for (let i = 0; i < this.coarseEntries.length; i++) {
           const entry = this.coarseEntries[i];
-          const p = this.roads[entry.roadIdx].samples[entry.sampleIdx].point;
-          const dx = x - p.x;
-          const dz = z - p.z;
+          const dx = x - entry.x;
+          const dz = z - entry.z;
           const dSq = dx * dx + dz * dz;
           if (dSq < bestDistSq) {
             bestDistSq = dSq;

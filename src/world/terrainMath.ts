@@ -89,40 +89,37 @@ export const ASSAM_PONDS: PondDescriptor[] = [
   { x: 425, z: -135, radius: 21, waterY: 9.15 },
 ];
 
-// Deterministic smooth 2D value noise
-function hash2(ix: number, iz: number): number {
-  const n = Math.sin(ix * 127.1 + iz * 311.7) * 43758.5453123;
-  return n - Math.floor(n);
-}
-
-function valueNoise2D(x: number, z: number): number {
-  const ix = Math.floor(x);
-  const iz = Math.floor(z);
-  const fx = x - ix;
-  const fz = z - iz;
-
-  const ux = fx * fx * (3 - 2 * fx);
-  const uz = fz * fz * (3 - 2 * fz);
-
-  const a = hash2(ix, iz);
-  const b = hash2(ix + 1, iz);
-  const c = hash2(ix, iz + 1);
-  const d = hash2(ix + 1, iz + 1);
-
-  return a + (b - a) * ux + (c - a) * uz + (a - b - c + d) * ux * uz;
-}
-
-export function fbm2D(x: number, z: number, octaves = 4): number {
+function fbm2D(x: number, z: number, octaves = 4): number {
   let value = 0;
   let amp = 0.5;
   let freq = 1;
   for (let i = 0; i < octaves; i++) {
-    value += amp * (valueNoise2D(x * freq, z * freq) * 2 - 1);
+    const sx = x * freq;
+    const sz = z * freq;
+    const ix = Math.floor(sx);
+    const iz = Math.floor(sz);
+    const fx = sx - ix;
+    const fz = sz - iz;
+    const ux = fx * fx * (3 - 2 * fx);
+    const uz = fz * fz * (3 - 2 * fz);
+    const base = ix * 127.1 + iz * 311.7;
+    const n00 = Math.sin(base) * 43758.5453123;
+    const a = n00 - Math.floor(n00);
+    const n10 = Math.sin(base + 127.1) * 43758.5453123;
+    const b = n10 - Math.floor(n10);
+    const n01 = Math.sin(base + 311.7) * 43758.5453123;
+    const c = n01 - Math.floor(n01);
+    const n11 = Math.sin(base + 438.8) * 43758.5453123;
+    const d = n11 - Math.floor(n11);
+    const vn = a + (b - a) * ux + (c - a) * uz + (a - b - c + d) * ux * uz;
+    value += amp * (vn * 2 - 1);
     freq *= 2.05;
     amp *= 0.5;
   }
   return value;
 }
+
+export { fbm2D };
 
 function smoothstep(edge0: number, edge1: number, x: number): number {
   const t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0)));
@@ -137,24 +134,6 @@ function smoothstep(edge0: number, edge1: number, x: number): number {
  * - Smooth outer valley rim framing the basin without vertical cliffs inside playable bounds
  */
 export function getBaseLandscapeHeight(x: number, z: number): number {
-  // Smooth domain warping breaks up axis-aligned ridges into natural meandering spurs & saddles
-  const warpX = fbm2D(x * 0.0017 + 4.1, z * 0.0017 - 2.3, 3) * 140;
-  const warpZ = fbm2D(x * 0.0017 - 3.7, z * 0.0017 + 1.9, 3) * 140;
-  const wx = x + warpX;
-  const wz = z + warpZ;
-
-  const rolling = fbm2D(x * 0.0028 + 2.4, z * 0.0028 - 1.9, 4);
-  const detail = fbm2D(x * 0.013, z * 0.013, 3);
-  const microSlope = fbm2D(x * 0.038, z * 0.038, 2) * 0.30;
-  const ridgeCrag = fbm2D(wx * 0.021 + 5.7, wz * 0.021 - 4.1, 2);
-
-  // Rounded Meghalaya hill domes & soft crests (C1 continuous, no sharp |fbm| cusps)
-  const macroRaw = 0.5 + 0.5 * fbm2D(wx * 0.0022 + 1.2, wz * 0.0022 + 0.8, 4);
-  const domeRelief = macroRaw * macroRaw * (3 - 2 * macroRaw);
-  const ridgeNoise = fbm2D(wx * 0.0044 - 2.1, wz * 0.0044 + 3.4, 3);
-  const roundedRidge = Math.max(0, 1 - Math.sqrt(ridgeNoise * ridgeNoise + 0.085)) * 1.15;
-
-  // Natural Assam/Meghalaya foothills rising gradually from Brahmaputra plains north & northeast
   const northFoothill = smoothstep(-290, -1380, z);
   const westShoulder = smoothstep(-1300, -560, x);
   const eastPlainsFade = 1 - smoothstep(760, 1320, x) * 0.45 * (1 - smoothstep(-620, -1100, z));
@@ -163,36 +142,61 @@ export function getBaseLandscapeHeight(x: number, z: number): number {
     (1 - smoothstep(260, 740, Math.hypot(x - 820, z + 780))) * 0.55;
   const hillMask = Math.min(1.15, Math.max(northFoothill * westShoulder * eastPlainsFade, karbiHump));
 
-  // Terraced plateau benches + soft drainage gullies down mountain flanks
-  const rawHills = domeRelief * 46 + roundedRidge * 28;
-  const terracedHills = rawHills + Math.sin(rawHills * 0.24) * 1.3;
-  const gullyNoise = fbm2D(wx * 0.0054 + 7.2, wz * 0.0054 - 5.1, 2);
-  const gullyCarve = Math.exp(-(gullyNoise * gullyNoise) / 0.042) * 6.8;
-
-  const valleyBase = 9.2 + rolling * 2.8 + detail * 0.65 + microSlope;
-  const mountainTarget =
-    17.0 +
-    northFoothill * 31.0 +
-    (terracedHills - gullyCarve) * (0.45 + hillMask * 0.68) +
-    detail * 2.3 +
-    ridgeCrag * (0.55 * Math.min(1, hillMask));
-
-  // Outer perimeter basin hills rising smoothly outside road loop
   const dx = (x - 300) / 1280;
   const dz = (z + 150) / 1280;
   const radial = Math.sqrt(dx * dx + dz * dz);
   const rimFactor = smoothstep(1.02, 1.58, radial);
-  const rimHills =
-    rimFactor * (52 + domeRelief * 84 + roundedRidge * 46 + detail * 3.2);
 
-  let h = valleyBase + (mountainTarget - valleyBase) * Math.min(1, hillMask) + rimHills;
+  const rolling = fbm2D(x * 0.0028 + 2.4, z * 0.0028 - 1.9, 4);
+  const detail = fbm2D(x * 0.013, z * 0.013, 3);
+  const microSlope = fbm2D(x * 0.038, z * 0.038, 2) * 0.30;
+  const valleyBase = 9.2 + rolling * 2.8 + detail * 0.65 + microSlope;
+
+  let h = valleyBase;
+
+  if (hillMask > 0 || rimFactor > 0) {
+    // Smooth domain warping breaks up axis-aligned ridges into natural meandering spurs & saddles
+    const warpX = fbm2D(x * 0.0017 + 4.1, z * 0.0017 - 2.3, 3) * 140;
+    const warpZ = fbm2D(x * 0.0017 - 3.7, z * 0.0017 + 1.9, 3) * 140;
+    const wx = x + warpX;
+    const wz = z + warpZ;
+
+    // Rounded Meghalaya hill domes & soft crests (C1 continuous, no sharp |fbm| cusps)
+    const macroRaw = 0.5 + 0.5 * fbm2D(wx * 0.0022 + 1.2, wz * 0.0022 + 0.8, 4);
+    const domeRelief = macroRaw * macroRaw * (3 - 2 * macroRaw);
+    const ridgeNoise = fbm2D(wx * 0.0044 - 2.1, wz * 0.0044 + 3.4, 3);
+    const roundedRidge = Math.max(0, 1 - Math.sqrt(ridgeNoise * ridgeNoise + 0.085)) * 1.15;
+
+    if (hillMask > 0) {
+      const ridgeCrag = fbm2D(wx * 0.021 + 5.7, wz * 0.021 - 4.1, 2);
+      const rawHills = domeRelief * 46 + roundedRidge * 28;
+      const terracedHills = rawHills + Math.sin(rawHills * 0.24) * 1.3;
+      const gullyNoise = fbm2D(wx * 0.0054 + 7.2, wz * 0.0054 - 5.1, 2);
+      const gullyCarve = Math.exp(-(gullyNoise * gullyNoise) / 0.042) * 6.8;
+
+      const mountainTarget =
+        17.0 +
+        northFoothill * 31.0 +
+        (terracedHills - gullyCarve) * (0.45 + hillMask * 0.68) +
+        detail * 2.3 +
+        ridgeCrag * (0.55 * Math.min(1, hillMask));
+
+      h += (mountainTarget - valleyBase) * Math.min(1, hillMask);
+    }
+
+    if (rimFactor > 0) {
+      h += rimFactor * (52 + domeRelief * 84 + roundedRidge * 46 + detail * 3.2);
+    }
+  }
 
   // Continuous rolling tea estate mounds around Upper Assam Tea Gardens (-560, -640)
-  const teaZoneMask = 1 - smoothstep(160, 380, Math.hypot(x + 560, z + 640));
-  if (teaZoneMask > 0.001) {
-    const teaMound =
-      Math.max(0, rolling) * 4.6 + Math.sin(x * 0.036 + z * 0.025) * 0.42;
-    h += teaZoneMask * teaMound;
+  if (x > -940 && x < -180 && z > -1020 && z < -260) {
+    const teaZoneMask = 1 - smoothstep(160, 380, Math.hypot(x + 560, z + 640));
+    if (teaZoneMask > 0.001) {
+      const teaMound =
+        Math.max(0, rolling) * 4.6 + Math.sin(x * 0.036 + z * 0.025) * 0.42;
+      h += teaZoneMask * teaMound;
+    }
   }
 
   return h;
@@ -260,16 +264,10 @@ export function sampleTerrainInto(
   const nt = roadInfo.t;
   const isMain = roadInfo.roadId === 'main';
 
-  const natural = getBaseLandscapeHeight(x, z);
   const riverQ = queryRiver(x, z);
 
   // Broaden flat roadside apron around Town, Toll Plaza, Petrol Pump, Dhaba, and Viewpoints
   let shoulderPad = ROAD_SHOULDER_WIDTH;
-  const heightDiff = Math.abs(natural - roadInfo.roadY);
-  let blendSpan =
-    roadInfo.regionId === 'northeast-mountains' || heightDiff > 8
-      ? 42.0 + Math.min(34.0, heightDiff * 0.85)
-      : 24.0;
 
   const nearPetrol = isMain && Math.abs(nt - LANDMARK_T.PETROL_PUMP) < 0.022;
   const nearDhaba = isMain && Math.abs(nt - LANDMARK_T.HIGHWAY_DHABA) < 0.022;
@@ -281,13 +279,10 @@ export function sampleTerrainInto(
 
   if (roadInfo.regionId === 'indian-town') {
     shoulderPad = 24.0;
-    blendSpan = 26.0;
   } else if (nearPetrol || nearDhaba || nearToll) {
     shoulderPad = 25.0;
-    blendSpan = 26.0;
   } else if (nearView) {
     shoulderPad = 10.5;
-    blendSpan = 38.0;
   } else if (roadInfo.regionId === 'northeast-mountains') {
     shoulderPad = 3.2;
   }
@@ -307,6 +302,17 @@ export function sampleTerrainInto(
     const tSh = smoothstep(innerClear, flatEnd, dist);
     height = roadInfo.roadY - 0.20 + tSh * 0.12;
   } else {
+    const natural = getBaseLandscapeHeight(x, z);
+    const heightDiff = Math.abs(natural - roadInfo.roadY);
+    let blendSpan =
+      roadInfo.regionId === 'northeast-mountains' || heightDiff > 8
+        ? 42.0 + Math.min(34.0, heightDiff * 0.85)
+        : 24.0;
+    if (roadInfo.regionId === 'indian-town' || nearPetrol || nearDhaba || nearToll) {
+      blendSpan = 26.0;
+    } else if (nearView) {
+      blendSpan = 38.0;
+    }
     // Gentle C1 slope transition away from road shoulder into surrounding hills/valley
     const blend = smoothstep(flatEnd, flatEnd + blendSpan, dist);
     const baseShoulder =

@@ -127,23 +127,22 @@ export function createJeepPaintTextures(maxAnisotropy: number): {
   roughCanvas.height = size;
   const rCtx = roughCanvas.getContext('2d')!;
 
-  // Base neutral bump & realistic vintage lacquered steel roughness (~0.24 effective)
   bCtx.fillStyle = '#808080';
   bCtx.fillRect(0, 0, size, size);
-  rCtx.fillStyle = '#d4d4d4';
+  rCtx.fillStyle = '#cfcfcf';
   rCtx.fillRect(0, 0, size, size);
 
-  // Subtle automotive orange-peel + metallic micro-flake texture
+  // Subtle automotive orange-peel + metallic micro-flake texture (no toy-plastic mirror sheen)
   for (let y = 0; y < size; y += 2) {
     for (let x = 0; x < size; x += 2) {
       const n1 = Math.sin(x * 0.27 + y * 0.19) * Math.cos(x * 0.14 - y * 0.31);
+      const n2 = Math.sin(x * 0.08 + y * 0.06);
       const hash = ((x * 73856093) ^ (y * 19349663)) & 255;
-      const bVal = Math.round(128 + n1 * 8 + ((hash - 128) * 0.06));
+      const bVal = Math.round(128 + n1 * 7 + ((hash - 128) * 0.05));
       bCtx.fillStyle = `rgb(${bVal},${bVal},${bVal})`;
       bCtx.fillRect(x, y, 2, 2);
 
-      // Subtle patina/polish variation in clearcoat
-      const rVal = Math.round(206 + n1 * 18 + (hash % 17));
+      const rVal = Math.round(202 + n1 * 14 + n2 * 10 + (hash % 15));
       rCtx.fillStyle = `rgb(${rVal},${rVal},${rVal})`;
       rCtx.fillRect(x, y, 2, 2);
     }
@@ -187,28 +186,28 @@ export function createAllTerrainTireTextures(maxAnisotropy: number): {
   roughCanvas.height = h;
   const rCtx = roughCanvas.getContext('2d')!;
 
-  // Base vulcanized dark charcoal rubber
-  cCtx.fillStyle = '#1b1e23';
+  // Base vulcanized dark charcoal rubber with subtle road-dust warmth
+  cCtx.fillStyle = '#191c21';
   cCtx.fillRect(0, 0, w, h);
-  bCtx.fillStyle = '#383838';
+  bCtx.fillStyle = '#363636';
   bCtx.fillRect(0, 0, w, h);
-  rCtx.fillStyle = '#e8e8e8';
+  rCtx.fillStyle = '#eaeaea';
   rCtx.fillRect(0, 0, w, h);
 
   // Sidewall concentric curb ribs & molded shoulder scallops
   for (const bandStart of [0, 0.74]) {
     const y0 = bandStart * h;
     const bandH = 0.26 * h;
-    cCtx.fillStyle = '#1f2329';
+    cCtx.fillStyle = '#1d2128';
     cCtx.fillRect(0, y0, w, bandH);
-    rCtx.fillStyle = '#d4d4d4';
+    rCtx.fillStyle = '#d6d6d6';
     rCtx.fillRect(0, y0, w, bandH);
 
     for (let r = 0; r < 6; r++) {
       const ry = y0 + bandH * (0.18 + r * 0.13);
-      bCtx.fillStyle = r === 2 ? '#989898' : '#646464';
+      bCtx.fillStyle = r === 2 ? '#a4a4a4' : '#686868';
       bCtx.fillRect(0, ry, w, 3);
-      cCtx.fillStyle = r === 2 ? '#292e36' : '#181b20';
+      cCtx.fillStyle = r === 2 ? '#292e37' : '#171a1f';
       cCtx.fillRect(0, ry, w, 2);
     }
   }
@@ -218,8 +217,8 @@ export function createAllTerrainTireTextures(maxAnisotropy: number): {
     for (let rep = 0; rep < 3; rep++) {
       const cx = (rep + 0.5) * (w / 3);
       for (const [ctx, col] of [
-        [cCtx, '#313741'],
-        [bCtx, '#aaaaaa'],
+        [cCtx, '#373e4a'],
+        [bCtx, '#b2b2b2'],
       ] as const) {
         ctx.save();
         ctx.translate(cx, yCenter);
@@ -240,7 +239,7 @@ export function createAllTerrainTireTextures(maxAnisotropy: number): {
   for (let i = 0; i < 32; i++) {
     const bx = (i / 32) * w;
     const bw = w / 32;
-    bCtx.fillStyle = '#9e9e9e';
+    bCtx.fillStyle = '#a8a8a8';
     cCtx.fillStyle = '#242931';
     bCtx.fillRect(bx + 3, 108, bw * 0.55, 28);
     cCtx.fillRect(bx + 3, 108, bw * 0.55, 28);
@@ -252,24 +251,30 @@ export function createAllTerrainTireTextures(maxAnisotropy: number): {
   const treadTop = 134;
   const treadBot = 378;
   const treadH = treadBot - treadTop;
-  cCtx.fillStyle = '#121418';
+  cCtx.fillStyle = '#121417';
   cCtx.fillRect(0, treadTop, w, treadH);
-  bCtx.fillStyle = '#1a1a1a';
+  bCtx.fillStyle = '#161616';
   bCtx.fillRect(0, treadTop, w, treadH);
-  rCtx.fillStyle = '#f4f4f4';
+  rCtx.fillStyle = '#f5f5f5';
   rCtx.fillRect(0, treadTop, w, treadH);
 
+  // Subtle dusty groove recesses (realistic Assam road dust settled in tread voids)
+  cCtx.fillStyle = 'rgba(72, 62, 50, 0.22)';
+  cCtx.fillRect(0, treadTop + 44, w, 12);
+  cCtx.fillRect(0, treadBot - 56, w, 12);
+  cCtx.fillRect(0, treadTop + 114, w, 16);
+
   // Staggered off-road mud/AT tread lugs with sipes & slightly scuffed top rubber
-  const pitches = 26;
+  const pitches = 28;
   const pitchW = w / pitches;
   for (let i = 0; i < pitches; i++) {
     const xBase = i * pitchW;
     const stag = (i % 2) * (pitchW * 0.44);
 
     // Outer shoulder biting lugs
-    bCtx.fillStyle = '#f2f2f2';
-    cCtx.fillStyle = '#252931';
-    rCtx.fillStyle = '#cacaca';
+    bCtx.fillStyle = '#f5f5f5';
+    cCtx.fillStyle = '#23272f';
+    rCtx.fillStyle = '#c8c8c8';
     for (const ctx of [bCtx, cCtx, rCtx]) {
       ctx.fillRect(xBase + 2, treadTop - 4, pitchW * 0.68, 48);
       ctx.fillRect((xBase + pitchW * 0.36) % w, treadBot - 44, pitchW * 0.68, 48);
@@ -278,16 +283,16 @@ export function createAllTerrainTireTextures(maxAnisotropy: number): {
     // Inner interlocking AT center blocks
     const midTop = treadTop + 56;
     const midBot = treadTop + 132;
-    bCtx.fillStyle = '#e5e5e5';
-    cCtx.fillStyle = '#22262e';
-    rCtx.fillStyle = '#cfcfcf';
+    bCtx.fillStyle = '#eaeaea';
+    cCtx.fillStyle = '#20242c';
+    rCtx.fillStyle = '#cccccc';
     for (const ctx of [bCtx, cCtx, rCtx]) {
       ctx.fillRect((xBase + stag) % w, midTop, pitchW * 0.64, 58);
       ctx.fillRect((xBase + pitchW * 0.5 - stag * 0.4 + w) % w, midBot, pitchW * 0.64, 58);
     }
 
     // Angled micro-sipes inside blocks
-    bCtx.fillStyle = '#484848';
+    bCtx.fillStyle = '#444444';
     bCtx.fillRect((xBase + stag + 5) % w, midTop + 26, pitchW * 0.46, 3);
     bCtx.fillRect((xBase + pitchW * 0.5 - stag * 0.4 + 5 + w) % w, midBot + 26, pitchW * 0.46, 3);
   }
@@ -319,6 +324,70 @@ export function createAllTerrainTireTextures(maxAnisotropy: number): {
   return { map, bump, roughnessMap };
 }
 
+export function createBrakeRotorTexture(maxAnisotropy: number): {
+  map: THREE.CanvasTexture;
+  bumpMap: THREE.CanvasTexture;
+} {
+  const size = 256;
+  const c = document.createElement('canvas');
+  c.width = size;
+  c.height = size;
+  const ctx = c.getContext('2d')!;
+
+  const b = document.createElement('canvas');
+  b.width = size;
+  b.height = size;
+  const bCtx = b.getContext('2d')!;
+
+  const cx = size * 0.5;
+  const cy = size * 0.5;
+  ctx.fillStyle = '#6c7480';
+  ctx.fillRect(0, 0, size, size);
+  bCtx.fillStyle = '#808080';
+  bCtx.fillRect(0, 0, size, size);
+
+  // Turned concentric rotor sweep grooves
+  for (let r = 38; r < 124; r += 3) {
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.strokeStyle = r % 6 === 0 ? 'rgba(255,255,255,0.09)' : 'rgba(15,20,28,0.12)';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+
+    bCtx.beginPath();
+    bCtx.arc(cx, cy, r, 0, Math.PI * 2);
+    bCtx.strokeStyle = r % 6 === 0 ? '#989898' : '#6e6e6e';
+    bCtx.lineWidth = 1.5;
+    bCtx.stroke();
+  }
+
+  // Cross-drilled ventilation holes & radial slots
+  for (let s = 0; s < 8; s++) {
+    const a = (s / 8) * Math.PI * 2;
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(a);
+    ctx.fillStyle = '#2d333c';
+    ctx.fillRect(58, -2, 48, 4);
+    ctx.restore();
+
+    bCtx.save();
+    bCtx.translate(cx, cy);
+    bCtx.rotate(a);
+    bCtx.fillStyle = '#262626';
+    bCtx.fillRect(58, -2, 48, 4);
+    bCtx.restore();
+  }
+
+  const map = new THREE.CanvasTexture(c);
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.anisotropy = maxAnisotropy;
+
+  const bumpMap = new THREE.CanvasTexture(b);
+  bumpMap.anisotropy = maxAnisotropy;
+  return { map, bumpMap };
+}
+
 export function createStitchedLeatherTextures(maxAnisotropy: number): {
   map: THREE.CanvasTexture;
   bumpMap: THREE.CanvasTexture;
@@ -341,38 +410,38 @@ export function createStitchedLeatherTextures(maxAnisotropy: number): {
   const rCtx = rCanvas.getContext('2d')!;
 
   // Rich heritage saddle-tan leatherette base
-  cCtx.fillStyle = '#6f4629';
+  cCtx.fillStyle = '#6c4428';
   cCtx.fillRect(0, 0, size, size);
-  bCtx.fillStyle = '#868686';
+  bCtx.fillStyle = '#888888';
   bCtx.fillRect(0, 0, size, size);
-  rCtx.fillStyle = '#b4b4b4';
+  rCtx.fillStyle = '#b0b0b0';
   rCtx.fillRect(0, 0, size, size);
 
   // Subtle leather pebble grain
   for (let y = 0; y < size; y += 2) {
     for (let x = 0; x < size; x += 2) {
       const h = ((x * 57 + y * 131) ^ (x * y)) & 31;
-      const tone = 114 + h;
+      const tone = 112 + h;
       bCtx.fillStyle = `rgb(${tone},${tone},${tone})`;
       bCtx.fillRect(x, y, 2, 2);
 
       const shade = h - 15;
-      cCtx.fillStyle = shade > 0 ? 'rgba(255,220,185,0.035)' : 'rgba(20,10,4,0.05)';
+      cCtx.fillStyle = shade > 0 ? 'rgba(255,220,185,0.04)' : 'rgba(20,10,4,0.055)';
       cCtx.fillRect(x, y, 2, 2);
     }
   }
 
   // Horizontal stitched vintage Jeep seat ribs + twin thread stitches
   for (const sy of [42, 84, 128, 170, 212]) {
-    bCtx.fillStyle = '#404040';
+    bCtx.fillStyle = '#3c3c3c';
     bCtx.fillRect(0, sy - 1, size, 3);
-    cCtx.fillStyle = '#4f301a';
+    cCtx.fillStyle = '#482a15';
     cCtx.fillRect(0, sy - 1, size, 3);
-    rCtx.fillStyle = '#e0e0e0';
+    rCtx.fillStyle = '#dfdfdf';
     rCtx.fillRect(0, sy - 1, size, 3);
 
     // Cream contrast stitch dashes along seam
-    cCtx.fillStyle = '#d8c3a5';
+    cCtx.fillStyle = '#dfc9aa';
     for (let sx = 4; sx < size; sx += 12) {
       cCtx.fillRect(sx, sy - 4, 6, 1.5);
       cCtx.fillRect(sx, sy + 4, 6, 1.5);
@@ -401,6 +470,83 @@ export function createStitchedLeatherTextures(maxAnisotropy: number): {
   return { map, bumpMap, roughnessMap };
 }
 
+export function createSteeringWheelLeatherTexture(maxAnisotropy: number): {
+  map: THREE.CanvasTexture;
+  bumpMap: THREE.CanvasTexture;
+  roughnessMap: THREE.CanvasTexture;
+} {
+  const w = 256;
+  const h = 128;
+  const cCanvas = document.createElement('canvas');
+  cCanvas.width = w;
+  cCanvas.height = h;
+  const cCtx = cCanvas.getContext('2d')!;
+
+  const bCanvas = document.createElement('canvas');
+  bCanvas.width = w;
+  bCanvas.height = h;
+  const bCtx = bCanvas.getContext('2d')!;
+
+  const rCanvas = document.createElement('canvas');
+  rCanvas.width = w;
+  rCanvas.height = h;
+  const rCtx = rCanvas.getContext('2d')!;
+
+  cCtx.fillStyle = '#1c1f25';
+  cCtx.fillRect(0, 0, w, h);
+  bCtx.fillStyle = '#848484';
+  bCtx.fillRect(0, 0, w, h);
+  rCtx.fillStyle = '#aaaaaa';
+  rCtx.fillRect(0, 0, w, h);
+
+  // Perforated leather micro-dimples + grip grain
+  for (let y = 0; y < h; y += 4) {
+    for (let x = 0; x < w; x += 4) {
+      const alt = ((x >> 2) + (y >> 2)) & 1;
+      if (alt === 0) {
+        cCtx.fillStyle = 'rgba(0,0,0,0.22)';
+        cCtx.fillRect(x + 1, y + 1, 2, 2);
+        bCtx.fillStyle = '#505050';
+        bCtx.fillRect(x + 1, y + 1, 2, 2);
+      } else {
+        rCtx.fillStyle = '#9a9a9a';
+        rCtx.fillRect(x, y, 3, 3);
+      }
+    }
+  }
+
+  // Inner circumferential twin cross-stitching seam along steering wheel rim
+  for (const sy of [h * 0.48, h * 0.52]) {
+    cCtx.fillStyle = '#d4a373';
+    bCtx.fillStyle = '#d4d4d4';
+    for (let sx = 2; sx < w; sx += 10) {
+      cCtx.fillRect(sx, sy - 1, 5, 2);
+      bCtx.fillRect(sx, sy - 1, 5, 2);
+    }
+  }
+
+  const map = new THREE.CanvasTexture(cCanvas);
+  map.wrapS = THREE.RepeatWrapping;
+  map.wrapT = THREE.RepeatWrapping;
+  map.repeat.set(8, 2);
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.anisotropy = maxAnisotropy;
+
+  const bumpMap = new THREE.CanvasTexture(bCanvas);
+  bumpMap.wrapS = THREE.RepeatWrapping;
+  bumpMap.wrapT = THREE.RepeatWrapping;
+  bumpMap.repeat.set(8, 2);
+  bumpMap.anisotropy = maxAnisotropy;
+
+  const roughnessMap = new THREE.CanvasTexture(rCanvas);
+  roughnessMap.wrapS = THREE.RepeatWrapping;
+  roughnessMap.wrapT = THREE.RepeatWrapping;
+  roughnessMap.repeat.set(8, 2);
+  roughnessMap.anisotropy = maxAnisotropy;
+
+  return { map, bumpMap, roughnessMap };
+}
+
 export function createCabinTrimTextures(maxAnisotropy: number): {
   vinylBump: THREE.CanvasTexture;
   vinylRoughness: THREE.CanvasTexture;
@@ -421,7 +567,7 @@ export function createCabinTrimTextures(maxAnisotropy: number): {
 
   vbCtx.fillStyle = '#808080';
   vbCtx.fillRect(0, 0, s, s);
-  vrCtx.fillStyle = '#c2c2c2';
+  vrCtx.fillStyle = '#c4c4c4';
   vrCtx.fillRect(0, 0, s, s);
 
   for (let y = 0; y < s; y += 2) {
@@ -430,7 +576,7 @@ export function createCabinTrimTextures(maxAnisotropy: number): {
       const g = 96 + h;
       vbCtx.fillStyle = `rgb(${g},${g},${g})`;
       vbCtx.fillRect(x, y, 2, 2);
-      const rg = 178 + (h >> 1);
+      const rg = 180 + (h >> 1);
       vrCtx.fillStyle = `rgb(${rg},${rg},${rg})`;
       vrCtx.fillRect(x, y, 2, 2);
     }
@@ -472,7 +618,6 @@ export function createCabinTrimTextures(maxAnisotropy: number): {
     fmCtx.fillStyle = '#101216';
     fmCtx.fillRect(0, y + 6, s, 2);
   }
-  // Diamond traction micro-studs in grooves
   for (let y = 10; y < s; y += 16) {
     for (let x = 4; x < s; x += 12) {
       fmCtx.fillStyle = '#1c2026';
@@ -515,7 +660,7 @@ export function createDashboardClusterTexture(maxAnisotropy: number): {
   const eCtx = em.getContext('2d')!;
 
   // Matte brushed charcoal instrument fascia backing
-  ctx.fillStyle = '#101318';
+  ctx.fillStyle = '#0f1217';
   ctx.fillRect(0, 0, w, h);
   eCtx.fillStyle = '#000000';
   eCtx.fillRect(0, 0, w, h);
@@ -544,16 +689,14 @@ export function createDashboardClusterTexture(maxAnisotropy: number): {
       [eCtx, true],
     ] as const) {
       if (!isEmissive) {
-        // Outer metallic bezel ring
         target.beginPath();
         target.arc(cx, cy, r + 10, 0, Math.PI * 2);
         target.fillStyle = '#333945';
         target.fill();
 
-        // Dial face
         target.beginPath();
         target.arc(cx, cy, r, 0, Math.PI * 2);
-        target.fillStyle = '#090b10';
+        target.fillStyle = '#080a0e';
         target.fill();
         target.lineWidth = 3;
         target.strokeStyle = '#64748b';
@@ -561,33 +704,40 @@ export function createDashboardClusterTexture(maxAnisotropy: number): {
       } else {
         target.beginPath();
         target.arc(cx, cy, r * 0.96, 0, Math.PI * 2);
-        target.fillStyle = '#140f08';
+        target.fillStyle = '#181108';
         target.fill();
       }
 
       const startA = Math.PI * 0.75;
       const sweepA = Math.PI * 1.5;
 
+      // Subtle inner precision ring
+      target.beginPath();
+      target.arc(cx, cy, r * 0.71, startA, startA + sweepA);
+      target.strokeStyle = isEmissive ? '#47361e' : '#334155';
+      target.lineWidth = 1.8;
+      target.stroke();
+
       for (let i = 0; i <= ticks; i++) {
         const frac = i / ticks;
         const a = startA + frac * sweepA;
         const isMajor = i % 2 === 0;
-        const rIn = r * (isMajor ? 0.73 : 0.82);
+        const rIn = r * (isMajor ? 0.72 : 0.82);
         const rOut = r * 0.92;
         target.beginPath();
         target.moveTo(cx + Math.cos(a) * rIn, cy + Math.sin(a) * rIn);
         target.lineTo(cx + Math.cos(a) * rOut, cy + Math.sin(a) * rOut);
         target.strokeStyle =
           i >= redFromIdx ? '#ef4444' : isEmissive ? '#fde68a' : '#f8fafc';
-        target.lineWidth = isMajor ? 4.2 : 2.2;
+        target.lineWidth = isMajor ? 4.4 : 2.2;
         target.stroke();
 
         if (isMajor && showNumbers) {
           const val = Math.round(frac * maxLabel);
-          const rTxt = r * 0.56;
+          const rTxt = r * 0.55;
           target.fillStyle =
-            i >= redFromIdx ? '#fca5a5' : isEmissive ? '#fef3c7' : '#e2e8f0';
-          target.font = `bold ${Math.round(r * 0.165)}px sans-serif`;
+            i >= redFromIdx ? '#fca5a5' : isEmissive ? '#fef3c7' : '#f1f5f9';
+          target.font = `bold ${Math.round(r * 0.17)}px sans-serif`;
           target.textAlign = 'center';
           target.textBaseline = 'middle';
           target.fillText(String(val), cx + Math.cos(a) * rTxt, cy + Math.sin(a) * rTxt);
@@ -638,31 +788,32 @@ export function createDashboardClusterTexture(maxAnisotropy: number): {
     }
   };
 
-  // Left: Tachometer (0..6 x1000 RPM) — animated by live 3D needle at local x = -0.095
+  // Left: Tachometer (0..6 x1000 RPM)
   drawDial(236, 260, 158, 'RPM', 'x1000', 12, 6, true, 10, undefined);
-  // Center: Large Speedometer (0..140 KM/H) — animated by live 3D needle at local x = +0.011
+  // Center: Large Speedometer (0..140 KM/H)
   drawDial(546, 256, 174, 'KM/H', 'MM 540', 14, 140, true, 99, undefined, '048219');
   // Right small upper & lower: Fuel & Coolant Temp
   drawDial(846, 166, 92, 'FUEL', 'E / F', 4, 1, false, 99, -Math.PI * 0.25);
   drawDial(846, 362, 92, 'TEMP', '°C', 4, 100, false, 4, -Math.PI * 0.52);
 
-  // Crisp telltale warning lamps along top strip
-  const telltales: [number, string, string][] = [
-    [438, '#22c55e', '4WD'],
-    [486, '#f59e0b', 'GLOW'],
-    [548, '#38bdf8', 'BEAM'],
-    [606, '#ef4444', 'PARK'],
+  // Telltale warning housing slots (4WD & BEAM always lit; PARK & REV & turn arrows have live 3D lamps over/beside them)
+  const telltales: [number, string, string, boolean][] = [
+    [418, '#22c55e', '4WD', true],
+    [470, '#38bdf8', 'BEAM', true],
+    [522, '#f59e0b', 'GLOW', false],
   ];
-  for (const [tx, col, lbl] of telltales) {
-    ctx.fillStyle = col;
-    ctx.fillRect(tx, 34, 34, 16);
-    eCtx.fillStyle = col;
-    eCtx.fillRect(tx, 34, 34, 16);
-    ctx.fillStyle = '#090b10';
+  for (const [tx, col, lbl, lit] of telltales) {
+    ctx.fillStyle = lit ? col : '#1e293b';
+    ctx.fillRect(tx, 30, 40, 16);
+    if (lit) {
+      eCtx.fillStyle = col;
+      eCtx.fillRect(tx, 30, 40, 16);
+    }
+    ctx.fillStyle = lit ? '#090b10' : '#64748b';
     ctx.font = 'bold 10px sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(lbl, tx + 17, 42);
+    ctx.fillText(lbl, tx + 20, 38);
   }
 
   const map = new THREE.CanvasTexture(c);
@@ -685,7 +836,6 @@ export function createHeadlampLensBump(maxAnisotropy: number): THREE.CanvasTextu
   ctx.fillStyle = '#808080';
   ctx.fillRect(0, 0, size, size);
 
-  // Vertical Fresnel prism flutes + central circular focusing rings (sealed-beam H4 glass)
   for (let x = 0; x < size; x++) {
     const wave = Math.sin((x / size) * Math.PI * 28);
     const v = Math.round(128 + wave * 64);
@@ -719,7 +869,6 @@ export function createGearPatternTexture(maxAnisotropy: number): THREE.CanvasTex
   ctx.strokeStyle = '#cbd5e1';
   ctx.lineWidth = 4;
   ctx.beginPath();
-  // H-pattern lines
   ctx.moveTo(32, 34);
   ctx.lineTo(32, 94);
   ctx.moveTo(64, 34);
@@ -824,6 +973,11 @@ export function createDeepDishRimGeometry(): {
   plate.rotateY(Math.PI / 2);
   plate.translate(0.055, 0, 0);
 
+  // Raised center hub flange collar around lug circle
+  const hubCollar = new THREE.CylinderGeometry(0.118, 0.126, 0.022, 24);
+  hubCollar.rotateZ(Math.PI / 2);
+  hubCollar.translate(0.072, 0, 0);
+
   // Outer deep-dish stepped rim barrel via LatheGeometry
   const halfW = JEEP_TIRE_WIDTH * 0.45;
   const barrelPts = [
@@ -859,9 +1013,9 @@ export function createDeepDishRimGeometry(): {
   valveStem.translate(0.086, 0.198, 0);
   trimParts.push(valveStem);
 
-  // Ventilated brake rotor disc + hat visible behind the 5 rim slots
+  // Ventilated slotted brake rotor disc + hat visible behind the 5 rim slots
   const discParts: THREE.BufferGeometry[] = [];
-  const rotor = new THREE.CylinderGeometry(0.165, 0.165, 0.02, 24);
+  const rotor = new THREE.CylinderGeometry(0.168, 0.168, 0.022, 24);
   rotor.rotateZ(Math.PI / 2);
   rotor.translate(-0.022, 0, 0);
   discParts.push(rotor);
@@ -871,15 +1025,32 @@ export function createDeepDishRimGeometry(): {
   rotorHat.translate(-0.005, 0, 0);
   discParts.push(rotorHat);
 
-  // Stationary caliper mounted to steering knuckle
-  const caliper = new THREE.BoxGeometry(0.056, 0.115, 0.072);
-  caliper.translate(-0.022, 0.115, -0.092);
+  const brakeDiscGeo = mergeSolidParts(discParts);
+  const posAttr = brakeDiscGeo.getAttribute('position');
+  const discUvs = new Float32Array(posAttr.count * 2);
+  for (let i = 0; i < posAttr.count; i++) {
+    discUvs[i * 2] = posAttr.getZ(i) / 0.34 + 0.5;
+    discUvs[i * 2 + 1] = posAttr.getY(i) / 0.34 + 0.5;
+  }
+  brakeDiscGeo.setAttribute('uv', new THREE.BufferAttribute(discUvs, 2));
+
+  // Dual-piston stationary brake caliper mounted to steering knuckle
+  const calParts: THREE.BufferGeometry[] = [];
+  const calMain = new THREE.BoxGeometry(0.056, 0.118, 0.072);
+  calMain.translate(-0.022, 0.116, -0.092);
+  calParts.push(calMain);
+  for (const dz of [-0.022, 0.022]) {
+    const piston = new THREE.CylinderGeometry(0.019, 0.019, 0.062, 10);
+    piston.rotateZ(Math.PI / 2);
+    piston.translate(-0.022, 0.116, -0.092 + dz);
+    calParts.push(piston);
+  }
 
   return {
-    dishGeo: mergeSolidParts([plate, barrel]),
+    dishGeo: mergeSolidParts([plate, hubCollar, barrel]),
     chromeTrimGeo: mergeSolidParts(trimParts),
-    brakeDiscGeo: mergeSolidParts(discParts),
-    caliperGeo: mergeSolidParts([caliper]),
+    brakeDiscGeo,
+    caliperGeo: mergeSolidParts(calParts),
   };
 }
 
@@ -1265,6 +1436,9 @@ export function createRearFenderFlareGeometry(): THREE.BufferGeometry {
 }
 
 export function createSeatProfileGeometry(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+
+  // Contoured central quilted cushion & backrest core
   const s = new THREE.Shape();
   s.moveTo(-0.22, 0.0);
   s.lineTo(0.18, 0.0);
@@ -1277,17 +1451,46 @@ export function createSeatProfileGeometry(): THREE.BufferGeometry {
   s.quadraticCurveTo(-0.24, 0.11, -0.24, 0.04);
   s.closePath();
 
-  const geo = new THREE.ExtrudeGeometry(s, {
-    depth: 0.43,
+  const centerCore = new THREE.ExtrudeGeometry(s, {
+    depth: 0.30,
     bevelEnabled: true,
-    bevelThickness: 0.024,
-    bevelSize: 0.022,
+    bevelThickness: 0.022,
+    bevelSize: 0.02,
     bevelSegments: 3,
     curveSegments: 12,
   });
-  geo.rotateY(-Math.PI / 2);
-  geo.translate(0.215, 0, 0);
-  return applyBoxPlanarUVs(geo, 1.8);
+  centerCore.rotateY(-Math.PI / 2);
+  centerCore.translate(0.15, 0, 0);
+  parts.push(centerCore);
+
+  // Left & right raised thigh + torso side bolsters for supportive 4x4 bucket silhouette
+  const bolsterSideShape = new THREE.Shape();
+  bolsterSideShape.moveTo(-0.22, 0.0);
+  bolsterSideShape.lineTo(0.20, 0.0);
+  bolsterSideShape.quadraticCurveTo(0.25, 0.02, 0.26, 0.10);
+  bolsterSideShape.lineTo(0.30, 0.52);
+  bolsterSideShape.quadraticCurveTo(0.29, 0.58, 0.22, 0.59);
+  bolsterSideShape.lineTo(0.15, 0.55);
+  bolsterSideShape.lineTo(0.10, 0.17);
+  bolsterSideShape.quadraticCurveTo(0.06, 0.14, -0.18, 0.15);
+  bolsterSideShape.quadraticCurveTo(-0.24, 0.13, -0.24, 0.05);
+  bolsterSideShape.closePath();
+
+  for (const sx of [-0.185, 0.185]) {
+    const sideWing = new THREE.ExtrudeGeometry(bolsterSideShape, {
+      depth: 0.065,
+      bevelEnabled: true,
+      bevelThickness: 0.018,
+      bevelSize: 0.016,
+      bevelSegments: 3,
+      curveSegments: 10,
+    });
+    sideWing.rotateY(-Math.PI / 2);
+    sideWing.translate(sx + 0.0325, 0.008, -0.008);
+    parts.push(sideWing);
+  }
+
+  return mergeTexturedParts(parts, 1.8);
 }
 
 export function createHeadrestGeometry(): THREE.BufferGeometry {
@@ -1523,11 +1726,50 @@ export function createSculptedDashboardGeometries(): {
     card.translate(side > 0 ? 0.646 : -0.63, 0, 0);
     vinylParts.push(card);
 
-    // Padded contoured armrest grip
+    // Padded contoured armrest grip + recessed lower map pocket + speaker grille rim
     const arm = new THREE.CapsuleGeometry(0.022, 0.28, 6, 10);
     arm.rotateX(Math.PI / 2);
-    arm.translate(side * 0.62, 0.62, 0.14);
+    arm.translate(side * 0.618, 0.62, 0.14);
     vinylParts.push(arm);
+
+    const mapPocket = new THREE.BoxGeometry(0.024, 0.11, 0.34);
+    mapPocket.translate(side * 0.622, 0.455, 0.06);
+    vinylParts.push(mapPocket);
+
+    const speakerRim = new THREE.TorusGeometry(0.056, 0.008, 8, 18);
+    speakerRim.rotateY(Math.PI / 2);
+    speakerRim.translate(side * 0.622, 0.47, -0.18);
+    vinylParts.push(speakerRim);
+  }
+
+  // Center console lower bridge housing & storage tray connecting dash to transmission tunnel
+  const consoleBridge = new THREE.BoxGeometry(0.23, 0.20, 0.14);
+  consoleBridge.rotateX(0.22);
+  consoleBridge.translate(0.01, 0.60, -0.22);
+  vinylParts.push(consoleBridge);
+
+  const consoleTray = new THREE.BoxGeometry(0.21, 0.045, 0.34);
+  consoleTray.translate(0.01, 0.475, 0.24);
+  vinylParts.push(consoleTray);
+
+  // Upper dash windshield defroster vent bezels
+  for (const dx of [-0.36, 0.35]) {
+    const defVent = new THREE.BoxGeometry(0.24, 0.012, 0.036);
+    defVent.translate(dx, 0.948, -0.28);
+    vinylParts.push(defVent);
+  }
+
+  // Padded overhead roll-bar foam sleeves along B-hoop & longitudinal side bars
+  const rollPadTop = new THREE.CylinderGeometry(0.036, 0.036, 1.06, 12);
+  rollPadTop.rotateZ(Math.PI / 2);
+  rollPadTop.translate(0, 1.51, 0.58);
+  vinylParts.push(rollPadTop);
+
+  for (const rx of [-0.57, 0.57]) {
+    const sidePad = new THREE.CylinderGeometry(0.031, 0.031, 0.86, 10);
+    sidePad.rotateX(Math.PI / 2);
+    sidePad.translate(rx * 1.04, 1.482, 0.12);
+    vinylParts.push(sidePad);
   }
 
   // Folded overhead padded sun visors (left & right)
@@ -1866,6 +2108,71 @@ export function createChassisAndMechanicalsGeometry(): {
     chromeParts.push(innerPull);
   }
 
+  // Inner curved wheel-well arch liners & tub shields (closes open gap behind tires)
+  const makeArchLiner = (innerR: number, outerR: number, widthX: number) => {
+    const s = new THREE.Shape();
+    s.absarc(0, 0, outerR, 0, Math.PI, false);
+    s.absarc(0, 0, innerR, Math.PI, 0, true);
+    s.closePath();
+    const g = new THREE.ExtrudeGeometry(s, {
+      depth: widthX,
+      bevelEnabled: false,
+      curveSegments: 16,
+    });
+    g.translate(0, 0, -widthX * 0.5);
+    g.rotateY(Math.PI / 2);
+    return g;
+  };
+
+  for (const side of [-1, 1]) {
+    // Front wheel well curved inner fender splash apron (clears max steering lock & bump travel)
+    const frontLiner = makeArchLiner(0.47, 0.49, 0.27);
+    frontLiner.translate(side * 0.615, 0.36, -1.19);
+    steelParts.push(frontLiner);
+
+    const frontInnerWall = new THREE.BoxGeometry(0.028, 0.42, 0.88);
+    frontInnerWall.translate(side * 0.475, 0.58, -1.19);
+    steelParts.push(frontInnerWall);
+
+    // Rear wheel well inner arch liner & tub wall
+    const rearLiner = makeArchLiner(0.46, 0.48, 0.26);
+    rearLiner.translate(side * 0.605, 0.34, 1.19);
+    steelParts.push(rearLiner);
+
+    const rearInnerWall = new THREE.BoxGeometry(0.028, 0.42, 0.86);
+    rearInnerWall.translate(side * 0.47, 0.55, 1.19);
+    steelParts.push(rearInnerWall);
+
+    // Lower protective stone-chip rocker sill trim strip along flank
+    const rockerTrim = new THREE.BoxGeometry(0.024, 0.055, 1.46);
+    rockerTrim.translate(side * 0.742, 0.30, 0.01);
+    steelParts.push(rockerTrim);
+
+    // Interior A-pillar passenger & driver entry assist grab handles
+    const grabCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(side * 0.64, 1.03, -0.29),
+      new THREE.Vector3(side * 0.60, 1.08, -0.26),
+      new THREE.Vector3(side * 0.60, 1.24, -0.28),
+      new THREE.Vector3(side * 0.64, 1.28, -0.32),
+    ]);
+    steelParts.push(new THREE.TubeGeometry(grabCurve, 12, 0.012, 8, false));
+
+    // Recessed door handle backing pockets + interior window regulator crank stem
+    const pocket = new THREE.BoxGeometry(0.016, 0.048, 0.125);
+    pocket.translate(side * 0.744, 0.64, 0.31);
+    steelParts.push(pocket);
+
+    const crankArm = new THREE.BoxGeometry(0.016, 0.016, 0.078);
+    crankArm.rotateX(0.45);
+    crankArm.translate(side * 0.625, 0.56, -0.05);
+    chromeParts.push(crankArm);
+
+    const crankKnob = new THREE.CylinderGeometry(0.009, 0.009, 0.024, 8);
+    crankKnob.rotateZ(Math.PI / 2);
+    crankKnob.translate(side * 0.608, 0.59, -0.02);
+    steelParts.push(crankKnob);
+  }
+
   // Tailgate exterior strap hinges + spare tire mounting carrier frame
   for (const ty of [0.46, 0.76]) {
     const tHinge = new THREE.BoxGeometry(0.075, 0.03, 0.022);
@@ -1891,4 +2198,56 @@ export function createChassisAndMechanicalsGeometry(): {
     shockBodyGeo: mergeSolidParts(shockParts),
     chromeHardwareGeo: mergeSolidParts(chromeParts),
   };
+}
+
+/**
+ * Sculpted leather-wrapped 3-spoke Jeep steering wheel with 10-and-2 thumb grips and brushed center spokes.
+ */
+export function createSteeringWheelGeometries(): {
+  rimLeatherGeo: THREE.BufferGeometry;
+  hornPadVinylGeo: THREE.BufferGeometry;
+  spokesBrushedGeo: THREE.BufferGeometry;
+} {
+  // 1. Stitched leather rim + ergonomic 10-and-2 thumb bolsters
+  const rim = new THREE.TorusGeometry(0.162, 0.0185, 18, 44);
+  const bolsterL = new THREE.CapsuleGeometry(0.0215, 0.042, 6, 12);
+  bolsterL.rotateZ(-0.55);
+  bolsterL.translate(-0.135, 0.088, 0.002);
+  const bolsterR = new THREE.CapsuleGeometry(0.0215, 0.042, 6, 12);
+  bolsterR.rotateZ(0.55);
+  bolsterR.translate(0.135, 0.088, 0.002);
+  const rimLeatherGeo = mergeTexturedParts([rim, bolsterL, bolsterR], 6.0);
+
+  // 2. Sculpted center horn pad & rear column boss shroud
+  const padShape = new THREE.Shape();
+  padShape.moveTo(-0.048, -0.036);
+  padShape.quadraticCurveTo(0, -0.05, 0.048, -0.036);
+  padShape.quadraticCurveTo(0.056, 0.01, 0.044, 0.042);
+  padShape.quadraticCurveTo(0, 0.052, -0.044, 0.042);
+  padShape.quadraticCurveTo(-0.056, 0.01, -0.048, -0.036);
+  const hornPad = new THREE.ExtrudeGeometry(padShape, {
+    depth: 0.026,
+    bevelEnabled: true,
+    bevelThickness: 0.006,
+    bevelSize: 0.006,
+    bevelSegments: 2,
+    curveSegments: 10,
+  });
+  hornPad.translate(0, 0, -0.004);
+  const hubRear = new THREE.CylinderGeometry(0.044, 0.046, 0.036, 22);
+  hubRear.rotateX(Math.PI / 2);
+  hubRear.translate(0, 0, -0.014);
+  const hornPadVinylGeo = mergeTexturedParts([hornPad, hubRear], 3.5);
+
+  // 3. Three brushed-aluminum contoured spokes (left, right, bottom)
+  const spokeParts: THREE.BufferGeometry[] = [];
+  for (const ang of [Math.PI, 1.72, -1.72]) {
+    const s = new THREE.BoxGeometry(0.027, 0.138, 0.01);
+    s.rotateZ(-ang);
+    s.translate(Math.sin(ang) * 0.086, Math.cos(ang) * 0.086, -0.002);
+    spokeParts.push(s);
+  }
+  const spokesBrushedGeo = mergeSolidParts(spokeParts);
+
+  return { rimLeatherGeo, hornPadVinylGeo, spokesBrushedGeo };
 }

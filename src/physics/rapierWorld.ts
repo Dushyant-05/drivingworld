@@ -1,7 +1,7 @@
 import RAPIER from '@dimforge/rapier3d-compat';
 import {
-  buildRoadMeshData,
-  buildRoadVergeGeometry,
+  getRoadPhysicsBuffers,
+  getRoadVergePhysicsBuffers,
   getWorldPropsData,
 } from '@/src/world/worldData';
 import { createDirtTrailQueryResult, getDirtTrailNetwork } from '@/src/world/dirtTrails';
@@ -35,6 +35,7 @@ export interface PhysicsEnvironment {
   softObstacleHandles: Set<number>;
   groundHandles: Set<number>;
   syncTerrainChunks: (x: number, z: number, immediate?: boolean) => void;
+  syncBackgroundColliders: (batchSize?: number) => boolean;
   dispose: () => void;
 }
 
@@ -61,14 +62,17 @@ function rotateLocalXZ(
 
 export async function createPhysicsWorld(
   terrainSegs = 72,
+  onStageChange?: (stage: string) => void,
 ): Promise<PhysicsEnvironment> {
+  onStageChange?.('INITIALIZING PHYSICS ENGINE…');
   const rapier = await ensureRapierInitialized();
   const world = new rapier.World({ x: 0.0, y: -9.81, z: 0.0 });
-  world.timestep = 1 / 60;
+  world.timestep = 1 / 120;
   world.numSolverIterations = 8;
 
+  onStageChange?.('BUILDING ROADS & TERRAIN…');
   // Road surface TriMesh (2-lane, 4-lane NH, town, rural, junction aprons, forecourts & town streets)
-  const roadData = buildRoadMeshData();
+  const roadData = getRoadPhysicsBuffers();
   const roadDesc = rapier.ColliderDesc.trimesh(
     roadData.physicsVertices,
     roadData.physicsIndices,
@@ -78,16 +82,11 @@ export async function createPhysicsWorld(
   const roadCollider = world.createCollider(roadDesc);
 
   // Gravel road verge TriMesh matching MountainRoad vergeGeo 1:1
-  const vergeGeo = buildRoadVergeGeometry();
-  const vergePosAttr = vergeGeo.getAttribute('position');
-  const vergeIdxAttr = vergeGeo.getIndex();
-  const vergeVerts = new Float32Array(vergePosAttr.array as Float32Array);
-  const vergeIndices = vergeIdxAttr
-    ? new Uint32Array(vergeIdxAttr.array as Uint16Array | Uint32Array)
-    : new Uint32Array(0);
-  vergeGeo.dispose();
-
-  const vergeDesc = rapier.ColliderDesc.trimesh(vergeVerts, vergeIndices)
+  const vergeData = getRoadVergePhysicsBuffers();
+  const vergeDesc = rapier.ColliderDesc.trimesh(
+    vergeData.vertices,
+    vergeData.indices,
+  )
     .setFriction(0.80)
     .setRestitution(0.0);
   const vergeCollider = world.createCollider(vergeDesc);
@@ -199,6 +198,8 @@ export async function createPhysicsWorld(
   const initSpawn = roadSpline.getSpawnTransform(0);
   syncTerrainChunks(initSpawn.position[0], initSpawn.position[2], true);
 
+  onStageChange?.('PREPARING STARTING AREA…');
+
   // Guardrail barrier walls (smooth deflection, zero restitution bounce)
   const railData = buildGuardrailColliderData();
   const railDesc = rapier.ColliderDesc.trimesh(railData.vertices, railData.indices)
@@ -242,11 +243,45 @@ export async function createPhysicsWorld(
     groundHandles.add(sbCol.handle);
   }
 
-  // Static World Obstacle Colliders (trees, buildings, hero landmarks, poles, boulders, soft signs)
+  // Static World Obstacle Colliders: Priority 1 (<=700m from spawn) built now; outer colliders streamed in background
+  const spawnX = initSpawn.position[0];
+  const spawnZ = initSpawn.position[2];
+  const PRIORITY_RADIUS_SQ = 700 * 700;
+  const isNearSpawn = (x: number, z: number) => {
+    const dx = x - spawnX;
+    const dz = z - spawnZ;
+    return dx * dx + dz * dz <= PRIORITY_RADIUS_SQ;
+  };
+
+  type DeferredColliderJob =
+    | {
+        kind: 'cyl';
+        x: number;
+        yBase: number;
+        z: number;
+        halfH: number;
+        radius: number;
+        friction: number;
+        isSoftSensor: boolean;
+      }
+    | {
+        kind: 'box';
+        x: number;
+        yCenter: number;
+        z: number;
+        hx: number;
+        hy: number;
+        hz: number;
+        yaw: number;
+        friction: number;
+      };
+
+  const deferredJobs: DeferredColliderJob[] = [];
+
   const worldProps = getWorldPropsData();
   const softObstacleHandles = new Set<number>();
 
-  const addCylinderCollider = (
+  const addCylinderColliderNow = (
     x: number,
     yBase: number,
     z: number,
@@ -270,7 +305,7 @@ export async function createPhysicsWorld(
     }
   };
 
-  const addBoxCollider = (
+  const addBoxColliderNow = (
     x: number,
     yCenter: number,
     z: number,
@@ -288,6 +323,39 @@ export async function createPhysicsWorld(
       .setRestitution(0.0)
       .setRestitutionCombineRule(rapier.CoefficientCombineRule.Min);
     world.createCollider(desc);
+  };
+
+  const addCylinderCollider = (
+    x: number,
+    yBase: number,
+    z: number,
+    halfH: number,
+    radius: number,
+    friction = 0.25,
+    isSoftSensor = false,
+  ) => {
+    if (isNearSpawn(x, z)) {
+      addCylinderColliderNow(x, yBase, z, halfH, radius, friction, isSoftSensor);
+    } else {
+      deferredJobs.push({ kind: 'cyl', x, yBase, z, halfH, radius, friction, isSoftSensor });
+    }
+  };
+
+  const addBoxCollider = (
+    x: number,
+    yCenter: number,
+    z: number,
+    hx: number,
+    hy: number,
+    hz: number,
+    yaw: number,
+    friction = 0.25,
+  ) => {
+    if (isNearSpawn(x, z)) {
+      addBoxColliderNow(x, yCenter, z, hx, hy, hz, yaw, friction);
+    } else {
+      deferredJobs.push({ kind: 'box', x, yCenter, z, hx, hy, hz, yaw, friction });
+    }
   };
 
   // 1. Tree trunks & bamboo clumps near paved roads, dirt trails & accessible off-road foothills
@@ -516,18 +584,58 @@ export async function createPhysicsWorld(
     }
   }
 
+  // Hero landmarks, bridge piers, and perimeter walls should always be built synchronously cleanly
+  const addSyncBox = addBoxColliderNow;
+  void addSyncBox;
+
   // 7. Outer Valley Basin Perimeter Containment Walls (prevents falling off 3.2km terrain edge)
   const edgeInset = 24;
   const halfWorld = WORLD_BOUNDS.size * 0.5;
   const centerX = (WORLD_BOUNDS.minX + WORLD_BOUNDS.maxX) * 0.5;
   const centerZ = (WORLD_BOUNDS.minZ + WORLD_BOUNDS.maxZ) * 0.5;
-  addBoxCollider(WORLD_BOUNDS.minX + edgeInset, 80, centerZ, 2, 160, halfWorld, 0, 0.12);
-  addBoxCollider(WORLD_BOUNDS.maxX - edgeInset, 80, centerZ, 2, 160, halfWorld, 0, 0.12);
-  addBoxCollider(centerX, 80, WORLD_BOUNDS.minZ + edgeInset, halfWorld, 160, 2, 0, 0.12);
-  addBoxCollider(centerX, 80, WORLD_BOUNDS.maxZ - edgeInset, halfWorld, 160, 2, 0, 0.12);
+  addBoxColliderNow(WORLD_BOUNDS.minX + edgeInset, 80, centerZ, 2, 160, halfWorld, 0, 0.12);
+  addBoxColliderNow(WORLD_BOUNDS.maxX - edgeInset, 80, centerZ, 2, 160, halfWorld, 0, 0.12);
+  addBoxColliderNow(centerX, 80, WORLD_BOUNDS.minZ + edgeInset, halfWorld, 160, 2, 0, 0.12);
+  addBoxColliderNow(centerX, 80, WORLD_BOUNDS.maxZ - edgeInset, halfWorld, 160, 2, 0, 0.12);
 
   // Populate Rapier query pipeline immediately so frame-0 wheel raycasts never miss
   world.step();
+
+  let deferredCursor = 0;
+  let disposed = false;
+
+  const syncBackgroundColliders = (batchSize = 120): boolean => {
+    if (disposed || deferredCursor >= deferredJobs.length) {
+      return true;
+    }
+    const end = Math.min(deferredJobs.length, deferredCursor + batchSize);
+    for (; deferredCursor < end; deferredCursor++) {
+      const job = deferredJobs[deferredCursor];
+      if (job.kind === 'cyl') {
+        addCylinderColliderNow(
+          job.x,
+          job.yBase,
+          job.z,
+          job.halfH,
+          job.radius,
+          job.friction,
+          job.isSoftSensor,
+        );
+      } else {
+        addBoxColliderNow(
+          job.x,
+          job.yCenter,
+          job.z,
+          job.hx,
+          job.hy,
+          job.hz,
+          job.yaw,
+          job.friction,
+        );
+      }
+    }
+    return deferredCursor >= deferredJobs.length;
+  };
 
   return {
     rapier,
@@ -539,15 +647,10 @@ export async function createPhysicsWorld(
     softObstacleHandles,
     groundHandles,
     syncTerrainChunks,
+    syncBackgroundColliders,
     dispose: () => {
+      disposed = true;
       chunkColliders.clear();
-      roadData.geometry2Lane.dispose();
-      roadData.geometry4Lane.dispose();
-      roadData.geometryTown.dispose();
-      roadData.geometryRural.dispose();
-      roadData.junctionApronGeo.dispose();
-      roadData.bridgeDeckGeo.dispose();
-      roadData.bridgeCurbGeo.dispose();
       world.free();
     },
   };

@@ -1,14 +1,13 @@
 'use client';
 
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { useFrame } from '@react-three/fiber';
 import {
-  createConcreteNormalTexture,
-  createConcreteTexture,
-  createContactShadowTexture,
+  acquireConcreteNormalTexture,
+  acquireConcreteTexture,
+  acquireStoneMasonryTexture,
   createFenceWoodTexture,
-  createStoneMasonryTexture,
 } from '@/src/systems/proceduralTextures';
 import type { GraphicsQuality, VehicleTelemetry } from '@/src/types/game';
 import {
@@ -20,7 +19,7 @@ import {
 } from '@/src/world/worldData';
 
 import {
-  createSharedVehicleResources,
+  acquireSharedVehicleResources,
   DetailedVehicleMesh,
 } from './vehicleModels';
 
@@ -600,9 +599,6 @@ export default function LivingWorldDetails({
   const sectorSize = isMobile ? 480 : 800;
   const worldProps = useMemo(() => getWorldPropsData(), []);
 
-  // Sector refs for culled parked vehicles, roadside props & wildlife
-  const sectorGroupRefs = useRef<Map<string, THREE.Group>>(new Map());
-  const lastSectorRef = useRef<{ px: number; pz: number } | null>(null);
   const birdUpdateTimerRef = useRef(0);
 
   const boatGroupRefs = useRef<(THREE.Group | null)[]>([]);
@@ -899,6 +895,20 @@ export default function LivingWorldDetails({
     return Array.from(map.values());
   }, [worldProps, sectorSize]);
 
+  const [activeSector, setActiveSector] = useState<[number, number]>(() => [
+    Math.floor(-2.6 / sectorSize),
+    0,
+  ]);
+  const activeSectorRef = useRef<[number, number]>(activeSector);
+
+  const visibleSectorBuckets = useMemo(
+    () =>
+      sectorBuckets.filter(
+        (b) => Math.abs(b.gx - activeSector[0]) <= 1 && Math.abs(b.gz - activeSector[1]) <= 1,
+      ),
+    [sectorBuckets, activeSector],
+  );
+
   // Shared Geometries & Materials
   const resources = useMemo(() => {
     const birdGeo = buildSkyBirdGeometry();
@@ -946,12 +956,13 @@ export default function LivingWorldDetails({
     lotusBloomGeo.translate(0, 0.11, 0);
     const lotusBloomMat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.5 });
 
-    const shadowTex = createContactShadowTexture();
-    const vehicleShared = createSharedVehicleResources(shadowTex, isMobile);
-    const stoneMasonry = createStoneMasonryTexture(isMobile ? 4 : 8);
+    const vehicleShared = acquireSharedVehicleResources(isMobile);
+    const stoneMasonry = acquireStoneMasonryTexture(isMobile ? 4 : 8);
     const fenceWoodTex = createFenceWoodTexture(isMobile ? 4 : 8);
-    const concreteTex = createConcreteTexture(isMobile ? 4 : 8);
-    const concreteNormal = createConcreteNormalTexture(isMobile ? 4 : 8);
+    const concreteHandle = acquireConcreteTexture(isMobile ? 4 : 8);
+    const concreteNormalHandle = acquireConcreteNormalTexture(isMobile ? 4 : 8);
+    const concreteTex = concreteHandle.texture;
+    const concreteNormal = concreteNormalHandle.texture;
 
     const unitBoxGeo = new THREE.BoxGeometry(1, 1, 1);
     const pierCapGeo = new THREE.CylinderGeometry(0.18, 0.72, 0.16, 4);
@@ -1087,13 +1098,11 @@ export default function LivingWorldDetails({
         lotusBloomGeo.dispose();
         lotusBloomMat.dispose();
         vehicleShared.dispose();
-        shadowTex.dispose();
-        stoneMasonry.map.dispose();
-        stoneMasonry.normalMap.dispose();
+        stoneMasonry.release();
         fenceWoodTex.map.dispose();
         fenceWoodTex.normalMap.dispose();
-        concreteTex.dispose();
-        concreteNormal.dispose();
+        concreteHandle.release();
+        concreteNormalHandle.release();
         unitBoxGeo.dispose();
         pierCapGeo.dispose();
         picketGeo.dispose();
@@ -1486,19 +1495,13 @@ export default function LivingWorldDetails({
     const px = tel ? tel.position[0] : 0;
     const pz = tel ? tel.position[2] : 0;
 
-    // 1. Sector culling for roadside props, parked vehicles & wildlife
+    // 1. Sector windowing for roadside props, parked vehicles & wildlife
     const sx = Math.floor(px / sectorSize);
     const sz = Math.floor(pz / sectorSize);
-    const prevS = lastSectorRef.current;
-    if (!prevS || prevS.px !== sx || prevS.pz !== sz) {
-      lastSectorRef.current = { px: sx, pz: sz };
-      for (let i = 0; i < sectorBuckets.length; i++) {
-        const b = sectorBuckets[i];
-        const grp = sectorGroupRefs.current.get(b.key);
-        if (grp) {
-          grp.visible = Math.abs(b.gx - sx) <= 1 && Math.abs(b.gz - sz) <= 1;
-        }
-      }
+    const prevS = activeSectorRef.current;
+    if (prevS[0] !== sx || prevS[1] !== sz) {
+      activeSectorRef.current = [sx, sz];
+      setActiveSector([sx, sz]);
     }
 
     // 2. Sky bird flocks circling gently overhead (throttled on mobile to ~25Hz)
@@ -1728,15 +1731,9 @@ export default function LivingWorldDetails({
         />
       )}
 
-      {/* 5. Sector-Culled Roadside Props, Parked Vehicles & Waterfront/Distant Wildlife */}
-      {sectorBuckets.map((bucket) => (
-        <group
-          key={`living-sector-${bucket.key}`}
-          ref={(el) => {
-            if (el) sectorGroupRefs.current.set(bucket.key, el);
-            else sectorGroupRefs.current.delete(bucket.key);
-          }}
-        >
+      {/* 5. Sector-Windowed Roadside Props, Parked Vehicles & Waterfront/Distant Wildlife */}
+      {visibleSectorBuckets.map((bucket) => (
+        <group key={`living-sector-${bucket.key}`}>
           {bucket.props.map(({ item, idx }) => (
             <RoadsidePropModel key={`rp-${idx}`} p={item} getStdMat={resources.getStdMat} />
           ))}

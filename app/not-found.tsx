@@ -13,7 +13,7 @@ export default function NotFound() {
         href="/"
         className="mt-6 px-5 py-2.5 rounded-lg bg-amber-500 text-slate-950 font-semibold text-sm hover:bg-amber-400 transition-colors"
       >
-        Return to OPENROAD
+        Return to DRIVINGWORLD
       </Link>
     </main>
   );
