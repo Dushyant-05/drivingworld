@@ -1,5 +1,4 @@
 import App from '@/src/App';
-import HomepageContent from '@/src/components/SEO/HomepageContent';
 
 const videoGameJsonLd = {
   '@context': 'https://schema.org',
@@ -24,7 +23,6 @@ export default function HomePage() {
         }}
       />
       <App />
-      <HomepageContent />
     </main>
   );
 }
