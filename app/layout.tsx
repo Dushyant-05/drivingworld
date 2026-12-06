@@ -11,7 +11,7 @@ export const metadata: Metadata = {
   description:
     'Explore a free 3D open-world driving simulator. Drive through scenic roads, forests, villages and highways directly in your browser.',
   alternates: {
-    canonical: '/',
+    canonical: 'https://drivingworld.xyz/',
   },
   openGraph: {
     type: 'website',
@@ -19,7 +19,7 @@ export const metadata: Metadata = {
     title: 'DrivingWorld – Free Open World Driving Simulator',
     description:
       'Explore a free 3D open-world driving simulator. Drive through scenic roads, forests, villages and highways directly in your browser.',
-    url: 'https://drivingworld.xyz',
+    url: 'https://drivingworld.xyz/',
     images: [
       {
         url: '/icon-512.png',
