@@ -72,21 +72,9 @@ export default function AboutModal({ isTouchDevice, onClose }: AboutModalProps) 
 
           <span className="h-5 w-px bg-white/12 hidden sm:block" aria-hidden="true" />
 
-          <div className="flex items-center gap-3 min-w-0">
-            <div className="relative w-8 h-8 rounded-xl bg-slate-900 border border-amber-400/35 p-1 shrink-0 overflow-hidden">
-              <Image
-                src="/assets/aistudio/Minimal_Racing_Steering_Wheel_Icon__1__8f3e4268.png"
-                alt="DrivingWorld Logo"
-                fill
-                sizes="32px"
-                className="object-contain"
-                referrerPolicy="no-referrer"
-              />
-            </div>
-            <span className="font-[family-name:var(--font-display)] text-xl sm:text-2xl font-semibold tracking-wider text-white uppercase truncate">
-              About
-            </span>
-          </div>
+          <span className="font-[family-name:var(--font-display)] text-xl sm:text-2xl font-semibold tracking-wider text-white uppercase truncate">
+            About
+          </span>
         </div>
 
         {!isTouchDevice && (
