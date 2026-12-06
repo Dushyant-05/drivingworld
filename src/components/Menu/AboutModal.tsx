@@ -1,6 +1,7 @@
 'use client';
 
 import { motion } from 'motion/react';
+import Image from 'next/image';
 import { ArrowLeft } from 'lucide-react';
 
 interface AboutModalProps {
@@ -71,9 +72,21 @@ export default function AboutModal({ isTouchDevice, onClose }: AboutModalProps) 
 
           <span className="h-5 w-px bg-white/12 hidden sm:block" aria-hidden="true" />
 
-          <span className="font-[family-name:var(--font-display)] text-xl sm:text-2xl font-semibold tracking-wider text-white uppercase">
-            About
-          </span>
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="relative w-8 h-8 rounded-xl bg-slate-900 border border-amber-400/35 p-1 shrink-0 overflow-hidden">
+              <Image
+                src="/assets/aistudio/Minimal_Racing_Steering_Wheel_Icon__1__8f3e4268.png"
+                alt="DrivingWorld Logo"
+                fill
+                sizes="32px"
+                className="object-contain"
+                referrerPolicy="no-referrer"
+              />
+            </div>
+            <span className="font-[family-name:var(--font-display)] text-xl sm:text-2xl font-semibold tracking-wider text-white uppercase truncate">
+              About
+            </span>
+          </div>
         </div>
 
         {!isTouchDevice && (
@@ -90,9 +103,21 @@ export default function AboutModal({ isTouchDevice, onClose }: AboutModalProps) 
             {/* Left Column: Title, Description & Version Information */}
             <div className="lg:col-span-6 space-y-8">
               <div>
-                <p className="text-xs font-medium tracking-[0.24em] text-amber-400 uppercase">
-                  Open-World Highway Simulator
-                </p>
+                <div className="flex items-center gap-3 mb-3">
+                  <div className="relative w-12 h-12 rounded-2xl bg-slate-900 border border-amber-400/35 p-1.5 shadow-[0_0_24px_rgba(245,158,11,0.2)] shrink-0 overflow-hidden">
+                    <Image
+                      src="/assets/aistudio/Minimal_Racing_Steering_Wheel_Icon__1__8f3e4268.png"
+                      alt="DrivingWorld Logo"
+                      fill
+                      sizes="48px"
+                      className="object-contain"
+                      referrerPolicy="no-referrer"
+                    />
+                  </div>
+                  <p className="text-xs font-medium tracking-[0.24em] text-amber-400 uppercase">
+                    Open-World Highway Simulator
+                  </p>
+                </div>
                 <h1
                   id="about-heading"
                   className="mt-3 font-[family-name:var(--font-display)] text-4xl sm:text-5xl lg:text-6xl font-bold tracking-tight text-white leading-none"
