@@ -3,8 +3,8 @@ export async function GET() {
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
   <url>
     <loc>https://drivingworld.xyz/</loc>
-    <lastmod>2026-12-06T00:00:00.000Z</lastmod>
-    <changefreq>weekly</changefreq>
+    <lastmod>2026-12-06T00:00:00+00:00</lastmod>
+    <changefreq>daily</changefreq>
     <priority>1.0</priority>
   </url>
 </urlset>`;
@@ -13,7 +13,8 @@ export async function GET() {
     status: 200,
     headers: {
       'Content-Type': 'application/xml; charset=utf-8',
-      'Cache-Control': 'public, max-age=3600, s-maxage=86400',
+      'Cache-Control': 'public, max-age=0, s-maxage=86400, stale-while-revalidate',
+      'X-Robots-Tag': 'noindex',
     },
   });
 }
