@@ -288,7 +288,15 @@ export default function App() {
   });
 
   return (
-    <main className="fixed inset-0 w-full h-full overflow-hidden bg-[#090C12] select-none touch-none">
+    <section
+      id="simulator-viewport"
+      aria-label="DrivingWorld 3D Simulator"
+      className={
+        gameMode === 'playing'
+          ? 'fixed inset-0 z-40 w-full h-full overflow-hidden bg-[#090C12] select-none touch-none'
+          : 'relative w-full h-screen min-h-dvh overflow-hidden bg-[#090C12] select-none touch-none'
+      }
+    >
       <GameCanvas
         gameMode={gameMode}
         cameraMode={cameraMode}
@@ -381,6 +389,6 @@ export default function App() {
           onClose={() => setActiveModal('none')}
         />
       )}
-    </main>
+    </section>
   );
 }

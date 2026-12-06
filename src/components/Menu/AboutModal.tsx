@@ -106,12 +106,12 @@ export default function AboutModal({ isTouchDevice, onClose }: AboutModalProps) 
                     Open-World Highway Simulator
                   </p>
                 </div>
-                <h1
+                <h2
                   id="about-heading"
                   className="mt-3 font-[family-name:var(--font-display)] text-4xl sm:text-5xl lg:text-6xl font-bold tracking-tight text-white leading-none"
                 >
                   DrivingWorld
-                </h1>
+                </h2>
                 <p className="mt-5 text-sm sm:text-base leading-relaxed text-slate-300 max-w-xl">
                   DrivingWorld is a real-time 3D driving simulator set across an
                   interconnected Assam and Northeast India highway network. Navigate

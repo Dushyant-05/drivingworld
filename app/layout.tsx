@@ -10,7 +10,7 @@ export const metadata: Metadata = {
     template: '%s | DrivingWorld',
   },
   description:
-    'Explore a free 3D open-world driving simulator. Drive through scenic roads, forests, villages and highways directly in your browser.',
+    'Explore a vast open world in DrivingWorld, a free 3D browser driving simulator featuring scenic mountain roads, highways, villages, forests, countryside and realistic vehicle physics. Play online without downloading.',
   alternates: {
     canonical: 'https://drivingworld.xyz/',
   },
@@ -19,7 +19,7 @@ export const metadata: Metadata = {
     siteName: 'DrivingWorld',
     title: 'DrivingWorld – Free Open World Driving Simulator',
     description:
-      'Explore a free 3D open-world driving simulator. Drive through scenic roads, forests, villages and highways directly in your browser.',
+      'Explore a vast open world in DrivingWorld, a free 3D browser driving simulator featuring scenic mountain roads, highways, villages, forests, countryside and realistic vehicle physics. Play online without downloading.',
     url: 'https://drivingworld.xyz/',
     images: [
       {
@@ -34,7 +34,7 @@ export const metadata: Metadata = {
     card: 'summary_large_image',
     title: 'DrivingWorld – Free Open World Driving Simulator',
     description:
-      'Explore a free 3D open-world driving simulator. Drive through scenic roads, forests, villages and highways directly in your browser.',
+      'Explore a vast open world in DrivingWorld, a free 3D browser driving simulator featuring scenic mountain roads, highways, villages, forests, countryside and realistic vehicle physics. Play online without downloading.',
     images: ['/icon-512.png'],
   },
   icons: {
@@ -69,7 +69,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
   return (
     <html lang="en">
       <body
-        className="bg-[#090C12] text-slate-100 antialiased selection:bg-amber-500/30 selection:text-amber-200 overflow-hidden"
+        className="bg-[#090C12] text-slate-100 antialiased selection:bg-amber-500/30 selection:text-amber-200 overflow-x-hidden min-h-screen"
         suppressHydrationWarning
       >
         {children}

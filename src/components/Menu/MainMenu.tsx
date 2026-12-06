@@ -1,7 +1,6 @@
 'use client';
 
 import { useEffect, useRef } from 'react';
-import Image from 'next/image';
 import gsap from 'gsap';
 import { Play, Settings, Info } from 'lucide-react';
 
@@ -46,7 +45,7 @@ export default function MainMenu({
   return (
     <div
       ref={containerRef}
-      className="fixed inset-0 z-30 flex items-center pointer-events-none"
+      className="absolute inset-0 z-30 flex items-center pointer-events-none"
     >
       {/* Measured contrast scrim on the left leaving the 3D off-road Jeep crystal-clear on the right */}
       <div className="absolute inset-0 bg-gradient-to-r from-[#090C12]/90 via-[#090C12]/52 to-transparent" />
@@ -58,9 +57,13 @@ export default function MainMenu({
         }}
       >
         <div className="menu-reveal">
-          <h1 className="font-[family-name:var(--font-display)] text-3xl sm:text-5xl lg:text-6xl font-bold tracking-tight text-white leading-[0.95]">
+          <div
+            role="heading"
+            aria-level={2}
+            className="font-[family-name:var(--font-display)] text-3xl sm:text-5xl lg:text-6xl font-bold tracking-tight text-white leading-[0.95]"
+          >
             DRIVINGWORLD
-          </h1>
+          </div>
         </div>
 
         {/* Primary Menu Actions */}

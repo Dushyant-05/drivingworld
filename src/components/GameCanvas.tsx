@@ -449,7 +449,7 @@ const GameCanvas = memo(function GameCanvas({
   const dpr: [number, number] = [Math.min(1, effectiveMaxDpr), effectiveMaxDpr];
 
   return (
-    <div className="fixed inset-0 w-full h-full bg-[#090C12]">
+    <div className="absolute inset-0 w-full h-full bg-[#090C12]">
       {contextLost && (
         <div className="absolute inset-0 z-50 flex flex-col items-center justify-center bg-[#090C12] text-slate-200">
           <p className="text-lg font-medium">WebGL rendering context paused</p>
