@@ -393,6 +393,7 @@ export default function App() {
             physicsReady={physicsReady}
             loadingStage={loadingStage}
             isTouchDevice={isTouchDevice}
+            isPortrait={isPortrait}
             onStartDriving={handleStartDriving}
             onOpenSettings={handleOpenSettings}
             onOpenAbout={handleOpenAbout}
