@@ -8,10 +8,12 @@ import type { PhysicsEnvironment } from '@/src/physics/rapierWorld';
 import type { VehicleTelemetry } from '@/src/types/game';
 import {
   IndianTrafficManager,
+  TRAFFIC_UNIT_COUNT,
   type TrafficPlayerInput,
   type TrafficUnitSpec,
   type TrafficVehicleKind,
 } from '@/src/world/trafficSystem';
+import { roadSpline } from '@/src/world/roadSpline';
 import {
   acquireSharedVehicleResources,
   DetailedVehicleMesh,
@@ -29,6 +31,7 @@ interface RapierTrafficHandle {
   body: RAPIER.RigidBody;
   collider: RAPIER.Collider;
   enabled: boolean;
+  isDynamic: boolean;
 }
 
 const WHEEL_SPIN_FACTOR: Record<TrafficVehicleKind, number> = {
@@ -119,7 +122,7 @@ export default function IndianTraffic({
   isMobile = false,
 }: IndianTrafficProps) {
   const [trafficManager] = useState(() => new IndianTrafficManager());
-  const unitCount = trafficManager.units.length;
+  const unitCount = TRAFFIC_UNIT_COUNT;
 
   const groupRefs = useRef<(THREE.Group | null)[]>([]);
   const bodyRefs = useRef<(THREE.Group | null)[]>([]);
@@ -198,7 +201,7 @@ export default function IndianTraffic({
         .setRestitution(0.0)
         .setRestitutionCombineRule(rapier.CoefficientCombineRule.Min);
       const collider = world.createCollider(colDesc, body);
-      createdHandles.push({ body, collider, enabled: true });
+      createdHandles.push({ body, collider, enabled: true, isDynamic: false });
     }
 
     rapierHandlesRef.current = createdHandles;
@@ -222,10 +225,12 @@ export default function IndianTraffic({
       _playerInput.position = tel.position;
       _playerInput.velocity = tel.velocity;
       _playerInput.quaternion = tel.quaternion;
+      _playerInput.speedKmh = tel.speedKmh;
     } else {
       _playerInput.position = _fallbackPos;
       _playerInput.velocity = undefined;
       _playerInput.quaternion = undefined;
+      _playerInput.speedKmh = undefined;
     }
 
     trafficManager.step(rawDelta, _playerInput);
@@ -234,6 +239,7 @@ export default function IndianTraffic({
     const pz = _playerInput.position[2];
     const units = trafficManager.units;
     const handles = rapierHandlesRef.current;
+    const env = physicsEnvRef.current;
 
     const visRadiusSq = isMobile ? 300 * 300 : 420 * 420;
     const shadowRadiusSq = isMobile ? 75 * 75 : 120 * 120;
@@ -244,6 +250,69 @@ export default function IndianTraffic({
 
     for (let i = 0; i < units.length; i++) {
       const u = units[i];
+      const handle = handles[i];
+
+      // Dynamic Rapier rigid body physics for collision impacts
+      if (handle && env) {
+        if (u.impactState.active && u.impactState.mode === 'dynamic') {
+          if (!handle.isDynamic) {
+            handle.body.setBodyType(env.rapier.RigidBodyType.Dynamic, true);
+            handle.body.setLinvel(
+              {
+                x: u.impactState.impactVel.x,
+                y: u.impactState.impactVel.y,
+                z: u.impactState.impactVel.z,
+              },
+              true,
+            );
+            handle.body.setAngvel(
+              {
+                x: 0,
+                y: u.impactState.angularVel.y,
+                z: 0,
+              },
+              true,
+            );
+            handle.body.setLinearDamping(4.5);
+            handle.body.setAngularDamping(7.0);
+            handle.isDynamic = true;
+          }
+
+          // Read translation & rotation directly from dynamic Rapier body
+          const tr = handle.body.translation();
+          const rot = handle.body.rotation();
+          const hy = u.spec.halfExtents[1] + 0.24;
+          const lv = handle.body.linvel();
+          const speed = Math.hypot(lv.x, lv.z);
+
+          const shouldRecover = trafficManager.syncDynamicPose(
+            i,
+            tr.x,
+            tr.y - hy,
+            tr.z,
+            rot.x,
+            rot.y,
+            rot.z,
+            rot.w,
+            speed,
+            rawDelta,
+          );
+
+          if (shouldRecover) {
+            handle.body.setBodyType(env.rapier.RigidBodyType.KinematicPositionBased, true);
+            handle.body.setLinvel({ x: 0, y: 0, z: 0 }, true);
+            handle.body.setAngvel({ x: 0, y: 0, z: 0 }, true);
+            handle.isDynamic = false;
+          }
+        } else if (handle.isDynamic) {
+          // Reset back to kinematic if dynamic state ended
+          handle.body.setBodyType(env.rapier.RigidBodyType.KinematicPositionBased, true);
+          handle.body.setLinvel({ x: 0, y: 0, z: 0 }, true);
+          handle.body.setAngvel({ x: 0, y: 0, z: 0 }, true);
+          handle.isDynamic = false;
+        }
+      }
+
       const dx = u.position.x - px;
       const dz = u.position.z - pz;
       const distSq = dx * dx + dz * dz;
@@ -279,7 +348,7 @@ export default function IndianTraffic({
         const bodyGrp = bodyRefs.current[i];
         if (bodyGrp) {
           bodyGrp.rotation.x = u.visualPitch;
-          bodyGrp.rotation.z = u.visualRoll;
+          bodyGrp.rotation.z = u.visualRoll + u.roadRoll;
         }
 
         if (distSq < wheelAnimSq) {
@@ -306,8 +375,7 @@ export default function IndianTraffic({
         }
       }
 
-      const handle = handles[i];
-      if (handle) {
+      if (handle && !handle.isDynamic) {
         const shouldEnable = distSq < physicsRadiusSq;
 
         if (shouldEnable) {

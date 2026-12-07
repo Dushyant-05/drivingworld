@@ -2745,7 +2745,7 @@ export default function FoliageInstanced({
       ) {
         lastSyncPosRef.current = { x: px, z: pz, quality: graphicsQuality, isMobile };
         syncDistanceLOD(px, pz, graphicsQuality, isMobile);
-      } else if (Math.hypot(px - prev.x, pz - prev.z) >= UPDATE_STEP_METERS) {
+      } else if (Math.hypot(px - prev.x, pz - prev.z) >= 192) {
         lastSyncPosRef.current = { x: px, z: pz, quality: graphicsQuality, isMobile };
         pendingLodQueueRef.current = {
           tasks: [
@@ -2762,11 +2762,9 @@ export default function FoliageInstanced({
 
     const queue = pendingLodQueueRef.current;
     if (queue && queue.tasks.length > 0) {
-      const batch = isMobile ? 3 : 4;
-      for (let i = 0; i < batch && queue.tasks.length > 0; i++) {
-        const taskId = queue.tasks.shift()!;
-        runLodTask(taskId, queue.px, queue.pz, queue.quality, queue.mobile);
-      }
+      // Process exactly 1 task per frame for ultra-smooth frame pacing (zero CPU stutters)
+      const taskId = queue.tasks.shift()!;
+      runLodTask(taskId, queue.px, queue.pz, queue.quality, queue.mobile);
       if (queue.tasks.length === 0) {
         pendingLodQueueRef.current = null;
       }
