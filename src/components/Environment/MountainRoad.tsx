@@ -3,7 +3,11 @@
 import { useEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
 import { useFrame, useThree } from '@react-three/fiber';
-import { LANDMARK_T, roadSpline } from '@/src/world/roadSpline';
+import {
+  LANDMARK_T,
+  SPEED_BREAKER_T_LIST,
+  roadSpline,
+} from '@/src/world/roadSpline';
 import {
   getSpeedBreakerPlacements,
   shouldHaveGuardrailOnRoad,
@@ -20,12 +24,15 @@ import {
   acquireConcreteTexture,
   acquireStoneMasonryTexture,
   createCrosswalkTexture,
+  createFenceWoodTexture,
+  createMilestoneAtlasTexture,
   createRoadTextures,
   createSignTexture,
   createVergeNormalTexture,
 } from '@/src/systems/proceduralTextures';
 import { ATMOS_HAZE_GLSL_PARS } from '@/src/world/atmosphere';
 import { RIVER_WATER_Y } from '@/src/world/riverMath';
+import { getTerrainHeight } from '@/src/world/terrainMath';
 
 function mergeSimpleGeos(parts: THREE.BufferGeometry[]): THREE.BufferGeometry {
   const nonIdx = parts.map((g) => {
@@ -69,7 +76,7 @@ function applyRoadSurfaceShader(
   sheenContrast = 1.0,
 ) {
   const sheenContrastUniform = { value: sheenContrast };
-  mat.customProgramCacheKey = () => 'road-surface-v4';
+  mat.customProgramCacheKey = () => 'road-surface-v5';
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uRoadCloudTime = cloudTimeUniform;
     shader.uniforms.uSheenContrast = sheenContrastUniform;
@@ -131,10 +138,18 @@ function applyRoadSurfaceShader(
          diffuseColor.rgb *= batchTint * (0.89 + rMacro * 0.14 + rMid * 0.06);
          diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.84, 0.85, 0.89), rPatch * 0.34);
 
-         // Fine sun-baked stone chip grain & subtle shoulder dust edge feathering
+         // Fine sun-baked stone chip grain & regional edge shoulder character
          diffuseColor.rgb *= (0.95 + rFine * 0.07 + rMicro * 0.04);
-         float edgeDust = smoothstep(0.41, 0.495, abs(vRoadSurfaceUv.x - 0.5));
-         diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.36, 0.30, 0.24), edgeDust * 0.22 * (0.65 + rMid * 0.35));
+         float hillFactor = smoothstep(18.0, 34.0, vRoadWorldPos.y);
+         float edgeDist = abs(vRoadSurfaceUv.x - 0.5);
+         float edgeDust = smoothstep(0.41, 0.495, edgeDist);
+         vec3 valleyEdgeTint = vec3(0.36, 0.30, 0.24);
+         vec3 hillEdgeTint = vec3(0.24, 0.26, 0.22);
+         diffuseColor.rgb = mix(
+           diffuseColor.rgb,
+           mix(valleyEdgeTint, hillEdgeTint, hillFactor),
+           edgeDust * 0.22 * (0.65 + rMid * 0.35)
+         );
 
          // Synchronized drifting cloud & canopy dappled sunlight across valley roads
          vec2 cloudShift = vec2(uRoadCloudTime * 1.4, uRoadCloudTime * 0.6);
@@ -148,8 +163,9 @@ function applyRoadSurfaceShader(
         `#include <roughnessmap_fragment>
          float rSheen = rNoise(vRoadWorldPos.xz * 0.046 + vec2(2.1, 5.7));
          float rPatchRough = smoothstep(0.67, 0.77, rNoise(vRoadWorldPos.xz * 0.064 + vec2(-3.2, 9.4)));
-         float rTrackMod = mix(0.82, 1.07, rSheen);
-         roughnessFactor = clamp(roughnessFactor * mix(1.0, rTrackMod, uSheenContrast) + rPatchRough * 0.06, 0.58, 0.98);`,
+         float rWheelPolish = 1.0 - smoothstep(0.06, 0.14, abs(abs(vRoadSurfaceUv.x - 0.5) - 0.24));
+         float rTrackMod = mix(0.82, 1.07, rSheen) - rWheelPolish * 0.05;
+         roughnessFactor = clamp(roughnessFactor * mix(1.0, rTrackMod, uSheenContrast) + rPatchRough * 0.06, 0.56, 0.98);`,
       )
       .replace(
         '#include <fog_fragment>',
@@ -170,7 +186,7 @@ function applyVergeShader(
   mat: THREE.MeshStandardMaterial,
   cloudTimeUniform: { value: number },
 ) {
-  mat.customProgramCacheKey = () => 'verge-surface-p3';
+  mat.customProgramCacheKey = () => 'verge-surface-p4';
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uRoadCloudTime = cloudTimeUniform;
     shader.vertexShader = shader.vertexShader
@@ -234,6 +250,114 @@ function applyVergeShader(
         `#ifdef USE_FOG
            #ifdef FOG_EXP2
              gl_FragColor.rgb = applyAtmosphericHaze(gl_FragColor.rgb, vVergeWorldPos, fogDensity, 0.0);
+           #else
+             float fogFactor = smoothstep( fogNear, fogFar, vFogDepth );
+             gl_FragColor.rgb = mix( gl_FragColor.rgb, fogColor, fogFactor );
+           #endif
+         #endif`,
+      );
+  };
+  mat.needsUpdate = true;
+}
+
+function applyRoadMarkingShader(mat: THREE.MeshStandardMaterial) {
+  mat.customProgramCacheKey = () => 'road-marking-wear-v1';
+  mat.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+         varying vec3 vMarkWorldPos;`,
+      )
+      .replace(
+        '#include <project_vertex>',
+        `#include <project_vertex>
+         vMarkWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;`,
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+         varying vec3 vMarkWorldPos;
+         ${ATMOS_HAZE_GLSL_PARS}
+         float mHash(vec2 p) {
+           p = fract(p * vec2(127.1, 311.7));
+           p += dot(p, p + 34.5);
+           return fract(p.x * p.y);
+         }
+         float mNoise(vec2 p) {
+           vec2 i = floor(p);
+           vec2 f = fract(p);
+           vec2 u = f * f * (3.0 - 2.0 * f);
+           return mix(
+             mix(mHash(i), mHash(i + vec2(1.0, 0.0)), u.x),
+             mix(mHash(i + vec2(0.0, 1.0)), mHash(i + vec2(1.0, 1.0)), u.x),
+             u.y
+           );
+         }`,
+      )
+      .replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+         float mWear = mNoise(vMarkWorldPos.xz * 2.4);
+         float mDust = mNoise(vMarkWorldPos.xz * 0.25);
+         diffuseColor.rgb = mix(diffuseColor.rgb * vec3(0.58, 0.56, 0.54), diffuseColor.rgb, 0.72 + mWear * 0.28);
+         diffuseColor.rgb *= (0.90 + mDust * 0.12);`,
+      )
+      .replace(
+        '#include <fog_fragment>',
+        `#ifdef USE_FOG
+           #ifdef FOG_EXP2
+             gl_FragColor.rgb = applyAtmosphericHaze(gl_FragColor.rgb, vMarkWorldPos, fogDensity, 0.0);
+           #else
+             float fogFactor = smoothstep( fogNear, fogFar, vFogDepth );
+             gl_FragColor.rgb = mix( gl_FragColor.rgb, fogColor, fogFactor );
+           #endif
+         #endif`,
+      );
+  };
+  mat.needsUpdate = true;
+}
+
+function applyMilestoneAtlasShader(mat: THREE.MeshStandardMaterial) {
+  mat.customProgramCacheKey = () => 'milestone-atlas-v1';
+  mat.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+         attribute vec2 aTileUv;
+         varying vec2 vAtlasUv;
+         varying vec3 vMsWorldPos;`,
+      )
+      .replace(
+        '#include <uv_vertex>',
+        `#include <uv_vertex>
+         vAtlasUv = uv * vec2(0.125, 0.125) + aTileUv;`,
+      )
+      .replace(
+        '#include <project_vertex>',
+        `#include <project_vertex>
+         vec4 msWp = vec4(transformed, 1.0);
+         #ifdef USE_INSTANCING
+           msWp = instanceMatrix * msWp;
+         #endif
+         vMsWorldPos = (modelMatrix * msWp).xyz;`,
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+         varying vec2 vAtlasUv;
+         varying vec3 vMsWorldPos;
+         ${ATMOS_HAZE_GLSL_PARS}`,
+      )
+      .replace('#include <map_fragment>', `#ifdef USE_MAP\n  vec4 sampledDiffuseColor = texture2D( map, vAtlasUv );\n  diffuseColor *= sampledDiffuseColor;\n#endif`)
+      .replace(
+        '#include <fog_fragment>',
+        `#ifdef USE_FOG
+           #ifdef FOG_EXP2
+             gl_FragColor.rgb = applyAtmosphericHaze(gl_FragColor.rgb, vMsWorldPos, fogDensity, 0.0);
            #else
              float fogFactor = smoothstep( fogNear, fogFar, vFogDepth );
              gl_FragColor.rgb = mix( gl_FragColor.rgb, fogColor, fogFactor );
@@ -434,6 +558,7 @@ function buildGuardrailBeams(): THREE.BufferGeometry {
 
 function buildRoadsideDrainCurbs(): THREE.BufferGeometry {
   const vertices: number[] = [];
+  const uvs: number[] = [];
   const indices: number[] = [];
   const mainSamples = roadSpline.roads[0].samples;
 
@@ -444,8 +569,13 @@ function buildRoadsideDrainCurbs(): THREE.BufferGeometry {
 
     for (const side of [-1, 1] as const) {
       const base = vertices.length / 3;
+      let roadDist = 0;
       for (let i = 0; i < vertSteps; i++) {
         const s = road.samples[i % count];
+        if (i > 0) {
+          const sPrev = road.samples[(i - 1) % count];
+          roadDist += Math.hypot(s.point.x - sPrev.point.x, s.point.z - sPrev.point.z);
+        }
         const lipOff = s.halfWidth + 0.02;
         const innerOff = s.halfWidth + 0.16;
         const midOff = s.halfWidth + 0.52;
@@ -460,15 +590,25 @@ function buildRoadsideDrainCurbs(): THREE.BufferGeometry {
         const oz = s.point.z + s.right.z * side * outerOff;
         vertices.push(lx, s.point.y + 0.025, lz);
         vertices.push(ix, s.point.y - 0.01, iz);
-        vertices.push(mx, s.point.y - 0.15, mz);
+        vertices.push(mx, s.point.y - 0.16, mz);
         vertices.push(ox, s.point.y - 0.01, oz);
+        const vCoord = roadDist * 0.22;
+        uvs.push(0.0, vCoord, 0.22, vCoord, 0.62, vCoord, 1.0, vCoord);
       }
 
       for (let i = 0; i < segCount; i++) {
         const s = road.samples[i];
         if (s.isBridge) continue;
-        const active =
+        let active =
           s.regionId === 'northeast-mountains' || s.regionId === 'indian-town';
+        if (!active && s.regionId === 'tea-gardens') {
+          const checkLat = s.halfWidth + 5.2;
+          const cutY = getTerrainHeight(
+            s.point.x + s.right.x * side * checkLat,
+            s.point.z + s.right.z * side * checkLat,
+          );
+          if (cutY - s.point.y >= 1.15) active = true;
+        }
         if (!active) continue;
 
         if (road.id === 'main') {
@@ -525,6 +665,7 @@ function buildRoadsideDrainCurbs(): THREE.BufferGeometry {
 
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(vertices), 3));
+  geo.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(uvs), 2));
   geo.setIndex(indices);
   geo.computeVertexNormals();
   return geo;
@@ -540,31 +681,85 @@ function buildOverheadWiresGeometry(
     const a = poles[i];
     const b = poles[i + 1];
     if (a.roadId !== b.roadId) continue;
+    if (Math.cos(a.rotationY - b.rotationY) < 0.35) continue;
     const dx = b.topPos[0] - a.topPos[0];
     const dy = b.topPos[1] - a.topPos[1];
     const dz = b.topPos[2] - a.topPos[2];
     const dist = Math.hypot(dx, dy, dz);
-    if (dist > 80 || dist < 1) continue;
+    if (dist > 66 || dist < 1) continue;
 
+    const lenXZ = Math.hypot(dx, dz) || 1;
+    const dirX = dx / lenXZ;
+    const dirZ = dz / lenXZ;
+    const sagAmp = Math.min(0.84, Math.max(0.22, dist * 0.015));
+
+    // Align 3-phase lines exactly with ceramic pin insulators ([-0.52, 0, 0.52] at y = base + 6.86)
+    const pinY0 = a.topPos[1] + 0.06;
+    const pinY1 = b.topPos[1] + 0.06;
     for (const wireShift of [-0.52, 0.0, 0.52]) {
-      const lenXZ = Math.hypot(dx, dz) || 1;
-      const perpX = (-dz / lenXZ) * wireShift;
-      const perpZ = (dx / lenXZ) * wireShift;
+      const perpX = -dirZ * wireShift;
+      const perpZ = dirX * wireShift;
 
       for (let s = 0; s < wireSubSteps; s++) {
         const u0 = s / wireSubSteps;
         const u1 = (s + 1) / wireSubSteps;
-        const sag0 = Math.sin(u0 * Math.PI) * 0.62;
-        const sag1 = Math.sin(u1 * Math.PI) * 0.62;
+        const sag0 = Math.sin(u0 * Math.PI) * sagAmp;
+        const sag1 = Math.sin(u1 * Math.PI) * sagAmp;
 
         positions.push(
           a.topPos[0] + dx * u0 + perpX,
-          a.topPos[1] + dy * u0 - sag0,
+          pinY0 + dy * u0 - sag0,
           a.topPos[2] + dz * u0 + perpZ,
           a.topPos[0] + dx * u1 + perpX,
-          a.topPos[1] + dy * u1 - sag1,
+          pinY0 + (pinY1 - pinY0) * u1 - sag1,
           a.topPos[2] + dz * u1 + perpZ,
         );
+      }
+    }
+
+    // Lower neutral/earth conductor aligned with spool insulator (y = base + 6.22, offset +0.17)
+    const neutY0 = a.topPos[1] - 0.58;
+    const neutY1 = b.topPos[1] - 0.58;
+    const nPerpX = -dirZ * 0.17;
+    const nPerpZ = dirX * 0.17;
+    for (let s = 0; s < wireSubSteps; s++) {
+      const u0 = s / wireSubSteps;
+      const u1 = (s + 1) / wireSubSteps;
+      const sag0 = Math.sin(u0 * Math.PI) * (sagAmp * 0.85);
+      const sag1 = Math.sin(u1 * Math.PI) * (sagAmp * 0.85);
+      positions.push(
+        a.topPos[0] + dx * u0 + nPerpX,
+        neutY0 + (neutY1 - neutY0) * u0 - sag0,
+        a.topPos[2] + dz * u0 + nPerpZ,
+        a.topPos[0] + dx * u1 + nPerpX,
+        neutY0 + (neutY1 - neutY0) * u1 - sag1,
+        a.topPos[2] + dz * u1 + nPerpZ,
+      );
+    }
+
+    // Angled ground stay/guy wire on noticeable line bends
+    if (i > 0 && poles[i - 1].roadId === a.roadId) {
+      const p = poles[i - 1];
+      const pdx = a.topPos[0] - p.topPos[0];
+      const pdz = a.topPos[2] - p.topPos[2];
+      const pLen = Math.hypot(pdx, pdz);
+      if (pLen > 1 && pLen < 66) {
+        const dot = (pdx / pLen) * dirX + (pdz / pLen) * dirZ;
+        if (dot < 0.94 && dot > 0.25) {
+          const outX = Math.sin(a.rotationY + Math.PI * 0.5);
+          const outZ = Math.cos(a.rotationY + Math.PI * 0.5);
+          const anchorX = a.position[0] + outX * 2.1;
+          const anchorZ = a.position[2] + outZ * 2.1;
+          const anchorY = getTerrainHeight(anchorX, anchorZ) - 0.05;
+          positions.push(
+            a.position[0] + outX * 0.1,
+            a.position[1] + 5.75,
+            a.position[2] + outZ * 0.1,
+            anchorX,
+            anchorY,
+            anchorZ,
+          );
+        }
       }
     }
   }
@@ -769,21 +964,252 @@ function buildMedianNoseGeometry(): THREE.BufferGeometry {
   return geo;
 }
 
+function buildRoadMarkingsGeometry(): THREE.BufferGeometry {
+  const positions: number[] = [];
+  const normals: number[] = [];
+  const colors: number[] = [];
+  const indices: number[] = [];
+
+  const pushQuad = (
+    p0: [number, number, number],
+    p1: [number, number, number],
+    p2: [number, number, number],
+    p3: [number, number, number],
+    r: number,
+    g: number,
+    b: number,
+  ) => {
+    const base = positions.length / 3;
+    positions.push(
+      p0[0], p0[1], p0[2],
+      p1[0], p1[1], p1[2],
+      p2[0], p2[1], p2[2],
+      p3[0], p3[1], p3[2],
+    );
+    normals.push(0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0);
+    colors.push(r, g, b, r, g, b, r, g, b, r, g, b);
+    indices.push(base, base + 1, base + 2, base + 1, base + 3, base + 2);
+  };
+
+  const nearJunction = (x: number, z: number, padSq: number) => {
+    for (let j = 0; j < roadSpline.junctions.length; j++) {
+      const junc = roadSpline.junctions[j];
+      const dx = x - junc.x;
+      const dz = z - junc.z;
+      if (dx * dx + dz * dz < padSq) return true;
+    }
+    return false;
+  };
+
+  // 1. Solid Yellow No-Overtaking Centerlines on sharp mountain curves, bridges & steep approaches
+  for (const road of roadSpline.roads) {
+    const count = road.samples.length;
+    const segCount = road.closed ? count : count - 1;
+    for (let i = 0; i < segCount; i++) {
+      const s = road.samples[i];
+      if (s.roadKind === 'highway-4lane') continue;
+      if (nearJunction(s.point.x, s.point.z, 17 * 17)) continue;
+
+      let bridgeVicinity = s.isBridge;
+      if (!bridgeVicinity) {
+        for (let k = -3; k <= 3; k++) {
+          const idx = road.closed ? (i + k + count) % count : Math.max(0, Math.min(count - 1, i + k));
+          if (road.samples[idx].isBridge) {
+            bridgeVicinity = true;
+            break;
+          }
+        }
+      }
+
+      const isMountainNoOvertake =
+        s.regionId === 'northeast-mountains' && Math.abs(s.curvature) > 0.025;
+      if (!bridgeVicinity && !isMountainNoOvertake) continue;
+
+      const sNext = road.samples[(i + 1) % count];
+      const hw = s.roadKind === 'rural' ? 0.10 : 0.13;
+      const y0 = s.point.y + 0.015;
+      const y1 = sNext.point.y + 0.015;
+      pushQuad(
+        [s.point.x - s.right.x * hw, y0, s.point.z - s.right.z * hw],
+        [s.point.x + s.right.x * hw, y0, s.point.z + s.right.z * hw],
+        [sNext.point.x - sNext.right.x * hw, y1, sNext.point.z - sNext.right.z * hw],
+        [sNext.point.x + sNext.right.x * hw, y1, sNext.point.z + sNext.right.z * hw],
+        0.92,
+        0.72,
+        0.08,
+      );
+    }
+
+    // 2. Branch-Road Stop Bars at T-Junction Mouths (left-hand-drive exit lane)
+    if (!road.closed && road.samples.length > 16) {
+      for (const endIdx of [5, road.samples.length - 6]) {
+        const s = road.samples[endIdx];
+        const dirSign = endIdx === 5 ? -1 : 1; // Facing toward main highway junction
+        const fx = s.tangent.x * dirSign;
+        const fz = s.tangent.z * dirSign;
+        const latMin = dirSign === 1 ? -s.halfWidth + 0.35 : 0.18;
+        const latMax = dirSign === 1 ? -0.18 : s.halfWidth - 0.35;
+        const barHalfDepth = 0.22;
+        const y = s.point.y + 0.016;
+        pushQuad(
+          [s.point.x + s.right.x * latMin - fx * barHalfDepth, y, s.point.z + s.right.z * latMin - fz * barHalfDepth],
+          [s.point.x + s.right.x * latMax - fx * barHalfDepth, y, s.point.z + s.right.z * latMax - fz * barHalfDepth],
+          [s.point.x + s.right.x * latMin + fx * barHalfDepth, y, s.point.z + s.right.z * latMin + fz * barHalfDepth],
+          [s.point.x + s.right.x * latMax + fx * barHalfDepth, y, s.point.z + s.right.z * latMax + fz * barHalfDepth],
+          0.93,
+          0.94,
+          0.96,
+        );
+      }
+    }
+  }
+
+  // 3. Speed-Breaker Approach Warning Transverse Rumble Stripes (both approach directions)
+  const breakerSpecs: { roadId: 'main' | 'rural-tea-link'; t: number }[] = [
+    ...SPEED_BREAKER_T_LIST.map((t) => ({ roadId: 'main' as const, t })),
+    { roadId: 'rural-tea-link', t: 0.45 },
+  ];
+  for (const spec of breakerSpecs) {
+    const s = roadSpline.getSampleAtT(spec.t, spec.roadId);
+    const barW = s.halfWidth - 0.45;
+    for (const dirSign of [-1, 1] as const) {
+      for (const distBack of [4.2, 6.2, 8.2]) {
+        const cx = s.point.x + s.tangent.x * dirSign * distBack;
+        const cz = s.point.z + s.tangent.z * dirSign * distBack;
+        const cy = s.point.y + 0.015;
+        const latStart = dirSign === -1 ? -barW : 0.22;
+        const latEnd = dirSign === -1 ? -0.22 : barW;
+        const halfD = 0.14;
+        pushQuad(
+          [cx + s.right.x * latStart - s.tangent.x * halfD, cy, cz + s.right.z * latStart - s.tangent.z * halfD],
+          [cx + s.right.x * latEnd - s.tangent.x * halfD, cy, cz + s.right.z * latEnd - s.tangent.z * halfD],
+          [cx + s.right.x * latStart + s.tangent.x * halfD, cy, cz + s.right.z * latStart + s.tangent.z * halfD],
+          [cx + s.right.x * latEnd + s.tangent.x * halfD, cy, cz + s.right.z * latEnd + s.tangent.z * halfD],
+          0.94,
+          0.95,
+          0.96,
+        );
+      }
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(positions), 3));
+  geo.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(normals), 3));
+  geo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(colors), 3));
+  geo.setIndex(indices);
+  return geo;
+}
+
+function buildTownKerbsGeometry(): THREE.BufferGeometry {
+  const positions: number[] = [];
+  const colors: number[] = [];
+  const indices: number[] = [];
+  const mainRoad = roadSpline.getRoad('main');
+  const count = mainRoad.samples.length;
+
+  for (const side of [-1, 1] as const) {
+    for (let i = 0; i < count; i++) {
+      const s = mainRoad.samples[i];
+      if (s.regionId !== 'indian-town' || s.isBridge) continue;
+      if (
+        Math.abs(s.t - LANDMARK_T.TOWN_INTERSECTION_1) < 0.004 ||
+        Math.abs(s.t - LANDMARK_T.TOWN_INTERSECTION_2) < 0.004
+      ) {
+        continue;
+      }
+      let nearJunc = false;
+      for (let j = 0; j < roadSpline.junctions.length; j++) {
+        const junc = roadSpline.junctions[j];
+        if (junc.side !== side) continue;
+        const dx = s.point.x - junc.x;
+        const dz = s.point.z - junc.z;
+        if (dx * dx + dz * dz < 18 * 18) {
+          nearJunc = true;
+          break;
+        }
+      }
+      if (nearJunc) continue;
+
+      const sNext = mainRoad.samples[(i + 1) % count];
+      const inOff0 = s.halfWidth - 0.02;
+      const outOff0 = s.halfWidth + 0.22;
+      const inOff1 = sNext.halfWidth - 0.02;
+      const outOff1 = sNext.halfWidth + 0.22;
+      const y0B = s.point.y - 0.02;
+      const y0T = s.point.y + 0.13;
+      const y1B = sNext.point.y - 0.02;
+      const y1T = sNext.point.y + 0.13;
+
+      const base = positions.length / 3;
+      positions.push(
+        s.point.x + s.right.x * side * inOff0, y0B, s.point.z + s.right.z * side * inOff0,
+        s.point.x + s.right.x * side * inOff0, y0T, s.point.z + s.right.z * side * inOff0,
+        s.point.x + s.right.x * side * outOff0, y0T, s.point.z + s.right.z * side * outOff0,
+        s.point.x + s.right.x * side * outOff0, y0B, s.point.z + s.right.z * side * outOff0,
+        sNext.point.x + sNext.right.x * side * inOff1, y1B, sNext.point.z + sNext.right.z * side * inOff1,
+        sNext.point.x + sNext.right.x * side * inOff1, y1T, sNext.point.z + sNext.right.z * side * inOff1,
+        sNext.point.x + sNext.right.x * side * outOff1, y1T, sNext.point.z + sNext.right.z * side * outOff1,
+        sNext.point.x + sNext.right.x * side * outOff1, y1B, sNext.point.z + sNext.right.z * side * outOff1,
+      );
+
+      // Authentic Indian municipal alternating weathered white & charcoal kerb paint
+      const isWhite = i % 2 === 0;
+      const r = isWhite ? 0.86 : 0.18;
+      const g = isWhite ? 0.87 : 0.19;
+      const b = isWhite ? 0.89 : 0.22;
+      for (let v = 0; v < 8; v++) colors.push(r, g, b);
+
+      if (side === 1) {
+        indices.push(
+          base + 1, base + 2, base + 5, base + 2, base + 6, base + 5,
+          base + 0, base + 1, base + 4, base + 1, base + 5, base + 4,
+          base + 2, base + 3, base + 6, base + 3, base + 7, base + 6,
+        );
+      } else {
+        indices.push(
+          base + 1, base + 5, base + 2, base + 2, base + 5, base + 6,
+          base + 0, base + 4, base + 1, base + 1, base + 4, base + 5,
+          base + 2, base + 6, base + 3, base + 3, base + 6, base + 7,
+        );
+      }
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(positions), 3));
+  geo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(colors), 3));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
+}
+
 export default function MountainRoad({ isMobile = false }: { isMobile?: boolean }) {
   const { gl } = useThree();
   const postsRef = useRef<THREE.InstancedMesh>(null);
   const delineatorRef = useRef<THREE.InstancedMesh>(null);
+  const guardrailTermRef = useRef<THREE.InstancedMesh>(null);
+  const guardrailTermBandRef = useRef<THREE.InstancedMesh>(null);
+  const roadStudBodyRef = useRef<THREE.InstancedMesh>(null);
+  const roadStudLensRef = useRef<THREE.InstancedMesh>(null);
+  const drainGrateRef = useRef<THREE.InstancedMesh>(null);
   const medianBaseRef = useRef<THREE.InstancedMesh>(null);
   const medianCapRef = useRef<THREE.InstancedMesh>(null);
   const medianNoseRef = useRef<THREE.InstancedMesh>(null);
   const retainingWallRef = useRef<THREE.InstancedMesh>(null);
   const retainingCapRef = useRef<THREE.InstancedMesh>(null);
+  const retainingButtressRef = useRef<THREE.InstancedMesh>(null);
   const edgeMarkerRef = useRef<THREE.InstancedMesh>(null);
   const edgeMarkerBandRef = useRef<THREE.InstancedMesh>(null);
   const milestoneBaseRef = useRef<THREE.InstancedMesh>(null);
   const milestoneCapRef = useRef<THREE.InstancedMesh>(null);
-  const poleMastRef = useRef<THREE.InstancedMesh>(null);
-  const poleArmRef = useRef<THREE.InstancedMesh>(null);
+  const milestonePlaqueRef = useRef<THREE.InstancedMesh>(null);
+  const hectometreBaseRef = useRef<THREE.InstancedMesh>(null);
+  const hectometreBandRef = useRef<THREE.InstancedMesh>(null);
+  const concretePoleMastRef = useRef<THREE.InstancedMesh>(null);
+  const concretePoleArmRef = useRef<THREE.InstancedMesh>(null);
+  const woodPoleMastRef = useRef<THREE.InstancedMesh>(null);
+  const woodPoleArmRef = useRef<THREE.InstancedMesh>(null);
   const poleInsulatorRef = useRef<THREE.InstancedMesh>(null);
   const lampBracketRef = useRef<THREE.InstancedMesh>(null);
   const lampBulbRef = useRef<THREE.InstancedMesh>(null);
@@ -792,6 +1218,19 @@ export default function MountainRoad({ isMobile = false }: { isMobile?: boolean 
 
   const worldProps = useMemo(() => getWorldPropsData(), []);
   const speedBreakers = useMemo(() => getSpeedBreakerPlacements(), []);
+  const retainingButtresses = useMemo(
+    () =>
+      worldProps.retainingWalls.filter((rw, idx) => idx % 3 === 0 && rw.height >= 1.95),
+    [worldProps.retainingWalls],
+  );
+  const concretePoles = useMemo(
+    () => worldProps.electricPoles.filter((p) => p.poleType === 'concrete'),
+    [worldProps.electricPoles],
+  );
+  const woodPoles = useMemo(
+    () => worldProps.electricPoles.filter((p) => p.poleType === 'wood'),
+    [worldProps.electricPoles],
+  );
   const lampPoles = useMemo(
     () => worldProps.electricPoles.filter((p) => p.hasStreetLamp),
     [worldProps.electricPoles],
@@ -810,12 +1249,16 @@ export default function MountainRoad({ isMobile = false }: { isMobile?: boolean 
     bridgeDeckGeo,
     bridgeCurbGeo,
     vergeGeo,
+    markingsGeo,
+    townKerbsGeo,
     vergeTex,
     vergeNormal,
     concreteTexHandle,
     concreteNormalHandle,
     masonryTexHandle,
+    fenceWoodTex,
     crosswalkTex,
+    milestoneAtlasTex,
     crosswalkSlabs,
     bridgeJoints,
     railBeamGeo,
@@ -827,11 +1270,17 @@ export default function MountainRoad({ isMobile = false }: { isMobile?: boolean 
     breakerTex,
     postGeo,
     delineatorGeo,
+    guardrailTermGeo,
+    guardrailTermBandGeo,
+    roadStudBodyGeo,
+    roadStudLensGeo,
+    drainGrateGeo,
     medianBaseGeo,
     medianCapGeo,
     medianNoseGeo,
     retainingWallGeo,
     retainingCapGeo,
+    retainingButtressGeo,
     edgeMarkerGeo,
     edgeMarkerBandGeo,
     signCircleFrontGeo,
@@ -841,8 +1290,13 @@ export default function MountainRoad({ isMobile = false }: { isMobile?: boolean 
     signFootingGeo,
     milestoneBaseGeo,
     milestoneCapGeo,
-    poleMastGeo,
-    poleArmGeo,
+    milestonePlaqueGeo,
+    hectometreBaseGeo,
+    hectometreBandGeo,
+    concPoleMastGeo,
+    concPoleArmGeo,
+    woodPoleMastGeo,
+    woodPoleArmGeo,
     poleInsulatorGeo,
     lampBracketGeo,
     lampBulbGeo,
@@ -853,6 +1307,8 @@ export default function MountainRoad({ isMobile = false }: { isMobile?: boolean 
   } = useMemo(() => {
     const roadMesh = buildRoadMeshData();
     const vGeo = buildRoadVergeGeometry();
+    const mGeo = buildRoadMarkingsGeometry();
+    const tkGeo = buildTownKerbsGeometry();
     const beamGeo = buildGuardrailBeams();
     const drainGeo = buildRoadsideDrainCurbs();
     const wires = buildOverheadWiresGeometry(worldProps.electricPoles);
@@ -876,10 +1332,12 @@ export default function MountainRoad({ isMobile = false }: { isMobile?: boolean 
     const cTexHandle = acquireConcreteTexture(maxAniso);
     const cNormHandle = acquireConcreteNormalTexture(maxAniso);
     const mTexHandle = acquireStoneMasonryTexture(maxAniso);
+    const fWoodTex = createFenceWoodTexture(Math.min(8, maxAniso));
     const cTex = cTexHandle.texture;
     const cNorm = cNormHandle.texture;
     const mTex = mTexHandle;
     const cwTex = createCrosswalkTexture(maxAniso);
+    const msAtlasTex = createMilestoneAtlasTexture(Math.min(8, maxAniso));
 
     const cTimeUniform = { value: 0 };
 
@@ -966,6 +1424,33 @@ export default function MountainRoad({ isMobile = false }: { isMobile?: boolean 
     });
     applyConcreteWeatheringShader(retainingMat, false);
 
+    const markingsMat = new THREE.MeshStandardMaterial({
+      vertexColors: true,
+      roughness: 0.78,
+      metalness: 0.0,
+      polygonOffset: true,
+      polygonOffsetFactor: -7,
+      polygonOffsetUnits: -7,
+      depthWrite: false,
+    });
+    applyRoadMarkingShader(markingsMat);
+
+    const townKerbsMat = new THREE.MeshStandardMaterial({
+      map: cTex,
+      normalMap: cNorm,
+      normalScale: new THREE.Vector2(0.35, 0.35),
+      vertexColors: true,
+      roughness: 0.84,
+      metalness: 0.02,
+    });
+
+    const milestonePlaqueMat = new THREE.MeshStandardMaterial({
+      map: msAtlasTex,
+      roughness: 0.78,
+      metalness: 0.02,
+    });
+    applyMilestoneAtlasShader(milestonePlaqueMat);
+
     // Town zebra crosswalks flanking the 2 Jorhat Town cross-streets
     const cwSlabs: {
       position: [number, number, number];
@@ -1033,6 +1518,15 @@ export default function MountainRoad({ isMobile = false }: { isMobile?: boolean 
       'chevron-right',
       'breaker-warn',
       'narrow-bridge',
+      'steep-climb',
+      'steep-descent',
+      'hairpin-left',
+      'hairpin-right',
+      'no-overtake',
+      'pedestrian-warn',
+      'village-ahead',
+      'route-nh37',
+      'route-sh21',
       'tea-estate-sign',
       'junction-jorhat',
       'junction-tea',
@@ -1043,8 +1537,9 @@ export default function MountainRoad({ isMobile = false }: { isMobile?: boolean 
     ];
     const sTex = {} as Record<IndianSignKind, THREE.CanvasTexture>;
     const sFaceMats = {} as Record<IndianSignKind, THREE.MeshStandardMaterial>;
+    const signAniso = Math.min(8, maxAniso);
     for (const k of kinds) {
-      sTex[k] = createSignTexture(k);
+      sTex[k] = createSignTexture(k, signAniso);
       sFaceMats[k] = new THREE.MeshStandardMaterial({
         map: sTex[k],
         roughness: k.startsWith('gantry-') ? 0.32 : 0.34,
@@ -1074,6 +1569,40 @@ export default function MountainRoad({ isMobile = false }: { isMobile?: boolean 
     const delGeo = new THREE.BoxGeometry(0.11, 0.075, 0.045);
     delGeo.translate(0, 0.81, 0);
 
+    // Flared guardrail terminal end-shoe & concrete ground anchor + reflector collar
+    const gtShoe = new THREE.BoxGeometry(0.24, 0.34, 0.44);
+    gtShoe.translate(0, 0.38, 0);
+    const gtFoot = new THREE.BoxGeometry(0.32, 0.24, 0.38);
+    gtFoot.translate(0, 0.10, 0);
+    const gtPost = new THREE.BoxGeometry(0.11, 0.46, 0.12);
+    gtPost.translate(0, 0.28, 0);
+    const gTermGeo = mergeSimpleGeos([gtShoe, gtFoot, gtPost]);
+    const gTermBandGeo = new THREE.BoxGeometry(0.26, 0.14, 0.14);
+    gTermBandGeo.translate(0, 0.46, 0.17);
+
+    // 3D Cat's-Eye Reflective Road Stud (cast aluminium housing + beveled lens strip)
+    const rStudBodyGeo = new THREE.BoxGeometry(0.115, 0.020, 0.115);
+    rStudBodyGeo.translate(0, 0.008, 0);
+    const rStudLensGeo = new THREE.BoxGeometry(0.082, 0.014, 0.026);
+    rStudLensGeo.translate(0, 0.015, 0);
+
+    // Slotted Cast-Iron Roadside Storm-Drain Grate (perimeter frame + 4 longitudinal bars)
+    const dgFrameL = new THREE.BoxGeometry(0.06, 0.03, 0.88);
+    dgFrameL.translate(-0.24, 0.0, 0);
+    const dgFrameR = new THREE.BoxGeometry(0.06, 0.03, 0.88);
+    dgFrameR.translate(0.24, 0.0, 0);
+    const dgFrameF = new THREE.BoxGeometry(0.54, 0.03, 0.06);
+    dgFrameF.translate(0, 0, 0.41);
+    const dgFrameB = new THREE.BoxGeometry(0.54, 0.03, 0.06);
+    dgFrameB.translate(0, 0, -0.41);
+    const dgBar1 = new THREE.BoxGeometry(0.032, 0.022, 0.78);
+    dgBar1.translate(-0.12, 0.004, 0);
+    const dgBar2 = new THREE.BoxGeometry(0.032, 0.022, 0.78);
+    dgBar2.translate(0, 0.004, 0);
+    const dgBar3 = new THREE.BoxGeometry(0.032, 0.022, 0.78);
+    dgBar3.translate(0.12, 0.004, 0);
+    const dGrateGeo = mergeSimpleGeos([dgFrameL, dgFrameR, dgFrameF, dgFrameB, dgBar1, dgBar2, dgBar3]);
+
     const mBaseGeo = buildJerseyMedianGeometry();
     const mCapGeo = new THREE.BoxGeometry(0.36, 0.12, 3.6);
     mCapGeo.translate(0, 0.76, 0);
@@ -1081,6 +1610,7 @@ export default function MountainRoad({ isMobile = false }: { isMobile?: boolean 
 
     const rWallGeo = new THREE.BoxGeometry(1, 1, 1);
     const rCapGeo = new THREE.BoxGeometry(1, 0.14, 1);
+    const rButtressGeo = new THREE.BoxGeometry(1, 1, 1);
 
     const eMarkerGeo = new THREE.BoxGeometry(0.22, 0.78, 0.22);
     eMarkerGeo.translate(0, 0.32, 0);
@@ -1103,37 +1633,122 @@ export default function MountainRoad({ isMobile = false }: { isMobile?: boolean 
     msCap.rotateZ(Math.PI * 0.5);
     msCap.translate(0, 0.64, 0);
 
-    const mastShaft = new THREE.CylinderGeometry(0.085, 0.145, 7.05, 8);
-    mastShaft.translate(0, 3.5, 0);
-    const mastCollar = new THREE.CylinderGeometry(0.18, 0.22, 0.34, 8);
-    mastCollar.translate(0, 0.12, 0);
-    const epMast = mergeSimpleGeos([mastShaft, mastCollar]);
-
-    const armBeam = new THREE.BoxGeometry(1.28, 0.085, 0.09);
-    armBeam.translate(0, 6.72, 0);
-    const armBraceL = new THREE.BoxGeometry(0.56, 0.042, 0.042);
-    armBraceL.rotateZ(Math.PI * 0.26);
-    armBraceL.translate(-0.22, 6.48, 0);
-    const armBraceR = new THREE.BoxGeometry(0.56, 0.042, 0.042);
-    armBraceR.rotateZ(-Math.PI * 0.26);
-    armBraceR.translate(0.22, 6.48, 0);
-    const epArm = mergeSimpleGeos([armBeam, armBraceL, armBraceR]);
-
-    const insParts: THREE.BufferGeometry[] = [];
-    for (const ix of [-0.48, 0, 0.48]) {
-      const ins = new THREE.CylinderGeometry(0.042, 0.056, 0.11, 6);
-      ins.translate(ix, 6.81, 0);
-      insParts.push(ins);
+    // Double-sided front & back KM distance face plates with per-instance atlas UV offset
+    const msPlaqueFront = new THREE.PlaneGeometry(0.36, 0.36);
+    msPlaqueFront.translate(0, 0.34, 0.114);
+    const msPlaqueBack = new THREE.PlaneGeometry(0.36, 0.36);
+    msPlaqueBack.rotateY(Math.PI);
+    msPlaqueBack.translate(0, 0.34, -0.114);
+    const msPlaqueGeo = mergeSimpleGeos([msPlaqueFront, msPlaqueBack]);
+    if (worldProps.milestones.length > 0) {
+      const tileUvs = new Float32Array(worldProps.milestones.length * 2);
+      for (let i = 0; i < worldProps.milestones.length; i++) {
+        const km = Math.max(1, Math.min(64, Math.round(worldProps.milestones[i].km)));
+        const idx = km - 1;
+        const col = idx % 8;
+        const row = Math.floor(idx / 8);
+        tileUvs[i * 2] = col / 8;
+        tileUvs[i * 2 + 1] = (7 - row) / 8;
+      }
+      msPlaqueGeo.setAttribute('aTileUv', new THREE.InstancedBufferAttribute(tileUvs, 2));
     }
+
+    // 200m Hectometre Boundary Stone
+    const hmBaseGeo = new THREE.BoxGeometry(0.26, 0.42, 0.15);
+    hmBaseGeo.translate(0, 0.19, 0);
+    const hmBandGeo = new THREE.BoxGeometry(0.272, 0.11, 0.16);
+    hmBandGeo.translate(0, 0.36, 0);
+
+    // Concrete Prestressed RCC Pole: tapered 4-chamfered shaft + plinth collar + top steel cap
+    const concShaft = new THREE.CylinderGeometry(0.11, 0.19, 7.08, 4);
+    concShaft.rotateY(Math.PI * 0.25);
+    concShaft.translate(0, 3.52, 0);
+    const concPlinth = new THREE.BoxGeometry(0.34, 0.38, 0.34);
+    concPlinth.translate(0, 0.14, 0);
+    const concCap = new THREE.BoxGeometry(0.20, 0.08, 0.20);
+    concCap.translate(0, 7.06, 0);
+    const cPoleMast = mergeSimpleGeos([concShaft, concPlinth, concCap]);
+
+    // Galvanized steel channel crossarm + twin diagonal V-braces + pole clamp band
+    const cArmBeam = new THREE.BoxGeometry(1.36, 0.085, 0.095);
+    cArmBeam.translate(0, 6.72, 0);
+    const cArmClamp = new THREE.BoxGeometry(0.24, 0.14, 0.24);
+    cArmClamp.translate(0, 6.72, 0);
+    const cArmBraceL = new THREE.BoxGeometry(0.58, 0.04, 0.04);
+    cArmBraceL.rotateZ(Math.PI * 0.26);
+    cArmBraceL.translate(-0.24, 6.48, 0);
+    const cArmBraceR = new THREE.BoxGeometry(0.58, 0.04, 0.04);
+    cArmBraceR.rotateZ(-Math.PI * 0.26);
+    cArmBraceR.translate(0.24, 6.48, 0);
+    const cPoleArm = mergeSimpleGeos([cArmBeam, cArmClamp, cArmBraceL, cArmBraceR]);
+
+    // Rural Wood Pole: tapered creosote timber mast + weathered base collar
+    const woodShaft = new THREE.CylinderGeometry(0.085, 0.145, 7.04, 8);
+    woodShaft.translate(0, 3.5, 0);
+    const woodCollar = new THREE.CylinderGeometry(0.16, 0.19, 0.30, 8);
+    woodCollar.translate(0, 0.11, 0);
+    const wPoleMast = mergeSimpleGeos([woodShaft, woodCollar]);
+
+    // Timber crossarm + bolted angled side braces + saddle block
+    const wArmBeam = new THREE.BoxGeometry(1.30, 0.10, 0.10);
+    wArmBeam.translate(0, 6.72, 0);
+    const wArmSaddle = new THREE.BoxGeometry(0.22, 0.13, 0.22);
+    wArmSaddle.translate(0, 6.72, 0);
+    const wArmBraceL = new THREE.BoxGeometry(0.54, 0.045, 0.045);
+    wArmBraceL.rotateZ(Math.PI * 0.26);
+    wArmBraceL.translate(-0.22, 6.48, 0);
+    const wArmBraceR = new THREE.BoxGeometry(0.54, 0.045, 0.045);
+    wArmBraceR.rotateZ(-Math.PI * 0.26);
+    wArmBraceR.translate(0.22, 6.48, 0);
+    const wPoleArm = mergeSimpleGeos([wArmBeam, wArmSaddle, wArmBraceL, wArmBraceR]);
+
+    // Multi-shed ceramic pin insulators (top 3 phases) + side neutral spool insulator
+    const insParts: THREE.BufferGeometry[] = [];
+    for (const ix of [-0.52, 0, 0.52]) {
+      const insBase = new THREE.CylinderGeometry(0.036, 0.052, 0.08, 6);
+      insBase.translate(ix, 6.79, 0);
+      const insShed = new THREE.CylinderGeometry(0.048, 0.064, 0.04, 6);
+      insShed.translate(ix, 6.84, 0);
+      insParts.push(insBase, insShed);
+    }
+    const spool = new THREE.CylinderGeometry(0.045, 0.045, 0.09, 6);
+    spool.rotateZ(Math.PI * 0.5);
+    spool.translate(0.17, 6.22, 0);
+    insParts.push(spool);
     const epInsulators = mergeSimpleGeos(insParts);
 
-    const lBrkGeo = new THREE.BoxGeometry(1.35, 0.07, 0.07);
-    lBrkGeo.rotateZ(0.18);
-    lBrkGeo.translate(0.65, 5.75, 0);
-    const lBulbGeo = new THREE.BoxGeometry(0.44, 0.11, 0.22);
-    lBulbGeo.translate(1.26, 5.84, 0);
-    const xfGeo = new THREE.BoxGeometry(0.68, 0.92, 0.58);
-    xfGeo.translate(-0.42, 4.15, 0);
+    // Swan-neck galvanized streetlamp arm + pole clamp + hooded luminaire cowl
+    const lClamp = new THREE.CylinderGeometry(0.145, 0.145, 0.14, 8);
+    lClamp.translate(0, 5.56, 0);
+    const lArm1 = new THREE.BoxGeometry(0.86, 0.06, 0.06);
+    lArm1.rotateZ(0.24);
+    lArm1.translate(0.41, 5.66, 0);
+    const lArm2 = new THREE.BoxGeometry(0.58, 0.055, 0.055);
+    lArm2.rotateZ(0.08);
+    lArm2.translate(1.06, 5.79, 0);
+    const lHood = new THREE.BoxGeometry(0.48, 0.085, 0.24);
+    lHood.translate(1.36, 5.83, 0);
+    const lBrkGeo = mergeSimpleGeos([lClamp, lArm1, lArm2, lHood]);
+
+    const lBulbGeo = new THREE.BoxGeometry(0.40, 0.05, 0.18);
+    lBulbGeo.translate(1.36, 5.775, 0);
+
+    // Pole-mounted Distribution Transformer (mounting channels + finned tank + HV ceramic bushings)
+    const xfTank = new THREE.BoxGeometry(0.66, 0.90, 0.54);
+    xfTank.translate(-0.44, 4.18, 0);
+    const xfMount = new THREE.BoxGeometry(0.48, 0.14, 0.34);
+    xfMount.translate(-0.18, 4.46, 0);
+    const xfMountLow = new THREE.BoxGeometry(0.48, 0.12, 0.34);
+    xfMountLow.translate(-0.18, 3.84, 0);
+    const xfFin = new THREE.BoxGeometry(0.76, 0.64, 0.62);
+    xfFin.translate(-0.44, 4.16, 0);
+    const xfBush1 = new THREE.CylinderGeometry(0.025, 0.042, 0.22, 6);
+    xfBush1.translate(-0.56, 4.72, -0.14);
+    const xfBush2 = new THREE.CylinderGeometry(0.025, 0.042, 0.22, 6);
+    xfBush2.translate(-0.44, 4.72, 0.0);
+    const xfBush3 = new THREE.CylinderGeometry(0.025, 0.042, 0.22, 6);
+    xfBush3.translate(-0.32, 4.72, 0.14);
+    const xfGeo = mergeSimpleGeos([xfTank, xfMount, xfMountLow, xfFin, xfBush1, xfBush2, xfBush3]);
 
     return {
       road2LaneGeo: roadMesh.geometry2Lane,
@@ -1144,12 +1759,16 @@ export default function MountainRoad({ isMobile = false }: { isMobile?: boolean 
       bridgeDeckGeo: roadMesh.bridgeDeckGeo,
       bridgeCurbGeo: roadMesh.bridgeCurbGeo,
       vergeGeo: vGeo,
+      markingsGeo: mGeo,
+      townKerbsGeo: tkGeo,
       vergeTex: vTex,
       vergeNormal: vNorm,
       concreteTexHandle: cTexHandle,
       concreteNormalHandle: cNormHandle,
       masonryTexHandle: mTexHandle,
+      fenceWoodTex: fWoodTex,
       crosswalkTex: cwTex,
+      milestoneAtlasTex: msAtlasTex,
       crosswalkSlabs: cwSlabs,
       bridgeJoints: joints,
       railBeamGeo: beamGeo,
@@ -1161,11 +1780,17 @@ export default function MountainRoad({ isMobile = false }: { isMobile?: boolean 
       breakerTex: sbTex,
       postGeo: pGeo,
       delineatorGeo: delGeo,
+      guardrailTermGeo: gTermGeo,
+      guardrailTermBandGeo: gTermBandGeo,
+      roadStudBodyGeo: rStudBodyGeo,
+      roadStudLensGeo: rStudLensGeo,
+      drainGrateGeo: dGrateGeo,
       medianBaseGeo: mBaseGeo,
       medianCapGeo: mCapGeo,
       medianNoseGeo: mNoseGeo,
       retainingWallGeo: rWallGeo,
       retainingCapGeo: rCapGeo,
+      retainingButtressGeo: rButtressGeo,
       edgeMarkerGeo: eMarkerGeo,
       edgeMarkerBandGeo: eMarkerBandGeo,
       signCircleFrontGeo: sCircFront,
@@ -1175,8 +1800,13 @@ export default function MountainRoad({ isMobile = false }: { isMobile?: boolean 
       signFootingGeo: sFootGeo,
       milestoneBaseGeo: msBase,
       milestoneCapGeo: msCap,
-      poleMastGeo: epMast,
-      poleArmGeo: epArm,
+      milestonePlaqueGeo: msPlaqueGeo,
+      hectometreBaseGeo: hmBaseGeo,
+      hectometreBandGeo: hmBandGeo,
+      concPoleMastGeo: cPoleMast,
+      concPoleArmGeo: cPoleArm,
+      woodPoleMastGeo: wPoleMast,
+      woodPoleArmGeo: wPoleArm,
       poleInsulatorGeo: epInsulators,
       lampBracketGeo: lBrkGeo,
       lampBulbGeo: lBulbGeo,
@@ -1190,6 +1820,9 @@ export default function MountainRoad({ isMobile = false }: { isMobile?: boolean 
         spurTownMat,
         spurPlainMat,
         vergeMat,
+        markingsMat,
+        townKerbsMat,
+        milestonePlaqueMat,
         bridgeDeckMat,
         bridgeCurbMat,
         bridgePierMat,
@@ -1208,7 +1841,7 @@ export default function MountainRoad({ isMobile = false }: { isMobile?: boolean 
       signFaceMats: sFaceMats,
       cloudTimeUniform: cTimeUniform,
     };
-  }, [gl, isMobile, worldProps.electricPoles, worldProps.spurRoads]);
+  }, [gl, isMobile, worldProps.electricPoles, worldProps.milestones, worldProps.spurRoads]);
 
   useEffect(() => {
     const dummy = new THREE.Object3D();
@@ -1233,6 +1866,69 @@ export default function MountainRoad({ isMobile = false }: { isMobile?: boolean 
       }
       postsRef.current.computeBoundingSphere();
       delineatorRef.current.computeBoundingSphere();
+    }
+
+    if (
+      guardrailTermRef.current &&
+      guardrailTermBandRef.current &&
+      worldProps.guardrailTerminals.length > 0
+    ) {
+      for (let i = 0; i < worldProps.guardrailTerminals.length; i++) {
+        const gt = worldProps.guardrailTerminals[i];
+        dummy.position.set(gt.position[0], gt.position[1], gt.position[2]);
+        dummy.rotation.set(0, gt.rotationY, 0);
+        dummy.scale.set(1, 1, 1);
+        dummy.updateMatrix();
+        guardrailTermRef.current.setMatrixAt(i, dummy.matrix);
+        guardrailTermBandRef.current.setMatrixAt(i, dummy.matrix);
+        color.set(gt.isBridgeApproach ? '#ef4444' : '#facc15');
+        guardrailTermBandRef.current.setColorAt(i, color);
+      }
+      guardrailTermRef.current.instanceMatrix.needsUpdate = true;
+      guardrailTermBandRef.current.instanceMatrix.needsUpdate = true;
+      if (guardrailTermBandRef.current.instanceColor) {
+        guardrailTermBandRef.current.instanceColor.needsUpdate = true;
+      }
+      guardrailTermRef.current.computeBoundingSphere();
+      guardrailTermBandRef.current.computeBoundingSphere();
+    }
+
+    if (
+      roadStudBodyRef.current &&
+      roadStudLensRef.current &&
+      worldProps.roadStuds.length > 0
+    ) {
+      for (let i = 0; i < worldProps.roadStuds.length; i++) {
+        const rs = worldProps.roadStuds[i];
+        dummy.position.set(rs.position[0], rs.position[1], rs.position[2]);
+        dummy.rotation.set(0, rs.rotationY, 0);
+        dummy.scale.set(1, 1, 1);
+        dummy.updateMatrix();
+        roadStudBodyRef.current.setMatrixAt(i, dummy.matrix);
+        roadStudLensRef.current.setMatrixAt(i, dummy.matrix);
+        color.set(rs.color);
+        roadStudLensRef.current.setColorAt(i, color);
+      }
+      roadStudBodyRef.current.instanceMatrix.needsUpdate = true;
+      roadStudLensRef.current.instanceMatrix.needsUpdate = true;
+      if (roadStudLensRef.current.instanceColor) {
+        roadStudLensRef.current.instanceColor.needsUpdate = true;
+      }
+      roadStudBodyRef.current.computeBoundingSphere();
+      roadStudLensRef.current.computeBoundingSphere();
+    }
+
+    if (drainGrateRef.current && worldProps.drainGrates.length > 0) {
+      for (let i = 0; i < worldProps.drainGrates.length; i++) {
+        const dg = worldProps.drainGrates[i];
+        dummy.position.set(dg.position[0], dg.position[1], dg.position[2]);
+        dummy.rotation.set(0, dg.rotationY, 0);
+        dummy.scale.set(1, 1, 1);
+        dummy.updateMatrix();
+        drainGrateRef.current.setMatrixAt(i, dummy.matrix);
+      }
+      drainGrateRef.current.instanceMatrix.needsUpdate = true;
+      drainGrateRef.current.computeBoundingSphere();
     }
 
     if (medianBaseRef.current && medianCapRef.current && worldProps.medianBlocks.length > 0) {
@@ -1294,6 +1990,19 @@ export default function MountainRoad({ isMobile = false }: { isMobile?: boolean 
       retainingCapRef.current.computeBoundingSphere();
     }
 
+    if (retainingButtressRef.current && retainingButtresses.length > 0) {
+      for (let i = 0; i < retainingButtresses.length; i++) {
+        const rw = retainingButtresses[i];
+        dummy.position.set(rw.position[0], rw.position[1] - 0.04, rw.position[2]);
+        dummy.rotation.set(0, rw.rotationY, 0);
+        dummy.scale.set(rw.width + 0.36, rw.height * 0.96, 0.56);
+        dummy.updateMatrix();
+        retainingButtressRef.current.setMatrixAt(i, dummy.matrix);
+      }
+      retainingButtressRef.current.instanceMatrix.needsUpdate = true;
+      retainingButtressRef.current.computeBoundingSphere();
+    }
+
     if (
       edgeMarkerRef.current &&
       edgeMarkerBandRef.current &&
@@ -1322,6 +2031,7 @@ export default function MountainRoad({ isMobile = false }: { isMobile?: boolean 
     if (
       milestoneBaseRef.current &&
       milestoneCapRef.current &&
+      milestonePlaqueRef.current &&
       worldProps.milestones.length > 0
     ) {
       for (let i = 0; i < worldProps.milestones.length; i++) {
@@ -1332,53 +2042,90 @@ export default function MountainRoad({ isMobile = false }: { isMobile?: boolean 
         dummy.updateMatrix();
         milestoneBaseRef.current.setMatrixAt(i, dummy.matrix);
         milestoneCapRef.current.setMatrixAt(i, dummy.matrix);
+        milestonePlaqueRef.current.setMatrixAt(i, dummy.matrix);
         color.set(ms.capColor);
         milestoneCapRef.current.setColorAt(i, color);
       }
       milestoneBaseRef.current.instanceMatrix.needsUpdate = true;
       milestoneCapRef.current.instanceMatrix.needsUpdate = true;
+      milestonePlaqueRef.current.instanceMatrix.needsUpdate = true;
       if (milestoneCapRef.current.instanceColor) {
         milestoneCapRef.current.instanceColor.needsUpdate = true;
       }
       milestoneBaseRef.current.computeBoundingSphere();
       milestoneCapRef.current.computeBoundingSphere();
+      milestonePlaqueRef.current.computeBoundingSphere();
     }
 
     if (
-      poleMastRef.current &&
-      poleArmRef.current &&
-      poleInsulatorRef.current &&
-      worldProps.electricPoles.length > 0
+      hectometreBaseRef.current &&
+      hectometreBandRef.current &&
+      worldProps.hectometreStones.length > 0
     ) {
+      for (let i = 0; i < worldProps.hectometreStones.length; i++) {
+        const hm = worldProps.hectometreStones[i];
+        dummy.position.set(hm.position[0], hm.position[1], hm.position[2]);
+        dummy.rotation.set(0, hm.rotationY, 0);
+        dummy.scale.set(1, 1, 1);
+        dummy.updateMatrix();
+        hectometreBaseRef.current.setMatrixAt(i, dummy.matrix);
+        hectometreBandRef.current.setMatrixAt(i, dummy.matrix);
+        color.set(hm.bandColor);
+        hectometreBandRef.current.setColorAt(i, color);
+      }
+      hectometreBaseRef.current.instanceMatrix.needsUpdate = true;
+      hectometreBandRef.current.instanceMatrix.needsUpdate = true;
+      if (hectometreBandRef.current.instanceColor) {
+        hectometreBandRef.current.instanceColor.needsUpdate = true;
+      }
+      hectometreBaseRef.current.computeBoundingSphere();
+      hectometreBandRef.current.computeBoundingSphere();
+    }
+
+    if (concretePoleMastRef.current && concretePoleArmRef.current && concretePoles.length > 0) {
+      for (let i = 0; i < concretePoles.length; i++) {
+        const ep = concretePoles[i];
+        dummy.position.set(ep.position[0], ep.position[1], ep.position[2]);
+        dummy.rotation.set(0, ep.rotationY, 0);
+        dummy.scale.set(1, 1, 1);
+        dummy.updateMatrix();
+        concretePoleMastRef.current.setMatrixAt(i, dummy.matrix);
+        concretePoleArmRef.current.setMatrixAt(i, dummy.matrix);
+      }
+      concretePoleMastRef.current.instanceMatrix.needsUpdate = true;
+      concretePoleArmRef.current.instanceMatrix.needsUpdate = true;
+      concretePoleMastRef.current.computeBoundingSphere();
+      concretePoleArmRef.current.computeBoundingSphere();
+    }
+
+    if (woodPoleMastRef.current && woodPoleArmRef.current && woodPoles.length > 0) {
+      for (let i = 0; i < woodPoles.length; i++) {
+        const ep = woodPoles[i];
+        dummy.position.set(ep.position[0], ep.position[1], ep.position[2]);
+        // Subtle organic lean on rural timber poles
+        const leanZ = ((i % 5) - 2) * 0.008;
+        dummy.rotation.set(0, ep.rotationY, leanZ, 'YXZ');
+        dummy.scale.set(1, 1, 1);
+        dummy.updateMatrix();
+        woodPoleMastRef.current.setMatrixAt(i, dummy.matrix);
+        woodPoleArmRef.current.setMatrixAt(i, dummy.matrix);
+      }
+      woodPoleMastRef.current.instanceMatrix.needsUpdate = true;
+      woodPoleArmRef.current.instanceMatrix.needsUpdate = true;
+      woodPoleMastRef.current.computeBoundingSphere();
+      woodPoleArmRef.current.computeBoundingSphere();
+    }
+
+    if (poleInsulatorRef.current && worldProps.electricPoles.length > 0) {
       for (let i = 0; i < worldProps.electricPoles.length; i++) {
         const ep = worldProps.electricPoles[i];
         dummy.position.set(ep.position[0], ep.position[1], ep.position[2]);
         dummy.rotation.set(0, ep.rotationY, 0);
         dummy.scale.set(1, 1, 1);
         dummy.updateMatrix();
-        poleMastRef.current.setMatrixAt(i, dummy.matrix);
-        poleArmRef.current.setMatrixAt(i, dummy.matrix);
         poleInsulatorRef.current.setMatrixAt(i, dummy.matrix);
-
-        if (ep.poleType === 'concrete') {
-          color.set('#cbd5e1');
-          poleMastRef.current.setColorAt(i, color);
-          color.set('#475569');
-          poleArmRef.current.setColorAt(i, color);
-        } else {
-          color.set('#6b472b');
-          poleMastRef.current.setColorAt(i, color);
-          color.set('#5a3c22');
-          poleArmRef.current.setColorAt(i, color);
-        }
       }
-      poleMastRef.current.instanceMatrix.needsUpdate = true;
-      poleArmRef.current.instanceMatrix.needsUpdate = true;
       poleInsulatorRef.current.instanceMatrix.needsUpdate = true;
-      if (poleMastRef.current.instanceColor) poleMastRef.current.instanceColor.needsUpdate = true;
-      if (poleArmRef.current.instanceColor) poleArmRef.current.instanceColor.needsUpdate = true;
-      poleMastRef.current.computeBoundingSphere();
-      poleArmRef.current.computeBoundingSphere();
       poleInsulatorRef.current.computeBoundingSphere();
     }
 
@@ -1410,7 +2157,7 @@ export default function MountainRoad({ isMobile = false }: { isMobile?: boolean 
       transformerRef.current.instanceMatrix.needsUpdate = true;
       transformerRef.current.computeBoundingSphere();
     }
-  }, [worldProps, lampPoles, transformerPoles]);
+  }, [worldProps, retainingButtresses, concretePoles, woodPoles, lampPoles, transformerPoles]);
 
   useEffect(() => {
     cloudTimeRef.current = cloudTimeUniform;
@@ -1436,23 +2183,34 @@ export default function MountainRoad({ isMobile = false }: { isMobile?: boolean 
       bridgeDeckGeo.dispose();
       bridgeCurbGeo.dispose();
       vergeGeo.dispose();
+      markingsGeo.dispose();
+      townKerbsGeo.dispose();
       vergeTex.dispose();
       vergeNormal.dispose();
       concreteTexHandle.release();
       concreteNormalHandle.release();
       masonryTexHandle.release();
+      fenceWoodTex.map.dispose();
+      fenceWoodTex.normalMap.dispose();
       crosswalkTex.dispose();
+      milestoneAtlasTex.dispose();
       railBeamGeo.dispose();
       drainCurbGeo.dispose();
       wireGeo.dispose();
       spurGeos.forEach((g) => g.dispose());
       postGeo.dispose();
       delineatorGeo.dispose();
+      guardrailTermGeo.dispose();
+      guardrailTermBandGeo.dispose();
+      roadStudBodyGeo.dispose();
+      roadStudLensGeo.dispose();
+      drainGrateGeo.dispose();
       medianBaseGeo.dispose();
       medianCapGeo.dispose();
       medianNoseGeo.dispose();
       retainingWallGeo.dispose();
       retainingCapGeo.dispose();
+      retainingButtressGeo.dispose();
       edgeMarkerGeo.dispose();
       edgeMarkerBandGeo.dispose();
       signCircleFrontGeo.dispose();
@@ -1462,8 +2220,13 @@ export default function MountainRoad({ isMobile = false }: { isMobile?: boolean 
       signFootingGeo.dispose();
       milestoneBaseGeo.dispose();
       milestoneCapGeo.dispose();
-      poleMastGeo.dispose();
-      poleArmGeo.dispose();
+      milestonePlaqueGeo.dispose();
+      hectometreBaseGeo.dispose();
+      hectometreBandGeo.dispose();
+      concPoleMastGeo.dispose();
+      concPoleArmGeo.dispose();
+      woodPoleMastGeo.dispose();
+      woodPoleArmGeo.dispose();
       poleInsulatorGeo.dispose();
       lampBracketGeo.dispose();
       lampBulbGeo.dispose();
@@ -1489,23 +2252,33 @@ export default function MountainRoad({ isMobile = false }: { isMobile?: boolean 
     bridgeDeckGeo,
     bridgeCurbGeo,
     vergeGeo,
+    markingsGeo,
+    townKerbsGeo,
     vergeTex,
     vergeNormal,
     concreteTexHandle,
     concreteNormalHandle,
     masonryTexHandle,
+    fenceWoodTex,
     crosswalkTex,
+    milestoneAtlasTex,
     railBeamGeo,
     drainCurbGeo,
     wireGeo,
     spurGeos,
     postGeo,
     delineatorGeo,
+    guardrailTermGeo,
+    guardrailTermBandGeo,
+    roadStudBodyGeo,
+    roadStudLensGeo,
+    drainGrateGeo,
     medianBaseGeo,
     medianCapGeo,
     medianNoseGeo,
     retainingWallGeo,
     retainingCapGeo,
+    retainingButtressGeo,
     edgeMarkerGeo,
     edgeMarkerBandGeo,
     signCircleFrontGeo,
@@ -1515,8 +2288,13 @@ export default function MountainRoad({ isMobile = false }: { isMobile?: boolean 
     signFootingGeo,
     milestoneBaseGeo,
     milestoneCapGeo,
-    poleMastGeo,
-    poleArmGeo,
+    milestonePlaqueGeo,
+    hectometreBaseGeo,
+    hectometreBandGeo,
+    concPoleMastGeo,
+    concPoleArmGeo,
+    woodPoleMastGeo,
+    woodPoleArmGeo,
     poleInsulatorGeo,
     lampBracketGeo,
     lampBulbGeo,
@@ -1544,6 +2322,12 @@ export default function MountainRoad({ isMobile = false }: { isMobile?: boolean 
 
       {/* Flared T-Junction Bell-Mouth Aprons */}
       <mesh geometry={junctionApronGeo} material={roadMaterials.junctionApronMat} receiveShadow />
+
+      {/* Coherent Spline-Aligned Dynamic Markings (Mountain No-Overtaking Lines, Junction Stop Bars, Breaker Approaches) */}
+      <mesh geometry={markingsGeo} material={roadMaterials.markingsMat} receiveShadow />
+
+      {/* Jorhat Town Alternating Painted Urban Concrete Kerbs */}
+      <mesh geometry={townKerbsGeo} material={roadMaterials.townKerbsMat} receiveShadow />
 
       {/* Jorhat Town Pedestrian Zebra Crosswalks & Stop Bars */}
       {crosswalkSlabs.map((cw, idx) => (
@@ -1683,8 +2467,17 @@ export default function MountainRoad({ isMobile = false }: { isMobile?: boolean 
         />
       ))}
 
-      {/* Roadside Concrete Drainage V-Channels */}
+      {/* Roadside Concrete Drainage V-Channels & Instanced Cast-Iron Storm-Drain Grates */}
       <mesh geometry={drainCurbGeo} material={roadMaterials.drainMat} receiveShadow />
+      {worldProps.drainGrates.length > 0 && (
+        <instancedMesh
+          ref={drainGrateRef}
+          args={[drainGrateGeo, undefined, worldProps.drainGrates.length]}
+          receiveShadow
+        >
+          <meshStandardMaterial color="#272b30" metalness={0.58} roughness={0.60} />
+        </instancedMesh>
+      )}
 
       {/* Countryside & Hill Concrete Wingwall Drainage Culverts & Stone Riprap Aprons */}
       {worldProps.culverts.map((c, idx) => (
@@ -1786,6 +2579,48 @@ export default function MountainRoad({ isMobile = false }: { isMobile?: boolean 
         </>
       )}
 
+      {/* Anchored Guardrail End Terminals & Hazard Reflector Collars */}
+      {worldProps.guardrailTerminals.length > 0 && (
+        <>
+          <instancedMesh
+            ref={guardrailTermRef}
+            args={[guardrailTermGeo, undefined, worldProps.guardrailTerminals.length]}
+            receiveShadow
+          >
+            <meshStandardMaterial color="#8c95a2" metalness={0.62} roughness={0.44} />
+          </instancedMesh>
+          <instancedMesh
+            ref={guardrailTermBandRef}
+            args={[guardrailTermBandGeo, undefined, worldProps.guardrailTerminals.length]}
+          >
+            <meshStandardMaterial roughness={0.34} metalness={0.12} />
+          </instancedMesh>
+        </>
+      )}
+
+      {/* 3D Reflective Cat's-Eye Road Studs */}
+      {worldProps.roadStuds.length > 0 && (
+        <>
+          <instancedMesh
+            ref={roadStudBodyRef}
+            args={[roadStudBodyGeo, undefined, worldProps.roadStuds.length]}
+          >
+            <meshStandardMaterial color="#475569" metalness={0.74} roughness={0.36} />
+          </instancedMesh>
+          <instancedMesh
+            ref={roadStudLensRef}
+            args={[roadStudLensGeo, undefined, worldProps.roadStuds.length]}
+          >
+            <meshStandardMaterial
+              emissive="#334155"
+              emissiveIntensity={0.28}
+              roughness={0.18}
+              metalness={0.12}
+            />
+          </instancedMesh>
+        </>
+      )}
+
       {/* Region C Chamfered Concrete Jersey Median + Tapered Bullnose Ends */}
       {worldProps.medianBlocks.length > 0 && (
         <>
@@ -1816,7 +2651,7 @@ export default function MountainRoad({ isMobile = false }: { isMobile?: boolean 
         </instancedMesh>
       )}
 
-      {/* Coursed Stone Masonry Mountain Road-Cut Retaining Walls + Concrete Coping Caps */}
+      {/* Coursed Stone Masonry Mountain Road-Cut Retaining Walls + Coping Caps + Masonry Buttresses */}
       {worldProps.retainingWalls.length > 0 && (
         <>
           <instancedMesh
@@ -1832,6 +2667,15 @@ export default function MountainRoad({ isMobile = false }: { isMobile?: boolean 
             material={roadMaterials.bridgeCurbMat}
             receiveShadow
           />
+          {retainingButtresses.length > 0 && (
+            <instancedMesh
+              ref={retainingButtressRef}
+              args={[retainingButtressGeo, undefined, retainingButtresses.length]}
+              material={roadMaterials.retainingMat}
+              castShadow={false}
+              receiveShadow
+            />
+          )}
         </>
       )}
 
@@ -1854,7 +2698,7 @@ export default function MountainRoad({ isMobile = false }: { isMobile?: boolean 
         </>
       )}
 
-      {/* Indian Highway & State Road Km Milestones */}
+      {/* Indian Highway & State Road Km Milestones + Numbered Distance Plaques + 200m Hectometre Stones */}
       {worldProps.milestones.length > 0 && (
         <>
           <instancedMesh
@@ -1871,47 +2715,111 @@ export default function MountainRoad({ isMobile = false }: { isMobile?: boolean 
           >
             <meshStandardMaterial roughness={0.68} />
           </instancedMesh>
+          <instancedMesh
+            ref={milestonePlaqueRef}
+            args={[milestonePlaqueGeo, roadMaterials.milestonePlaqueMat, worldProps.milestones.length]}
+            castShadow={false}
+          />
+        </>
+      )}
+      {worldProps.hectometreStones.length > 0 && (
+        <>
+          <instancedMesh
+            ref={hectometreBaseRef}
+            args={[hectometreBaseGeo, undefined, worldProps.hectometreStones.length]}
+            receiveShadow
+          >
+            <meshStandardMaterial map={concreteTexHandle.texture} color="#e2e8f0" roughness={0.86} />
+          </instancedMesh>
+          <instancedMesh
+            ref={hectometreBandRef}
+            args={[hectometreBandGeo, undefined, worldProps.hectometreStones.length]}
+          >
+            <meshStandardMaterial roughness={0.68} />
+          </instancedMesh>
         </>
       )}
 
-      {/* Electric Poles (Wood vs Concrete), Braced Cross-Arms, Ceramic Insulators, Streetlights, Transformers & 3-Phase Overhead Wires */}
+      {/* Electric Poles (Differentiated Concrete vs Wood), Braced Cross-Arms, Multi-Shed Insulators, Streetlights, Transformers & Overhead Wires */}
       {worldProps.electricPoles.length > 0 && (
         <>
-          <instancedMesh
-            ref={poleMastRef}
-            args={[poleMastGeo, undefined, worldProps.electricPoles.length]}
-            castShadow
-          >
-            <meshStandardMaterial map={concreteTexHandle.texture} color="#ffffff" roughness={0.86} />
-          </instancedMesh>
-          <instancedMesh
-            ref={poleArmRef}
-            args={[poleArmGeo, undefined, worldProps.electricPoles.length]}
-          >
-            <meshStandardMaterial color="#ffffff" metalness={0.32} roughness={0.56} />
-          </instancedMesh>
+          {concretePoles.length > 0 && (
+            <>
+              <instancedMesh
+                ref={concretePoleMastRef}
+                args={[concPoleMastGeo, undefined, concretePoles.length]}
+                castShadow
+              >
+                <meshStandardMaterial
+                  map={concreteTexHandle.texture}
+                  normalMap={concreteNormalHandle.texture}
+                  normalScale={new THREE.Vector2(0.45, 0.45)}
+                  color="#cfd6de"
+                  roughness={0.86}
+                />
+              </instancedMesh>
+              <instancedMesh
+                ref={concretePoleArmRef}
+                args={[concPoleArmGeo, undefined, concretePoles.length]}
+                castShadow={false}
+              >
+                <meshStandardMaterial color="#64748b" metalness={0.68} roughness={0.42} />
+              </instancedMesh>
+            </>
+          )}
+          {woodPoles.length > 0 && (
+            <>
+              <instancedMesh
+                ref={woodPoleMastRef}
+                args={[woodPoleMastGeo, undefined, woodPoles.length]}
+                castShadow
+              >
+                <meshStandardMaterial
+                  map={fenceWoodTex.map}
+                  normalMap={fenceWoodTex.normalMap}
+                  normalScale={new THREE.Vector2(0.55, 0.55)}
+                  color="#6e4c30"
+                  roughness={0.92}
+                />
+              </instancedMesh>
+              <instancedMesh
+                ref={woodPoleArmRef}
+                args={[woodPoleArmGeo, undefined, woodPoles.length]}
+                castShadow={false}
+              >
+                <meshStandardMaterial
+                  map={fenceWoodTex.map}
+                  color="#5c3f26"
+                  roughness={0.9}
+                />
+              </instancedMesh>
+            </>
+          )}
           <instancedMesh
             ref={poleInsulatorRef}
             args={[poleInsulatorGeo, undefined, worldProps.electricPoles.length]}
+            castShadow={false}
           >
-            <meshStandardMaterial color="#64748b" roughness={0.28} metalness={0.18} />
+            <meshStandardMaterial color="#64748b" roughness={0.26} metalness={0.22} />
           </instancedMesh>
           {lampPoles.length > 0 && (
             <>
               <instancedMesh
                 ref={lampBracketRef}
                 args={[lampBracketGeo, undefined, lampPoles.length]}
+                castShadow={false}
               >
                 <meshStandardMaterial color="#64748b" metalness={0.72} roughness={0.38} />
               </instancedMesh>
               <instancedMesh
                 ref={lampBulbRef}
                 args={[lampBulbGeo, undefined, lampPoles.length]}
+                castShadow={false}
               >
                 <meshStandardMaterial
                   color="#fef3c7"
                   emissive="#fbbf24"
-                  emissiveIntensity={0.65}
+                  emissiveIntensity={0.68}
                   roughness={0.25}
                 />
               </instancedMesh>
@@ -1923,7 +2831,7 @@ export default function MountainRoad({ isMobile = false }: { isMobile?: boolean 
               args={[transformerGeo, undefined, transformerPoles.length]}
               castShadow={!isMobile}
             >
-              <meshStandardMaterial color="#475569" metalness={0.45} roughness={0.58} />
+              <meshStandardMaterial color="#475569" metalness={0.48} roughness={0.56} />
             </instancedMesh>
           )}
           <lineSegments geometry={wireGeo}>
@@ -1962,8 +2870,15 @@ export default function MountainRoad({ isMobile = false }: { isMobile?: boolean 
           );
         }
 
-        const isCircle = sign.kind.startsWith('speed-');
-        const isTriangle = sign.kind === 'breaker-warn' || sign.kind === 'narrow-bridge';
+        const isCircle = sign.kind.startsWith('speed-') || sign.kind === 'no-overtake';
+        const isTriangle =
+          sign.kind === 'breaker-warn' ||
+          sign.kind === 'narrow-bridge' ||
+          sign.kind === 'steep-climb' ||
+          sign.kind === 'steep-descent' ||
+          sign.kind === 'hairpin-left' ||
+          sign.kind === 'hairpin-right' ||
+          sign.kind === 'pedestrian-warn';
 
         return (
           <group

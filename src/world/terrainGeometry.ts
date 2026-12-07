@@ -724,22 +724,24 @@ export function shouldHaveGuardrailOnRoad(
     if (nt >= 0.01 && nt <= 0.095 && side === -1) return false;
     if (s.regionId === 'riverside' && side === 1) return false;
 
-    // On mountain & tea-hill stretches, only guard steep outer valley drop-offs so gentle hills & plateaus are accessible off-road
+    // On mountain & tea-hill stretches, guard steep valley drop-offs and exposed outer bends while leaving gentle slopes open
     if (s.regionId === 'northeast-mountains' || s.regionId === 'tea-gardens') {
       const outerX = s.point.x + s.right.x * side * (s.halfWidth + 22.0);
       const outerZ = s.point.z + s.right.z * side * (s.halfWidth + 22.0);
       const outerY = getBaseLandscapeHeight(outerX, outerZ);
-      return outerY < s.point.y - 4.8;
+      const isOuterBend = side * s.curvature < -0.028;
+      return outerY < s.point.y - (isOuterBend ? 3.6 : 4.8);
     }
     return true;
   }
 
-  // Secondary roads: only protect genuinely steep outer cliff drops; leave grassy hillsides & trailheads open
+  // Secondary roads: protect steep outer cliff drops & sharp exposed hill bends; leave grassy hillsides & trailheads open
   if (road.id === 'hill-valley-connector' || s.point.y > 14.5) {
     const outerX = s.point.x + s.right.x * side * (s.halfWidth + 22.0);
     const outerZ = s.point.z + s.right.z * side * (s.halfWidth + 22.0);
     const outerY = getBaseLandscapeHeight(outerX, outerZ);
-    return outerY < s.point.y - 4.8;
+    const isOuterBend = side * s.curvature < -0.028;
+    return outerY < s.point.y - (isOuterBend ? 3.6 : 4.8);
   }
   return false;
 }

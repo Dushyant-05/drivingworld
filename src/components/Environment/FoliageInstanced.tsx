@@ -1286,24 +1286,26 @@ function buildTeaBushGeo(): THREE.BufferGeometry {
 function buildRoadsideShrubGeo(): THREE.BufferGeometry {
   return createLeafCardCluster(
     [
-      { x: 0.04, y: 0.72, z: 0.02, size: 1.92 },
-      { x: -0.62, y: 0.5, z: 0.42, size: 1.48 },
-      { x: 0.58, y: 0.54, z: -0.38, size: 1.44 },
-      { x: -0.22, y: 1.04, z: -0.22, size: 1.32 },
-      { x: 0.36, y: 0.42, z: 0.52, size: 1.22 },
+      { x: 0.08, y: 0.64, z: -0.04, size: 1.88 },
+      { x: -0.68, y: 0.44, z: 0.44, size: 1.54 },
+      { x: 0.66, y: 0.48, z: -0.42, size: 1.48 },
+      { x: -0.26, y: 1.06, z: -0.18, size: 1.36 },
+      { x: 0.42, y: 0.36, z: 0.58, size: 1.32 },
+      { x: -0.42, y: 0.78, z: -0.52, size: 1.18 },
     ],
-    [0, 0.56, 0],
+    [0, 0.52, 0],
   );
 }
 
 function buildUnderstoryPlantGeo(): THREE.BufferGeometry {
   return createLeafCardCluster(
     [
-      { x: 0, y: 0.46, z: 0, size: 1.32 },
-      { x: -0.38, y: 0.34, z: 0.26, size: 1.02 },
-      { x: 0.36, y: 0.38, z: -0.24, size: 0.98 },
+      { x: 0.04, y: 0.48, z: -0.02, size: 1.34 },
+      { x: -0.42, y: 0.30, z: 0.28, size: 1.08 },
+      { x: 0.38, y: 0.34, z: -0.26, size: 1.02 },
+      { x: -0.14, y: 0.56, z: -0.24, size: 0.88 },
     ],
-    [0, 0.32, 0],
+    [0, 0.30, 0],
   );
 }
 
@@ -1410,23 +1412,29 @@ function buildRiverStoneGeo(): THREE.BufferGeometry {
 }
 
 function buildGrassTuftGeo(): THREE.BufferGeometry {
-  const p1 = new THREE.PlaneGeometry(0.95, 0.72, 1, 2);
-  const pos1 = p1.attributes.position;
-  for (let v = 0; v < pos1.count; v++) {
-    const t = (pos1.getY(v) + 0.36) / 0.72;
-    pos1.setZ(v, t * t * 0.14);
+  const specs = [
+    { w: 0.98, h: 0.74, rotY: 0.12, tiltX: 0.08, ox: 0.0, oz: 0.0, bend: 0.15 },
+    { w: 0.86, h: 0.60, rotY: Math.PI * 0.52, tiltX: -0.10, ox: 0.07, oz: -0.05, bend: 0.14 },
+    { w: 0.78, h: 0.82, rotY: Math.PI * 0.27, tiltX: 0.11, ox: -0.06, oz: 0.06, bend: 0.18 },
+    { w: 0.90, h: 0.54, rotY: -Math.PI * 0.22, tiltX: -0.07, ox: -0.04, oz: -0.06, bend: 0.12 },
+  ];
+  const planes: THREE.BufferGeometry[] = [];
+  for (const sp of specs) {
+    const p = new THREE.PlaneGeometry(sp.w, sp.h, 1, 2);
+    const pos = p.attributes.position;
+    for (let v = 0; v < pos.count; v++) {
+      const t = (pos.getY(v) + sp.h * 0.5) / sp.h;
+      pos.setZ(v, t * t * sp.bend);
+    }
+    p.computeVertexNormals();
+    p.rotateX(sp.tiltX);
+    p.rotateY(sp.rotY);
+    p.translate(sp.ox, sp.h * 0.45, sp.oz);
+    planes.push(p);
   }
-  p1.computeVertexNormals();
-  p1.translate(0, 0.34, 0);
-  const p2 = p1.clone();
-  p2.rotateY(Math.PI * 0.5);
-  const p3 = p1.clone();
-  p3.rotateY(Math.PI * 0.25);
-  const merged = mergeGeometriesWithUV([p1, p2, p3]);
+  const merged = mergeGeometriesWithUV(planes);
   applySphericalNormals(merged, 0, 0.16, 0);
-  p1.dispose();
-  p2.dispose();
-  p3.dispose();
+  for (const p of planes) p.dispose();
   return merged;
 }
 
@@ -1441,7 +1449,7 @@ function applyFoliageShader(
   const foliageParams = {
     value: new THREE.Vector4(swayScale, heightScale, canopyTop, translucency),
   };
-  mat.customProgramCacheKey = () => 'foliage_v2';
+  mat.customProgramCacheKey = () => 'foliage_v3';
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uWindTime = windUniform;
     shader.uniforms.uFoliageParams = foliageParams;
@@ -1462,19 +1470,30 @@ function applyFoliageShader(
          #ifdef USE_INSTANCING
            vec4 instOrigin = instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0);
            float instanceSeed = fract(sin(instOrigin.x * 12.9898 + instOrigin.z * 78.233) * 43758.5453);
-           float swayPhase = instOrigin.x * 0.054 + instOrigin.z * 0.047 + position.x * 0.42 + uWindTime * (1.45 + instanceSeed * 0.55);
-           float gustWave = 0.65 + 0.55 * sin(instOrigin.x * 0.008 - instOrigin.z * 0.006 + uWindTime * 0.48 + instanceSeed * 3.14);
-           float microVortex = sin(uWindTime * 2.3 + instOrigin.x * 0.18) * cos(uWindTime * 1.7 + instOrigin.z * 0.18) * 0.18;
+           float windCoord = dot(instOrigin.xz, vec2(0.84, 0.54));
+           float gustFront = sin(windCoord * 0.022 - uWindTime * 0.62) * 0.56
+                           + sin(windCoord * 0.009 + instOrigin.z * 0.007 - uWindTime * 0.34) * 0.44;
+           float gustWave = 0.74 + 0.34 * gustFront;
+           float ridgeBoost = mix(1.0, 1.22, smoothstep(22.0, 48.0, instOrigin.y));
+           float townCalm = mix(1.0, 0.78, smoothstep(580.0, 760.0, instOrigin.z) * (1.0 - smoothstep(420.0, 580.0, abs(instOrigin.x))));
+           float regionalWind = ridgeBoost * townCalm;
+           float swayPhase = windCoord * 0.068 + position.x * 0.36 + uWindTime * (0.96 + instanceSeed * 0.28) + instanceSeed * 1.9;
+           float microVortex = sin(uWindTime * 1.45 + instOrigin.x * 0.14) * cos(uWindTime * 1.15 + instOrigin.z * 0.14) * 0.12;
          #else
-           float swayPhase = position.x * 0.5 + position.z * 0.5 + uWindTime * 1.65;
-           float gustWave = 0.85 + 0.3 * sin(uWindTime * 0.58);
+           float gustWave = 0.86 + 0.22 * sin(uWindTime * 0.52);
+           float regionalWind = 1.0;
+           float swayPhase = position.x * 0.45 + position.z * 0.45 + uWindTime * 1.15;
            float microVortex = 0.0;
          #endif
+         float hPin = smoothstep(0.03, 0.14, position.y);
          float heightWeight = clamp(position.y * uFoliageParams.y, 0.0, 1.0);
-         float swayAmt = heightWeight * heightWeight * uFoliageParams.x * (gustWave + microVortex);
-         float leafFlutter = sin(swayPhase * 2.8 + position.y * 1.9) * 0.28 * swayAmt;
-         transformed.x += sin(swayPhase) * swayAmt + leafFlutter;
-         transformed.z += cos(swayPhase * 0.78) * swayAmt * 0.78 + leafFlutter * 0.65;`,
+         float swayAmt = hPin * heightWeight * heightWeight * uFoliageParams.x * (gustWave + microVortex) * regionalWind;
+         float leafFlutter = sin(swayPhase * 2.25 + position.x * 1.35 + position.y * 1.75) * 0.20 * swayAmt;
+         float dx = sin(swayPhase) * swayAmt * 0.84 + cos(swayPhase * 0.62) * swayAmt * 0.18 + leafFlutter;
+         float dz = sin(swayPhase * 0.88 + 0.45) * swayAmt * 0.58 + leafFlutter * 0.55;
+         transformed.x += dx;
+         transformed.z += dz;
+         transformed.y -= (dx * dx + dz * dz) * 0.075;`,
       )
       .replace(
         '#include <project_vertex>',
@@ -1912,7 +1931,7 @@ export default function FoliageInstanced({
       roughness: 0.76,
       side: THREE.DoubleSide,
     });
-    applyFoliageShader(teaBush, uniform, 0.08, 0.65, 1.35, 0.28);
+    applyFoliageShader(teaBush, uniform, 0.095, 0.68, 1.35, 0.28);
 
     const albiziaTrunk = new THREE.MeshStandardMaterial({
       map: tSet.barkMap,
@@ -2729,8 +2748,9 @@ export default function FoliageInstanced({
   }, [graphicsQuality, isMobile, syncCoreMountLOD, telemetryRef]);
 
   useFrame((_, delta) => {
-    if (graphicsQuality !== 'low' && windUniformRef.current) {
-      windUniformRef.current.value += Math.min(delta, 0.05);
+    if (windUniformRef.current) {
+      const dt = Math.min(delta, 0.05);
+      windUniformRef.current.value += graphicsQuality === 'low' ? dt * 0.65 : dt;
     }
 
     const tel = telemetryRef.current;

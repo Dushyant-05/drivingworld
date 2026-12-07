@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Camera, Eye, EyeOff, MapPin, RotateCcw, SlidersHorizontal } from 'lucide-react';
+import { Camera, Eye, EyeOff, RotateCcw, SlidersHorizontal } from 'lucide-react';
 import { roadSpline } from '@/src/world/roadSpline';
 import type { TouchControlAction } from '@/src/hooks/useControls';
 import type { CameraMode, SpeedUnit, TouchControlScale, VehicleTelemetry } from '@/src/types/game';
@@ -35,15 +35,12 @@ const MINIMAP_WORLD_SIZE = 3200;
 
 function MinimapCanvas({
   liveTelemetryRef,
-  regionName,
   compact = false,
 }: {
   liveTelemetryRef: React.MutableRefObject<VehicleTelemetry | null>;
-  regionName: string;
   compact?: boolean;
 }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const regionLabelRef = useRef<HTMLSpanElement | null>(null);
   const mapData = useMemo(() => roadSpline.getMapData(), []);
 
   useEffect(() => {
@@ -128,10 +125,6 @@ function MinimapCanvas({
       const qz = tel?.quaternion[2] ?? 0;
       const qw = tel?.quaternion[3] ?? 1;
 
-      if (tel?.regionName && regionLabelRef.current && regionLabelRef.current.textContent !== tel.regionName) {
-        regionLabelRef.current.textContent = tel.regionName;
-      }
-
       const fx = -2 * (qx * qz + qw * qy);
       const fz = 2 * (qx * qx + qy * qy) - 1;
       const heading = Math.atan2(fx, -fz);
@@ -194,14 +187,6 @@ function MinimapCanvas({
           ref={canvasRef}
           className="block w-full aspect-square"
         />
-      </div>
-      <div
-        className={`flex items-center justify-center gap-1 px-1 py-0.5 sm:py-1 font-medium tracking-wide text-slate-200 truncate ${
-          compact ? 'text-[8.5px] sm:text-[9.5px]' : 'text-[9.5px]'
-        }`}
-      >
-        <MapPin className="w-2.5 h-2.5 text-amber-400 shrink-0" />
-        <span ref={regionLabelRef} className="truncate">{regionName}</span>
       </div>
     </div>
   );
@@ -572,7 +557,6 @@ export default function DrivingHUD({
           <div className="shrink-0">
             <MinimapCanvas
               liveTelemetryRef={liveTelemetryRef}
-              regionName={telemetry.regionName}
               compact
             />
           </div>
@@ -614,7 +598,6 @@ export default function DrivingHUD({
         <div>
           <MinimapCanvas
             liveTelemetryRef={liveTelemetryRef}
-            regionName={telemetry.regionName}
           />
         </div>
 

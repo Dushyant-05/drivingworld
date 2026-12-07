@@ -54,6 +54,15 @@ export type IndianSignKind =
   | 'chevron-right'
   | 'breaker-warn'
   | 'narrow-bridge'
+  | 'steep-climb'
+  | 'steep-descent'
+  | 'hairpin-left'
+  | 'hairpin-right'
+  | 'no-overtake'
+  | 'pedestrian-warn'
+  | 'village-ahead'
+  | 'route-nh37'
+  | 'route-sh21'
   | 'tea-estate-sign'
   | 'junction-jorhat'
   | 'junction-tea'
@@ -90,6 +99,30 @@ export interface GuardrailPost {
   position: [number, number, number];
   rotationY: number;
   delineatorColor: string;
+}
+
+export interface GuardrailTerminal {
+  position: [number, number, number];
+  rotationY: number;
+  isBridgeApproach: boolean;
+}
+
+export interface RoadStudPlacement {
+  position: [number, number, number];
+  rotationY: number;
+  color: string;
+}
+
+export interface DrainGratePlacement {
+  position: [number, number, number];
+  rotationY: number;
+  isTown: boolean;
+}
+
+export interface HectometreStonePlacement {
+  position: [number, number, number];
+  rotationY: number;
+  bandColor: string;
 }
 
 export interface MedianBlock {
@@ -192,7 +225,12 @@ export type RoadsidePropKind =
   | 'tea-baskets'
   | 'bunting'
   | 'roadside-signpost'
-  | 'stone-marker';
+  | 'stone-marker'
+  | 'wooden-cart'
+  | 'bicycle-rack'
+  | 'water-drums'
+  | 'laundry-line'
+  | 'shop-crates';
 
 export interface RoadsidePropPlacement {
   kind: RoadsidePropKind;
@@ -251,6 +289,16 @@ export interface HedgeRowInstance {
   rotationY: number;
   pitchX: number;
   scale: [number, number, number];
+  tint: [number, number, number];
+}
+
+export interface IrrigationChannelSegment {
+  position: [number, number, number];
+  rotationY: number;
+  pitchX: number;
+  length: number;
+  width: number;
+  style: 'earthen' | 'bamboo-trough';
   tint: [number, number, number];
 }
 
@@ -358,8 +406,12 @@ export interface WorldPropsData {
   smallStones: RockInstanceData[];
   signs: SignPlacement[];
   milestones: MilestonePlacement[];
+  hectometreStones: HectometreStonePlacement[];
   electricPoles: ElectricPolePlacement[];
   guardrailPosts: GuardrailPost[];
+  guardrailTerminals: GuardrailTerminal[];
+  roadStuds: RoadStudPlacement[];
+  drainGrates: DrainGratePlacement[];
   medianBlocks: MedianBlock[];
   medianNoses: MedianNosePlacement[];
   retainingWalls: RetainingWallBlock[];
@@ -374,6 +426,7 @@ export interface WorldPropsData {
   footpathSlabs: FootpathSlab[];
   cropRows: CropRowInstance[];
   hedgeRows: HedgeRowInstance[];
+  irrigationChannels: IrrigationChannelSegment[];
   riverBoats: RiverBoatPlacement[];
   lotusPads: LotusPadPlacement[];
   wildlife: WildlifePlacement[];
@@ -485,8 +538,12 @@ export function getWorldPropsData(): WorldPropsData {
 
   const signs: SignPlacement[] = [];
   const milestones: MilestonePlacement[] = [];
+  const hectometreStones: HectometreStonePlacement[] = [];
   const electricPoles: ElectricPolePlacement[] = [];
   const guardrailPosts: GuardrailPost[] = [];
+  const guardrailTerminals: GuardrailTerminal[] = [];
+  const roadStuds: RoadStudPlacement[] = [];
+  const drainGrates: DrainGratePlacement[] = [];
   const medianBlocks: MedianBlock[] = [];
   const medianNoses: MedianNosePlacement[] = [];
   const retainingWalls: RetainingWallBlock[] = [];
@@ -501,6 +558,7 @@ export function getWorldPropsData(): WorldPropsData {
   const footpathSlabs: FootpathSlab[] = [];
   const cropRows: CropRowInstance[] = [];
   const hedgeRows: HedgeRowInstance[] = [];
+  const irrigationChannels: IrrigationChannelSegment[] = [];
   const riverBoats: RiverBoatPlacement[] = [];
   const lotusPads: LotusPadPlacement[] = [];
   const wildlife: WildlifePlacement[] = [];
@@ -547,6 +605,130 @@ export function getWorldPropsData(): WorldPropsData {
           ],
           rotationY: yaw,
           delineatorColor,
+        });
+      }
+    }
+
+    // Guardrail End Terminals (anchored fish-tail / bullnose shoes at barrier openings), Road Studs & Drainage Grates
+    const segCount = road.closed ? count : count - 1;
+    for (const side of [-1, 1] as const) {
+      for (let i = 0; i < segCount; i++) {
+        if (!shouldHaveGuardrailOnRoad(road, i, side)) continue;
+        const prevIdx = road.closed ? (i - 1 + count) % count : Math.max(0, i - 1);
+        const nextIdx = road.closed ? (i + 1) % count : Math.min(segCount - 1, i + 1);
+        const hasPrev = (road.closed || i > 0) && shouldHaveGuardrailOnRoad(road, prevIdx, side);
+        const hasNext =
+          (road.closed || i < segCount - 1) && shouldHaveGuardrailOnRoad(road, nextIdx, side);
+
+        if (!hasPrev) {
+          const s0 = road.samples[i];
+          const flareOff = s0.halfWidth + 1.48;
+          const fx = s0.point.x + s0.right.x * side * flareOff - s0.tangent.x * 1.15;
+          const fz = s0.point.z + s0.right.z * side * flareOff - s0.tangent.z * 1.15;
+          guardrailTerminals.push({
+            position: [fx, s0.point.y - 0.04, fz],
+            rotationY: Math.atan2(s0.tangent.x, s0.tangent.z),
+            isBridgeApproach: s0.isBridge,
+          });
+        }
+        if (!hasNext) {
+          const s1 = road.samples[(i + 1) % count];
+          const flareOff = s1.halfWidth + 1.48;
+          const fx = s1.point.x + s1.right.x * side * flareOff + s1.tangent.x * 1.15;
+          const fz = s1.point.z + s1.right.z * side * flareOff + s1.tangent.z * 1.15;
+          guardrailTerminals.push({
+            position: [fx, s1.point.y - 0.04, fz],
+            rotationY: Math.atan2(s1.tangent.x, s1.tangent.z) + Math.PI,
+            isBridgeApproach: s1.isBridge,
+          });
+        }
+      }
+    }
+
+    // 3D Reflective Cat's-Eye Road Studs & Cast-Iron Roadside Storm Drain Grates
+    const studStep = road.id === 'main' ? 3 : 4;
+    for (let i = 2; i < count - 2; i += studStep) {
+      const s = road.samples[i];
+      if (isNearJunction(s.point.x, s.point.z, 19)) continue;
+      const yaw = Math.atan2(s.tangent.x, s.tangent.z);
+
+      if (s.roadKind === 'highway-4lane') {
+        if (Math.abs(s.t - LANDMARK_T.TOLL_PLAZA) < 0.012) continue;
+        for (const laneLat of [-s.halfWidth * 0.48, s.halfWidth * 0.48]) {
+          roadStuds.push({
+            position: [
+              s.point.x + s.right.x * laneLat,
+              s.point.y + 0.008,
+              s.point.z + s.right.z * laneLat,
+            ],
+            rotationY: yaw,
+            color: '#f8fafc',
+          });
+        }
+        for (const medLat of [-0.66, 0.66]) {
+          roadStuds.push({
+            position: [
+              s.point.x + s.right.x * medLat,
+              s.point.y + 0.008,
+              s.point.z + s.right.z * medLat,
+            ],
+            rotationY: yaw,
+            color: '#facc15',
+          });
+        }
+      } else if (
+        s.isBridge ||
+        (s.regionId === 'northeast-mountains' && Math.abs(s.curvature) > 0.028) ||
+        (s.regionId === 'indian-town' && i % 6 === 0)
+      ) {
+        roadStuds.push({
+          position: [s.point.x, s.point.y + 0.008, s.point.z],
+          rotationY: yaw,
+          color: s.regionId === 'indian-town' ? '#f8fafc' : '#facc15',
+        });
+        if (s.isBridge || Math.abs(s.curvature) > 0.034) {
+          for (const side of [-1, 1] as const) {
+            const edgeLat = side * (s.halfWidth - 0.42);
+            const isOuterBend = side * s.curvature < -0.028;
+            roadStuds.push({
+              position: [
+                s.point.x + s.right.x * edgeLat,
+                s.point.y + 0.008,
+                s.point.z + s.right.z * edgeLat,
+              ],
+              rotationY: yaw,
+              color: s.isBridge || isOuterBend ? '#fb7185' : '#f8fafc',
+            });
+          }
+        }
+      }
+    }
+
+    const drainStep = road.id === 'main' ? 9 : 12;
+    for (let i = 4; i < count - 4; i += drainStep) {
+      const s = road.samples[i];
+      if (s.isBridge || isNearJunction(s.point.x, s.point.z, 20)) continue;
+      if (
+        road.id === 'main' &&
+        (Math.abs(s.t - LANDMARK_T.TOWN_INTERSECTION_1) < 0.006 ||
+          Math.abs(s.t - LANDMARK_T.TOWN_INTERSECTION_2) < 0.006)
+      ) {
+        continue;
+      }
+      const isTown = s.regionId === 'indian-town';
+      if (!isTown && s.regionId !== 'northeast-mountains') continue;
+      const yaw = Math.atan2(s.tangent.x, s.tangent.z);
+      for (const side of [-1, 1] as const) {
+        if (!isTown && i % 18 !== 0) continue;
+        const gLat = s.halfWidth + 0.52;
+        drainGrates.push({
+          position: [
+            s.point.x + s.right.x * side * gLat,
+            s.point.y - 0.145,
+            s.point.z + s.right.z * side * gLat,
+          ],
+          rotationY: yaw,
+          isTown,
         });
       }
     }
@@ -724,35 +906,78 @@ export function getWorldPropsData(): WorldPropsData {
     });
   }
 
-  // 4. Indian Road Signs (Speed limits, chevrons, bridge/tea/junction boards, Overhead Gantries)
+  // 3b. 200m Hectometre Boundary Stones placed cleanly between Km Milestones
+  for (let i = 20; i < ROAD_SAMPLES_COUNT - 20; i += 24) {
+    const s = roadSpline.samples[i];
+    if (s.regionId === 'indian-town' || s.isBridge) continue;
+    if (isNearJunction(s.point.x, s.point.z, 26)) continue;
+    const yaw = Math.atan2(s.tangent.x, s.tangent.z);
+    const offset = s.halfWidth + 1.38;
+    const x = s.point.x - s.right.x * offset;
+    const z = s.point.z - s.right.z * offset;
+    if (isInOrNearWater(x, z, 2.2)) continue;
+    let nearMilestone = false;
+    for (let m = 0; m < milestones.length; m++) {
+      const dx = milestones[m].position[0] - x;
+      const dz = milestones[m].position[2] - z;
+      if (dx * dx + dz * dz < 22 * 22) {
+        nearMilestone = true;
+        break;
+      }
+    }
+    if (nearMilestone) continue;
+    hectometreStones.push({
+      position: [x, Math.max(getTerrainHeight(x, z), s.point.y - 0.14), z],
+      rotationY: yaw + Math.PI,
+      bandColor: s.roadKind === 'highway-4lane' ? '#eab308' : '#15803d',
+    });
+  }
+
+  // 4. Indian Road Signs (IRC Speed limits, gradient/hairpin/overtaking warnings, route shields, village/estate/junction boards & Gantries)
   const speedSignSpecs: { roadId: RoadId; t: number; kind: IndianSignKind; side?: -1 | 1 }[] = [
-    { roadId: 'main', t: 0.02, kind: 'speed-60' },
+    { roadId: 'main', t: 0.016, kind: 'route-sh21' },
+    { roadId: 'main', t: 0.024, kind: 'speed-60' },
+    { roadId: 'main', t: 0.068, kind: 'village-ahead' },
     { roadId: 'main', t: 0.095, kind: 'tea-estate-sign' },
     { roadId: 'main', t: 0.14, kind: 'speed-60' },
+    { roadId: 'main', t: 0.232, kind: 'steep-climb' },
     { roadId: 'main', t: 0.25, kind: 'speed-40' },
+    { roadId: 'main', t: 0.275, kind: 'no-overtake' },
+    { roadId: 'main', t: 0.292, kind: 'hairpin-right' },
     { roadId: 'main', t: 0.305, kind: 'pass-sikkim' },
     { roadId: 'main', t: 0.334, kind: 'monastery-sign' },
+    { roadId: 'main', t: 0.374, kind: 'hairpin-left' },
     { roadId: 'main', t: 0.39, kind: 'speed-40' },
+    { roadId: 'main', t: 0.455, kind: 'steep-descent' },
+    { roadId: 'main', t: 0.49, kind: 'no-overtake' },
+    { roadId: 'main', t: 0.556, kind: 'route-nh37' },
     { roadId: 'main', t: 0.565, kind: 'speed-100' },
     { roadId: 'main', t: 0.625, kind: 'narrow-bridge' },
     { roadId: 'main', t: 0.672, kind: 'speed-40' },
     { roadId: 'main', t: 0.677, kind: 'breaker-warn' },
+    { roadId: 'main', t: 0.715, kind: 'route-nh37' },
     { roadId: 'main', t: 0.72, kind: 'speed-80' },
     { roadId: 'main', t: 0.785, kind: 'junction-jorhat' },
     { roadId: 'main', t: 0.805, kind: 'speed-30' },
     { roadId: 'main', t: 0.815, kind: 'breaker-warn' },
+    { roadId: 'main', t: 0.838, kind: 'pedestrian-warn' },
     { roadId: 'main', t: 0.87, kind: 'breaker-warn' },
+    { roadId: 'main', t: 0.873, kind: 'pedestrian-warn', side: -1 },
     { roadId: 'main', t: 0.92, kind: 'breaker-warn' },
     { roadId: 'main', t: 0.946, kind: 'narrow-bridge' },
+    { roadId: 'main', t: 0.978, kind: 'village-ahead' },
     { roadId: 'rural-tea-link', t: 0.12, kind: 'speed-40' },
     { roadId: 'rural-tea-link', t: 0.34, kind: 'tea-estate-sign' },
     { roadId: 'rural-tea-link', t: 0.43, kind: 'breaker-warn' },
     { roadId: 'central-valley-road', t: 0.14, kind: 'speed-80' },
+    { roadId: 'central-valley-road', t: 0.36, kind: 'route-sh21' },
     { roadId: 'central-valley-road', t: 0.64, kind: 'junction-tea' },
     { roadId: 'riverside-boulevard', t: 0.18, kind: 'speed-60' },
     { roadId: 'riverside-boulevard', t: 0.45, kind: 'narrow-bridge' },
+    { roadId: 'hill-valley-connector', t: 0.21, kind: 'steep-climb' },
     { roadId: 'hill-valley-connector', t: 0.25, kind: 'speed-40' },
     { roadId: 'hill-valley-connector', t: 0.31, kind: 'monastery-sign' },
+    { roadId: 'hill-valley-connector', t: 0.56, kind: 'no-overtake' },
     { roadId: 'hill-valley-connector', t: 0.78, kind: 'junction-jorhat' },
   ];
 
@@ -1094,6 +1319,9 @@ export function getWorldPropsData(): WorldPropsData {
     halfD: number,
     wallMode: 'stone-wall' | 'concrete-wall' | 'wood-rail' | 'wire-post' | 'wood-picket',
     withFrontOpening = true,
+    layoutStyle: 'open-front' | 'full' | 'l-shaped' | 'front-open-yard' = withFrontOpening
+      ? 'open-front'
+      : 'full',
   ) => {
     const cos = Math.cos(yaw);
     const sin = Math.sin(yaw);
@@ -1106,12 +1334,29 @@ export function getWorldPropsData(): WorldPropsData {
     const [blX, blZ] = toW(-halfW, -halfD);
     const [brX, brZ] = toW(halfW, -halfD);
 
+    if (layoutStyle === 'l-shaped') {
+      // Natural irregular two-edge yard enclosure (rear + one side) so clusters don't look boxy
+      const leftSide = rand() > 0.5;
+      if (leftSide) {
+        addTerrainSegmentWallOrFence(flX, flZ, blX, blZ, wallMode, 4.0);
+      } else {
+        addTerrainSegmentWallOrFence(frX, frZ, brX, brZ, wallMode, 4.0);
+      }
+      addTerrainSegmentWallOrFence(blX, blZ, brX, brZ, wallMode, 4.4);
+      return;
+    }
+
     // Left, right, and rear sides
     addTerrainSegmentWallOrFence(flX, flZ, blX, blZ, wallMode, 4.0);
     addTerrainSegmentWallOrFence(frX, frZ, brX, brZ, wallMode, 4.0);
     addTerrainSegmentWallOrFence(blX, blZ, brX, brZ, wallMode, 4.4);
 
-    if (withFrontOpening) {
+    if (layoutStyle === 'front-open-yard') {
+      // Open front facing shared courtyard or footpath
+      return;
+    }
+
+    if (layoutStyle === 'open-front' && withFrontOpening) {
       // Leave central gate opening (3.2m wide) on the front edge with optional rustic wood gate
       const gateHalf = 1.65;
       if (halfW > gateHalf + 1.4) {
@@ -1135,6 +1380,59 @@ export function getWorldPropsData(): WorldPropsData {
     }
   };
 
+  const addIrrigationRun = (
+    x0: number,
+    z0: number,
+    x1: number,
+    z1: number,
+    width = 0.66,
+    style: 'earthen' | 'bamboo-trough' = 'earthen',
+    segLenTarget = 4.6,
+  ) => {
+    const dx = x1 - x0;
+    const dz = z1 - z0;
+    const totalLen = Math.hypot(dx, dz);
+    if (totalLen < 2.2) return;
+    const count = Math.max(1, Math.round(totalLen / segLenTarget));
+    const segLen = totalLen / count;
+    const yaw = Math.atan2(dx, dz);
+    for (let k = 0; k < count; k++) {
+      const uMid = (k + 0.5) / count;
+      const mx = x0 + dx * uMid;
+      const mz = z0 + dz * uMid;
+      if (
+        isInOrNearWater(mx, mz, 2.0) ||
+        isNearDirtTrail(mx, mz, 2.8) ||
+        isNearJunction(mx, mz, 19)
+      ) {
+        continue;
+      }
+      const rq = roadSpline.queryXZ(mx, mz);
+      if (rq.distance < rq.halfWidth + 4.4) continue;
+      const sl = getTerrainSlope(mx, mz);
+      if (sl > 0.24) continue;
+      const uA = k / count;
+      const uB = (k + 1) / count;
+      const yA = getTerrainHeight(x0 + dx * uA, z0 + dz * uA);
+      const yB = getTerrainHeight(x0 + dx * uB, z0 + dz * uB);
+      const yMid = getTerrainHeight(mx, mz);
+      const pitchX = -Math.atan2(yB - yA, segLen);
+      const shade = 0.42 + rand() * 0.12;
+      irrigationChannels.push({
+        position: [mx, yMid + (style === 'bamboo-trough' ? 0.22 : 0.03), mz],
+        rotationY: yaw,
+        pitchX,
+        length: segLen + 0.12,
+        width,
+        style,
+        tint:
+          style === 'bamboo-trough'
+            ? [0.62 + rand() * 0.12, 0.50 + rand() * 0.10, 0.28 + rand() * 0.06]
+            : [shade * 1.06, shade * 0.94, shade * 0.78],
+      });
+    }
+  };
+
   const addCultivatedPlot = (
     cx: number,
     cz: number,
@@ -1143,6 +1441,8 @@ export function getWorldPropsData(): WorldPropsData {
     rowLen: number,
     cropStyle: 'greens' | 'mustard' | 'millet' | 'vegetable',
     withHedge = true,
+    withIrrigation = false,
+    irrigationStyle: 'earthen' | 'bamboo-trough' = 'earthen',
   ) => {
     if (isInOrNearWater(cx, cz, 3.2) || isNearDirtTrail(cx, cz, 3.6)) return;
     const rq = roadSpline.queryXZ(cx, cz);
@@ -1202,6 +1502,22 @@ export function getWorldPropsData(): WorldPropsData {
         });
       }
     }
+
+    if (withIrrigation) {
+      const oppHalfW = -(rows * rowSpacing * 0.5 + 1.05);
+      const ix = cx + oppHalfW * cos;
+      const iz = cz - oppHalfW * sin;
+      const halfLen = rowLen * 0.52;
+      addIrrigationRun(
+        ix - sin * halfLen,
+        iz - cos * halfLen,
+        ix + sin * halfLen,
+        iz + cos * halfLen,
+        irrigationStyle === 'bamboo-trough' ? 0.38 : 0.72,
+        irrigationStyle,
+        4.2,
+      );
+    }
   };
 
   // 7a. Natural Multi-Building Rural Village Compounds (Valley & Tea Plains)
@@ -1225,18 +1541,22 @@ export function getWorldPropsData(): WorldPropsData {
     // Rural Tea-Valley Settlements
     { roadId: 'rural-tea-link', t: 0.145, side: 1, off: 11.0, size: 3, wallMode: 'wood-rail' },
     { roadId: 'rural-tea-link', t: 0.205, side: -1, off: 12.5, size: 2, wallMode: 'stone-wall' },
+    { roadId: 'rural-tea-link', t: 0.305, side: 1, off: 12.2, size: 3, wallMode: 'wood-rail' },
     { roadId: 'rural-tea-link', t: 0.425, side: 1, off: 11.8, size: 3, hasTower: true, wallMode: 'wood-picket' },
     { roadId: 'rural-tea-link', t: 0.495, side: -1, off: 13.0, size: 3, wallMode: 'concrete-wall' },
     { roadId: 'rural-tea-link', t: 0.675, side: -1, off: 13.0, size: 2, wallMode: 'wood-rail' },
     // Central Valley Settlements
     { roadId: 'central-valley-road', t: 0.235, side: 1, off: 12.2, size: 3, wallMode: 'stone-wall' },
-    { roadId: 'central-valley-road', t: 0.305, side: -1, off: 13.0, size: 3, hasHall: true, wallMode: 'concrete-wall' },
+    { roadId: 'central-valley-road', t: 0.305, side: -1, off: 13.0, size: 4, hasHall: true, wallMode: 'concrete-wall' },
+    { roadId: 'central-valley-road', t: 0.425, side: -1, off: 13.5, size: 3, wallMode: 'stone-wall' },
     { roadId: 'central-valley-road', t: 0.535, side: 1, off: 12.0, size: 2, wallMode: 'wood-picket' },
     { roadId: 'central-valley-road', t: 0.605, side: -1, off: 13.5, size: 3, wallMode: 'stone-wall' },
     { roadId: 'central-valley-road', t: 0.745, side: 1, off: 12.0, size: 2, wallMode: 'wood-rail' },
     // Riverside Settlements
     { roadId: 'riverside-boulevard', t: 0.16, side: -1, off: 12.5, size: 2, wallMode: 'wood-picket' },
-    { roadId: 'riverside-boulevard', t: 0.32, side: -1, off: 12.0, size: 2, wallMode: 'stone-wall' },
+    { roadId: 'riverside-boulevard', t: 0.32, side: -1, off: 12.0, size: 3, wallMode: 'stone-wall' },
+    { roadId: 'riverside-boulevard', t: 0.70, side: -1, off: 13.0, size: 3, wallMode: 'wood-picket' },
+    { roadId: 'main', t: 0.948, side: -1, off: 13.8, size: 2, wallMode: 'wood-rail' },
   ];
 
   valleyClusters.forEach((cl, clIdx) => {
@@ -1275,12 +1595,22 @@ export function getWorldPropsData(): WorldPropsData {
     // Compound courtyard wall/fence around lead house (masonry homes get concrete/stone walls)
     const leadBoundaryMode =
       leadIsModern && cl.wallMode === 'wood-rail' ? 'concrete-wall' : cl.wallMode;
-    addCompoundBoundary(cx, cz, leadYaw, 6.4, 5.4, leadBoundaryMode, true);
+    addCompoundBoundary(
+      cx,
+      cz,
+      leadYaw,
+      6.4,
+      5.4,
+      leadBoundaryMode,
+      true,
+      clIdx % 4 === 2 ? 'front-open-yard' : 'open-front',
+    );
 
-    // Secondary companion buildings arranged organically around the courtyard or rear garden
+    // Secondary companion buildings arranged organically around the courtyard or rear second row
     const offsets: [number, number, number][] = [
       [11.2 + rand() * 3.5, 4.2 + rand() * 4.5, faceRoadYaw + (rand() - 0.5) * 0.72],
       [-10.8 - rand() * 3.5, 6.5 + rand() * 5.0, faceRoadYaw + (rand() - 0.5) * 0.85],
+      [(clIdx % 2 === 0 ? 4.8 : -5.2) + (rand() - 0.5) * 3.8, 16.2 + rand() * 4.8, faceRoadYaw + (rand() - 0.5) * 1.1],
     ];
     for (let m = 0; m < cl.size - 1 && m < offsets.length; m++) {
       const [alongOff, depthOff, mYaw] = offsets[m];
@@ -1305,7 +1635,7 @@ export function getWorldPropsData(): WorldPropsData {
           : tinRoofColors[(clIdx + m) % tinRoofColors.length],
       });
       addFootpathChain(mx, mz, cx, cz, 1.6);
-      if (m === 0) {
+      if (m <= 1) {
         addCompoundBoundary(
           mx,
           mz,
@@ -1314,7 +1644,24 @@ export function getWorldPropsData(): WorldPropsData {
           4.8,
           useModern ? 'concrete-wall' : (clIdx + m) % 2 === 0 ? 'wood-picket' : 'wood-rail',
           true,
+          m === 1 ? 'l-shaped' : (clIdx + m) % 2 === 0 ? 'open-front' : 'front-open-yard',
         );
+      }
+
+      // Soft backyard garden hedge bridging residential yards to surrounding foliage
+      if (m === 0 && clIdx % 2 === 1) {
+        const hgX = mx - Math.sin(mYaw) * 5.2;
+        const hgZ = mz - Math.cos(mYaw) * 5.2;
+        const hgRq = roadSpline.queryXZ(hgX, hgZ);
+        if (hgRq.distance >= hgRq.halfWidth + 5.5 && !isInOrNearWater(hgX, hgZ, 2.2) && getTerrainSlope(hgX, hgZ) < 0.26) {
+          hedgeRows.push({
+            position: [hgX, getTerrainHeight(hgX, hgZ) + 0.26, hgZ],
+            rotationY: mYaw + Math.PI * 0.5,
+            pitchX: 0,
+            scale: [0.68, 0.66 + rand() * 0.22, 5.2],
+            tint: [0.20 + rand() * 0.05, 0.38 + rand() * 0.08, 0.15 + rand() * 0.04],
+          });
+        }
       }
 
       // Granary or utility shed tucked beside companion house
@@ -1339,10 +1686,11 @@ export function getWorldPropsData(): WorldPropsData {
       const hx = cx + roadS.tangent.x * -14.5 + roadS.right.x * cl.side * 2.5;
       const hz = cz + roadS.tangent.z * -14.5 + roadS.right.z * cl.side * 2.5;
       if (canPlaceStructureAt(hx, hz, 9.8, 8.6, 0.22)) {
+        const hallYaw = faceRoadYaw + (rand() - 0.5) * 0.18;
         structures.push({
           kind: 'village-hall',
           position: [hx, getTerrainHeight(hx, hz), hz],
-          rotationY: faceRoadYaw + (rand() - 0.5) * 0.18,
+          rotationY: hallYaw,
           scale: 1.0,
           variant: clIdx % 2,
           colorHex: '#efe6d5',
@@ -1350,6 +1698,30 @@ export function getWorldPropsData(): WorldPropsData {
         });
         addCompoundBoundary(hx, hz, faceRoadYaw, 8.2, 6.2, 'stone-wall', true);
         addFootpathChain(hx, hz, roadS.point.x + roadS.right.x * cl.side * (roadS.halfWidth + 2.4), roadS.point.z + roadS.right.z * cl.side * (roadS.halfWidth + 2.4), 1.4);
+        addFootpathChain(hx, hz, cx, cz, 1.5);
+
+        // Shared community gathering pocket: shaded outdoor bench + bicycle rack + stone well
+        const gatherX = (hx + cx) * 0.5 + roadS.right.x * cl.side * 1.4;
+        const gatherZ = (hz + cz) * 0.5 + roadS.right.z * cl.side * 1.4;
+        const gq = roadSpline.queryXZ(gatherX, gatherZ);
+        if (gq.distance > gq.halfWidth + 4.4 && !isInOrNearWater(gatherX, gatherZ, 2.5) && getTerrainSlope(gatherX, gatherZ) < 0.26) {
+          roadsideProps.push({
+            kind: 'outdoor-bench',
+            position: [gatherX, getTerrainHeight(gatherX, gatherZ), gatherZ],
+            rotationY: hallYaw + 0.35,
+            scale: 1.0,
+          });
+        }
+        const bikePos = localOffset([hx, getTerrainHeight(hx, hz), hz], hallYaw, -4.4, 4.0);
+        const bq = roadSpline.queryXZ(bikePos[0], bikePos[2]);
+        if (bq.distance > bq.halfWidth + 3.6 && !isInOrNearWater(bikePos[0], bikePos[2], 2.0)) {
+          roadsideProps.push({
+            kind: 'bicycle-rack',
+            position: [bikePos[0], getTerrainHeight(bikePos[0], bikePos[2]), bikePos[2]],
+            rotationY: hallYaw + Math.PI * 0.12,
+            scale: 1.0,
+          });
+        }
       }
     }
 
@@ -1374,7 +1746,7 @@ export function getWorldPropsData(): WorldPropsData {
       const px = cx - roadS.tangent.x * 9.5 + roadS.right.x * cl.side * 8.5;
       const pz = cz - roadS.tangent.z * 9.5 + roadS.right.z * cl.side * 8.5;
       const cropStyles = ['vegetable', 'mustard', 'greens', 'millet'] as const;
-      addCultivatedPlot(px, pz, leadYaw + 0.15, 4, 6.4, cropStyles[clIdx % 4], true);
+      addCultivatedPlot(px, pz, leadYaw + 0.15, 4, 6.4, cropStyles[clIdx % 4], true, clIdx % 4 === 0, 'earthen');
     }
 
     // Covered firewood shed + outdoor bench beside compound edge
@@ -1391,78 +1763,162 @@ export function getWorldPropsData(): WorldPropsData {
     }
   });
 
-  // 7b. Restrained Countryside Farmland Plots & Rural Pasture Fences along Gentle Valley Margins
+  // 7b. Restrained Countryside Farmland Plots, Terraced Hillside Crops, Paddy Irrigation & Rural Pasture Fences
   for (const plotSpec of [
-    { roadId: 'main' as RoadId, t: 0.024, side: 1 as const, off: 22.0, rows: 6, len: 10.5, style: 'mustard' as const },
-    { roadId: 'main' as RoadId, t: 0.064, side: -1 as const, off: 21.0, rows: 5, len: 9.5, style: 'vegetable' as const },
-    { roadId: 'central-valley-road' as RoadId, t: 0.36, side: 1 as const, off: 19.0, rows: 6, len: 11.0, style: 'mustard' as const },
-    { roadId: 'central-valley-road' as RoadId, t: 0.65, side: -1 as const, off: 18.5, rows: 5, len: 10.0, style: 'millet' as const },
-    { roadId: 'rural-tea-link' as RoadId, t: 0.175, side: 1 as const, off: 20.5, rows: 5, len: 9.0, style: 'greens' as const },
-    { roadId: 'hill-valley-connector' as RoadId, t: 0.33, side: -1 as const, off: 15.5, rows: 4, len: 7.2, style: 'millet' as const },
-    { roadId: 'hill-valley-connector' as RoadId, t: 0.61, side: 1 as const, off: 15.0, rows: 4, len: 6.8, style: 'vegetable' as const },
+    { roadId: 'main' as RoadId, t: 0.024, side: 1 as const, off: 22.0, rows: 6, len: 10.5, style: 'mustard' as const, irr: 'earthen' as const, hasShed: true },
+    { roadId: 'main' as RoadId, t: 0.064, side: -1 as const, off: 21.0, rows: 5, len: 9.5, style: 'vegetable' as const, irr: 'earthen' as const, hasShed: false },
+    { roadId: 'main' as RoadId, t: 0.044, side: 1 as const, off: 24.5, rows: 6, len: 10.0, style: 'greens' as const, irr: 'earthen' as const, hasShed: false },
+    { roadId: 'central-valley-road' as RoadId, t: 0.36, side: 1 as const, off: 19.0, rows: 6, len: 11.0, style: 'mustard' as const, irr: 'earthen' as const, hasShed: true },
+    { roadId: 'central-valley-road' as RoadId, t: 0.48, side: 1 as const, off: 20.5, rows: 5, len: 9.6, style: 'vegetable' as const, irr: 'earthen' as const, hasShed: false },
+    { roadId: 'central-valley-road' as RoadId, t: 0.65, side: -1 as const, off: 18.5, rows: 5, len: 10.0, style: 'millet' as const, irr: 'earthen' as const, hasShed: true },
+    { roadId: 'rural-tea-link' as RoadId, t: 0.175, side: 1 as const, off: 20.5, rows: 5, len: 9.0, style: 'greens' as const, irr: 'earthen' as const, hasShed: false },
+    { roadId: 'rural-tea-link' as RoadId, t: 0.37, side: -1 as const, off: 18.5, rows: 4, len: 8.4, style: 'mustard' as const, irr: 'earthen' as const, hasShed: false },
+    { roadId: 'hill-valley-connector' as RoadId, t: 0.33, side: -1 as const, off: 15.5, rows: 4, len: 7.2, style: 'millet' as const, irr: 'bamboo-trough' as const, hasShed: false },
+    { roadId: 'hill-valley-connector' as RoadId, t: 0.61, side: 1 as const, off: 15.0, rows: 4, len: 6.8, style: 'vegetable' as const, irr: 'bamboo-trough' as const, hasShed: false },
+    { roadId: 'hill-valley-connector' as RoadId, t: 0.68, side: -1 as const, off: 14.5, rows: 4, len: 6.4, style: 'greens' as const, irr: 'bamboo-trough' as const, hasShed: false },
   ]) {
     const p = placeSidePlot(plotSpec.t, plotSpec.side, plotSpec.off, false, plotSpec.roadId);
+    const plotYaw = p.rotationY + (rand() - 0.5) * 0.25;
     addCultivatedPlot(
       p.position[0],
       p.position[2],
-      p.rotationY + (rand() - 0.5) * 0.25,
+      plotYaw,
       plotSpec.rows,
       plotSpec.len,
       plotSpec.style,
       true,
+      true,
+      plotSpec.irr,
     );
-    // Low rural post-and-wire pasture fence segment flanking field margin
-    const roadS = roadSpline.getSampleAtT(plotSpec.t, plotSpec.roadId);
-    const fx0 = roadS.point.x + roadS.right.x * plotSpec.side * (roadS.halfWidth + 7.2) - roadS.tangent.x * 11.0;
-    const fz0 = roadS.point.z + roadS.right.z * plotSpec.side * (roadS.halfWidth + 7.2) - roadS.tangent.z * 11.0;
-    const fx1 = roadS.point.x + roadS.right.x * plotSpec.side * (roadS.halfWidth + 7.2) + roadS.tangent.x * 11.0;
-    const fz1 = roadS.point.z + roadS.right.z * plotSpec.side * (roadS.halfWidth + 7.2) + roadS.tangent.z * 11.0;
-    addTerrainSegmentWallOrFence(fx0, fz0, fx1, fz1, 'wire-post', 4.4);
-  }
 
-  // Upper Assam Tea Estate Heritage Structures (Tea Factory, Burra Bungalow, Tea Gate Arch)
-  for (const ts of [
-    { roadId: 'rural-tea-link' as RoadId, t: 0.56, side: 1 as const, off: 17.5, kind: 'tea-factory' as const },
-    { roadId: 'main' as RoadId, t: 0.165, side: -1 as const, off: 16.0, kind: 'tea-bungalow' as const },
-    { roadId: 'rural-tea-link' as RoadId, t: 0.78, side: -1 as const, off: 15.0, kind: 'tea-bungalow' as const },
-  ]) {
-    const p = placeSidePlot(ts.t, ts.side, ts.off, true, ts.roadId);
-    if (!isInOrNearWater(p.position[0], p.position[2], 5.5) && !isNearJunction(p.position[0], p.position[2], 24)) {
-      structures.push({
-        kind: ts.kind,
-        position: p.position,
-        rotationY: p.rotationY,
-        scale: 1.0,
-        variant: 0,
-        colorHex: ts.kind === 'tea-factory' ? '#9c4221' : '#f5f0e4',
-        accentHex: ts.kind === 'tea-factory' ? '#1e4d2b' : '#7f2d1b',
-      });
-      if (ts.kind === 'tea-bungalow') {
-        addCompoundBoundary(p.position[0], p.position[2], p.rotationY, 7.6, 6.2, 'stone-wall', true);
+    const roadS = roadSpline.getSampleAtT(plotSpec.t, plotSpec.roadId);
+    // Optional farm access footpath linking roadside to plot edge
+    const roadEdgeX = roadS.point.x + roadS.right.x * plotSpec.side * (roadS.halfWidth + 2.6);
+    const roadEdgeZ = roadS.point.z + roadS.right.z * plotSpec.side * (roadS.halfWidth + 2.6);
+    addFootpathChain(roadEdgeX, roadEdgeZ, p.position[0], p.position[2], 1.75);
+
+    // Terraced stone retaining edge on mountain plots, or rural pasture wire fence on flat plains
+    if (plotSpec.irr === 'bamboo-trough') {
+      const fx0 = p.position[0] - roadS.tangent.x * (plotSpec.len * 0.55) + roadS.right.x * plotSpec.side * 4.2;
+      const fz0 = p.position[2] - roadS.tangent.z * (plotSpec.len * 0.55) + roadS.right.z * plotSpec.side * 4.2;
+      const fx1 = p.position[0] + roadS.tangent.x * (plotSpec.len * 0.55) + roadS.right.x * plotSpec.side * 4.2;
+      const fz1 = p.position[2] + roadS.tangent.z * (plotSpec.len * 0.55) + roadS.right.z * plotSpec.side * 4.2;
+      addTerrainSegmentWallOrFence(fx0, fz0, fx1, fz1, 'stone-wall', 3.4);
+    } else {
+      const fx0 = roadS.point.x + roadS.right.x * plotSpec.side * (roadS.halfWidth + 7.2) - roadS.tangent.x * 11.0;
+      const fz0 = roadS.point.z + roadS.right.z * plotSpec.side * (roadS.halfWidth + 7.2) - roadS.tangent.z * 11.0;
+      const fx1 = roadS.point.x + roadS.right.x * plotSpec.side * (roadS.halfWidth + 7.2) + roadS.tangent.x * 11.0;
+      const fz1 = roadS.point.z + roadS.right.z * plotSpec.side * (roadS.halfWidth + 7.2) + roadS.tangent.z * 11.0;
+      addTerrainSegmentWallOrFence(fx0, fz0, fx1, fz1, 'wire-post', 4.4);
+    }
+
+    if (plotSpec.hasShed) {
+      const sx = p.position[0] + roadS.tangent.x * (plotSpec.len * 0.65) - roadS.right.x * plotSpec.side * 5.2;
+      const sz = p.position[2] + roadS.tangent.z * (plotSpec.len * 0.65) - roadS.right.z * plotSpec.side * 5.2;
+      if (canPlaceStructureAt(sx, sz, 7.6, 3.6, 0.24)) {
+        structures.push({
+          kind: 'bhoral',
+          position: [sx, getTerrainHeight(sx, sz), sz],
+          rotationY: plotYaw + 0.3,
+          scale: 0.96,
+          variant: 1,
+          colorHex: '#b48a52',
+          accentHex: '#8d6334',
+        });
       }
     }
   }
 
-  // Intermittent Roadside Estate & Pasture Fencing (following road curvature cleanly with natural gaps)
+  // Valley paddy-margin earthen irrigation channels flanking open Assam countryside paddies
+  for (const paddyChannel of [
+    { roadId: 'main' as RoadId, tStart: 0.036, tEnd: 0.056, side: 1 as const, off: 10.5 },
+    { roadId: 'main' as RoadId, tStart: 0.040, tEnd: 0.062, side: -1 as const, off: 11.0 },
+    { roadId: 'central-valley-road' as RoadId, tStart: 0.34, tEnd: 0.44, side: 1 as const, off: 10.0 },
+    { roadId: 'central-valley-road' as RoadId, tStart: 0.56, tEnd: 0.68, side: -1 as const, off: 10.5 },
+    { roadId: 'rural-tea-link' as RoadId, tStart: 0.22, tEnd: 0.33, side: -1 as const, off: 9.8 },
+  ]) {
+    const s0 = roadSpline.getSampleAtT(paddyChannel.tStart, paddyChannel.roadId);
+    const s1 = roadSpline.getSampleAtT(paddyChannel.tEnd, paddyChannel.roadId);
+    if (s0.isBridge || s1.isBridge) continue;
+    addIrrigationRun(
+      s0.point.x + s0.right.x * paddyChannel.side * (s0.halfWidth + paddyChannel.off),
+      s0.point.z + s0.right.z * paddyChannel.side * (s0.halfWidth + paddyChannel.off),
+      s1.point.x + s1.right.x * paddyChannel.side * (s1.halfWidth + paddyChannel.off),
+      s1.point.z + s1.right.z * paddyChannel.side * (s1.halfWidth + paddyChannel.off),
+      0.78,
+      'earthen',
+      5.2,
+    );
+  }
+
+  // Upper Assam Tea Estate Heritage Structures (Tea Factory, Burra Bungalow, Plucking Collection Sheds)
+  for (const ts of [
+    { roadId: 'rural-tea-link' as RoadId, t: 0.56, side: 1 as const, off: 17.5, kind: 'tea-factory' as const },
+    { roadId: 'main' as RoadId, t: 0.165, side: -1 as const, off: 16.0, kind: 'tea-bungalow' as const },
+    { roadId: 'rural-tea-link' as RoadId, t: 0.78, side: -1 as const, off: 15.0, kind: 'tea-bungalow' as const },
+    { roadId: 'rural-tea-link' as RoadId, t: 0.65, side: -1 as const, off: 9.6, kind: 'utility-shed' as const },
+    { roadId: 'rural-tea-link' as RoadId, t: 0.88, side: 1 as const, off: 9.6, kind: 'utility-shed' as const },
+  ]) {
+    const p = placeSidePlot(ts.t, ts.side, ts.off, true, ts.roadId);
+    if (
+      !isInOrNearWater(p.position[0], p.position[2], 5.5) &&
+      !isNearJunction(p.position[0], p.position[2], 24) &&
+      canPlaceStructureAt(p.position[0], p.position[2], 7.0, ts.kind === 'utility-shed' ? 3.5 : 8.5, 0.30)
+    ) {
+      structures.push({
+        kind: ts.kind,
+        position: [p.position[0], getTerrainHeight(p.position[0], p.position[2]), p.position[2]],
+        rotationY: p.rotationY,
+        scale: ts.kind === 'utility-shed' ? 0.94 : 1.0,
+        variant: ts.kind === 'utility-shed' ? 0 : 0,
+        colorHex: ts.kind === 'tea-factory' ? '#9c4221' : ts.kind === 'utility-shed' ? '#c9bfa8' : '#f5f0e4',
+        accentHex: ts.kind === 'tea-factory' ? '#1e4d2b' : ts.kind === 'utility-shed' ? '#14532d' : '#7f2d1b',
+      });
+      if (ts.kind === 'tea-bungalow') {
+        addCompoundBoundary(p.position[0], p.position[2], p.rotationY, 7.6, 6.2, 'stone-wall', true);
+      } else if (ts.kind === 'utility-shed') {
+        const roadS = roadSpline.getSampleAtT(ts.t, ts.roadId);
+        addFootpathChain(
+          p.position[0],
+          p.position[2],
+          roadS.point.x + roadS.right.x * ts.side * (roadS.halfWidth + 2.2),
+          roadS.point.z + roadS.right.z * ts.side * (roadS.halfWidth + 2.2),
+          1.4,
+        );
+      }
+    }
+  }
+
+  // Intermittent Roadside Estate, Village & Pasture Boundaries (following road curvature cleanly with natural gaps)
   const roadsideFenceSpans: {
     roadId: RoadId;
     tStart: number;
     tEnd: number;
     side: -1 | 1;
     off: number;
-    mode: 'stone-wall' | 'wood-rail' | 'wire-post';
+    mode: 'stone-wall' | 'wood-rail' | 'wire-post' | 'wood-picket';
   }[] = [
-    { roadId: 'main', tStart: 0.018, tEnd: 0.042, side: 1, off: 4.5, mode: 'wood-rail' },
+    { roadId: 'main', tStart: 0.014, tEnd: 0.036, side: 1, off: 4.5, mode: 'wood-picket' },
+    { roadId: 'main', tStart: 0.056, tEnd: 0.084, side: -1, off: 4.7, mode: 'wood-rail' },
     { roadId: 'main', tStart: 0.118, tEnd: 0.148, side: -1, off: 4.6, mode: 'stone-wall' },
-    { roadId: 'main', tStart: 0.178, tEnd: 0.212, side: 1, off: 4.8, mode: 'wire-post' },
-    { roadId: 'main', tStart: 0.968, tEnd: 0.988, side: -1, off: 4.5, mode: 'wood-rail' },
-    { roadId: 'rural-tea-link', tStart: 0.16, tEnd: 0.24, side: 1, off: 4.3, mode: 'wire-post' },
-    { roadId: 'rural-tea-link', tStart: 0.37, tEnd: 0.44, side: -1, off: 4.2, mode: 'stone-wall' },
-    { roadId: 'rural-tea-link', tStart: 0.62, tEnd: 0.72, side: 1, off: 4.4, mode: 'wood-rail' },
-    { roadId: 'central-valley-road', tStart: 0.26, tEnd: 0.34, side: 1, off: 4.4, mode: 'wire-post' },
-    { roadId: 'central-valley-road', tStart: 0.56, tEnd: 0.64, side: -1, off: 4.5, mode: 'wood-rail' },
-    { roadId: 'hill-valley-connector', tStart: 0.29, tEnd: 0.36, side: 1, off: 4.0, mode: 'wood-rail' },
-    { roadId: 'hill-valley-connector', tStart: 0.59, tEnd: 0.65, side: -1, off: 4.0, mode: 'stone-wall' },
+    { roadId: 'main', tStart: 0.178, tEnd: 0.214, side: 1, off: 4.8, mode: 'wire-post' },
+    { roadId: 'main', tStart: 0.308, tEnd: 0.336, side: 1, off: 4.4, mode: 'stone-wall' },
+    { roadId: 'main', tStart: 0.372, tEnd: 0.398, side: -1, off: 4.4, mode: 'wood-rail' },
+    { roadId: 'main', tStart: 0.728, tEnd: 0.752, side: 1, off: 5.4, mode: 'wire-post' },
+    { roadId: 'main', tStart: 0.948, tEnd: 0.986, side: -1, off: 4.6, mode: 'wood-rail' },
+    { roadId: 'rural-tea-link', tStart: 0.14, tEnd: 0.24, side: 1, off: 4.3, mode: 'wire-post' },
+    { roadId: 'rural-tea-link', tStart: 0.35, tEnd: 0.44, side: -1, off: 4.2, mode: 'stone-wall' },
+    { roadId: 'rural-tea-link', tStart: 0.60, tEnd: 0.72, side: 1, off: 4.4, mode: 'wood-rail' },
+    { roadId: 'rural-tea-link', tStart: 0.78, tEnd: 0.87, side: -1, off: 4.3, mode: 'wood-picket' },
+    { roadId: 'central-valley-road', tStart: 0.22, tEnd: 0.34, side: 1, off: 4.4, mode: 'wire-post' },
+    { roadId: 'central-valley-road', tStart: 0.41, tEnd: 0.49, side: 1, off: 4.5, mode: 'wood-picket' },
+    { roadId: 'central-valley-road', tStart: 0.56, tEnd: 0.66, side: -1, off: 4.5, mode: 'wood-rail' },
+    { roadId: 'central-valley-road', tStart: 0.75, tEnd: 0.83, side: -1, off: 4.6, mode: 'stone-wall' },
+    { roadId: 'hill-valley-connector', tStart: 0.26, tEnd: 0.36, side: 1, off: 4.0, mode: 'wood-rail' },
+    { roadId: 'hill-valley-connector', tStart: 0.44, tEnd: 0.52, side: 1, off: 4.1, mode: 'stone-wall' },
+    { roadId: 'hill-valley-connector', tStart: 0.58, tEnd: 0.67, side: -1, off: 4.0, mode: 'stone-wall' },
+    { roadId: 'riverside-boulevard', tStart: 0.18, tEnd: 0.28, side: -1, off: 4.4, mode: 'wood-rail' },
+    { roadId: 'riverside-boulevard', tStart: 0.58, tEnd: 0.68, side: -1, off: 4.5, mode: 'wood-picket' },
   ];
   for (const span of roadsideFenceSpans) {
     const steps = 6;
@@ -1549,6 +2005,9 @@ export function getWorldPropsData(): WorldPropsData {
       colorHex: townPalette[i % townPalette.length],
       accentHex: townTrim[i % townTrim.length],
     });
+    if (i % 3 === 1) {
+      addCompoundBoundary(p.position[0], p.position[2], p.rotationY, 6.6, 4.4, 'concrete-wall', false, 'l-shaped');
+    }
   }
 
   // Local Bazaar Market Stalls cluster in Jorhat Town
@@ -1750,6 +2209,18 @@ export function getWorldPropsData(): WorldPropsData {
             : cabinRoofColors[(idx + c) % cabinRoofColors.length],
       });
       addFootpathChain(cx, cz, lx, lz, 1.5);
+      if (c === 1) {
+        addCompoundBoundary(
+          cx,
+          cz,
+          cYaw,
+          4.8,
+          4.2,
+          'stone-wall',
+          false,
+          'l-shaped',
+        );
+      }
     }
 
     if (mh.hasTower) {
@@ -1854,25 +2325,33 @@ export function getWorldPropsData(): WorldPropsData {
     }
   }
 
-  // Indian Bus Stops
+  // Indian Bus Shelters (Rural corrugated-tin shelters & Town/Highway concrete bays)
   for (const bs of [
-    { roadId: 'main' as RoadId, t: 0.088, side: -1 as const, off: 4.8 },
-    { roadId: 'main' as RoadId, t: 0.772, side: -1 as const, off: 5.5 },
-    { roadId: 'main' as RoadId, t: 0.912, side: -1 as const, off: 4.8 },
-    { roadId: 'rural-tea-link' as RoadId, t: 0.48, side: 1 as const, off: 4.6 },
-    { roadId: 'central-valley-road' as RoadId, t: 0.56, side: 1 as const, off: 5.0 },
-    { roadId: 'hill-valley-connector' as RoadId, t: 0.288, side: 1 as const, off: 4.8 },
+    { roadId: 'main' as RoadId, t: 0.032, side: -1 as const, off: 4.8, variant: 0, wall: '#e2d8c3', acc: '#15803d' },
+    { roadId: 'main' as RoadId, t: 0.088, side: -1 as const, off: 4.8, variant: 0, wall: '#d9d0be', acc: '#1d4ed8' },
+    { roadId: 'main' as RoadId, t: 0.772, side: -1 as const, off: 5.5, variant: 1, wall: '#cbd5e1', acc: '#0f766e' },
+    { roadId: 'main' as RoadId, t: 0.912, side: -1 as const, off: 4.8, variant: 1, wall: '#e2e8f0', acc: '#1e40af' },
+    { roadId: 'rural-tea-link' as RoadId, t: 0.48, side: 1 as const, off: 4.6, variant: 0, wall: '#e5dcc8', acc: '#14532d' },
+    { roadId: 'central-valley-road' as RoadId, t: 0.56, side: 1 as const, off: 5.0, variant: 0, wall: '#e2d7c2', acc: '#9a3412' },
+    { roadId: 'hill-valley-connector' as RoadId, t: 0.288, side: 1 as const, off: 4.8, variant: 0, wall: '#ded7c8', acc: '#1e3a5f' },
+    { roadId: 'riverside-boulevard' as RoadId, t: 0.62, side: -1 as const, off: 4.8, variant: 0, wall: '#dfd6c5', acc: '#0f766e' },
   ]) {
     const p = placeSidePlot(bs.t, bs.side, bs.off, true, bs.roadId);
-    structures.push({
-      kind: 'bus-stop',
-      position: p.position,
-      rotationY: p.rotationY,
-      scale: 1.0,
-      variant: 0,
-      colorHex: '#1d4ed8',
-      accentHex: '#facc15',
-    });
+    if (
+      !isInOrNearWater(p.position[0], p.position[2], 3.5) &&
+      !isNearJunction(p.position[0], p.position[2], 21) &&
+      !isNearDirtTrail(p.position[0], p.position[2], 4.0)
+    ) {
+      structures.push({
+        kind: 'bus-stop',
+        position: p.position,
+        rotationY: p.rotationY,
+        scale: 1.0,
+        variant: bs.variant,
+        colorHex: bs.wall,
+        accentHex: bs.acc,
+      });
+    }
   }
 
   // Mountain & Riverside Viewpoints / Ghat Pavilions
@@ -2193,6 +2672,10 @@ export function getWorldPropsData(): WorldPropsData {
     const fs = footpathSlabs[i];
     insertBuiltEnvCircle(fs.position[0], fs.position[2], 1.8);
   }
+  for (let i = 0; i < irrigationChannels.length; i++) {
+    const ic = irrigationChannels[i];
+    insertBuiltEnvCircle(ic.position[0], ic.position[2], ic.length * 0.45 + 0.9);
+  }
   for (let i = 0; i < parkedVehicles.length; i++) {
     const pv = parkedVehicles[i];
     const baseR =
@@ -2291,6 +2774,13 @@ export function getWorldPropsData(): WorldPropsData {
       const dx = x - fs.position[0];
       const dz = z - fs.position[2];
       const minR = 1.8 + floraRadius;
+      if (dx * dx + dz * dz < minR * minR) return true;
+    }
+    for (let i = 0; i < irrigationChannels.length; i++) {
+      const ic = irrigationChannels[i];
+      const dx = x - ic.position[0];
+      const dz = z - ic.position[2];
+      const minR = ic.length * 0.45 + 0.9 + floraRadius;
       if (dx * dx + dz * dz < minR * minR) return true;
     }
     for (let i = 0; i < parkedVehicles.length; i++) {
@@ -3020,28 +3510,73 @@ export function getWorldPropsData(): WorldPropsData {
     });
   }
 
-  // 10. Paddy Rice Shoots & Natural Clustered Meadow Grass Tufts (muted olive/straw variation)
+  // 10. Paddy Rice Shoots & Regional Clustered Meadow Grass Tufts (natural organic patches & palettes)
+  const pickGrassTint = (
+    regionId: WorldRegionId,
+    isPaddy: boolean,
+    isAlpine: boolean,
+    dryBias: number,
+  ): [number, number, number] => {
+    if (isPaddy) {
+      return [0.34 + rand() * 0.12, 0.50 + rand() * 0.12, 0.16 + rand() * 0.05];
+    }
+    if (isAlpine || regionId === 'northeast-mountains') {
+      return [0.32 + rand() * 0.12 + dryBias, 0.39 + rand() * 0.09, 0.21 + rand() * 0.06];
+    }
+    if (regionId === 'indian-highway') {
+      return [0.35 + rand() * 0.11 + dryBias, 0.39 + rand() * 0.09, 0.16 + rand() * 0.05];
+    }
+    if (regionId === 'tea-gardens') {
+      return [0.22 + rand() * 0.09, 0.38 + rand() * 0.10, 0.14 + rand() * 0.05];
+    }
+    if (regionId === 'riverside') {
+      return [0.24 + rand() * 0.10, 0.44 + rand() * 0.10, 0.16 + rand() * 0.05];
+    }
+    return [0.26 + rand() * 0.12 + dryBias, 0.40 + rand() * 0.11, 0.15 + rand() * 0.05];
+  };
+
   for (const road of roadSpline.roads) {
     const count = road.samples.length;
     const step = road.id === 'main' ? 2 : 1;
     for (let i = 0; i < count; i += step) {
-      if (grassTufts.length >= 4200) break;
+      if (grassTufts.length >= 4350) break;
       const s = road.samples[i];
-      if (s.isBridge) continue;
+      if (s.isBridge || s.regionId === 'indian-town') continue;
       for (const side of [-1, 1] as const) {
-        const isTown = s.regionId === 'indian-town';
-        if (isTown) continue;
         const patchVal =
           fbm2D((s.point.x + side * 12) * 0.022, (s.point.z + side * 12) * 0.022, 2) * 0.5 + 0.5;
-        if (s.regionId !== 'assam-countryside' && patchVal < 0.46) continue;
+        const minPatch =
+          s.regionId === 'assam-countryside'
+            ? 0.24
+            : s.regionId === 'riverside'
+              ? 0.32
+              : s.regionId === 'indian-highway'
+                ? 0.54
+                : 0.44;
+        if (patchVal < minPatch) continue;
 
-        const tuftsPerSide = s.regionId === 'assam-countryside' ? 2 : patchVal > 0.68 ? 2 : 1;
+        const tuftsPerSide =
+          s.regionId === 'assam-countryside' || s.regionId === 'riverside'
+            ? patchVal > 0.65
+              ? 3
+              : 2
+            : patchVal > 0.68
+              ? 2
+              : 1;
+        const isHighway = s.regionId === 'indian-highway';
+        const minLat = isHighway ? s.halfWidth + 3.8 : s.halfWidth + 2.4;
+        const maxReach =
+          s.regionId === 'assam-countryside'
+            ? 34
+            : isHighway
+              ? 14
+              : s.regionId === 'riverside'
+                ? 24
+                : 18;
+
         for (let g = 0; g < tuftsPerSide; g++) {
-          if (grassTufts.length >= 4200) break;
-          const lat =
-            s.halfWidth +
-            2.6 +
-            Math.pow(rand(), 1.3) * (s.regionId === 'assam-countryside' ? 34 : 18);
+          if (grassTufts.length >= 4350) break;
+          const lat = minLat + Math.pow(rand(), 1.35) * maxReach;
           const along = (rand() - 0.5) * 8.5;
           const gx = s.point.x + s.right.x * side * lat + s.tangent.x * along;
           const gz = s.point.z + s.right.z * side * lat + s.tangent.z * along;
@@ -3053,25 +3588,47 @@ export function getWorldPropsData(): WorldPropsData {
             continue;
           }
           const tSample = sampleTerrain(gx, gz);
-          if (tSample.roadDist < tSample.halfWidth + 2.4) continue;
+          if (tSample.roadDist < tSample.halfWidth + (isHighway ? 3.5 : 2.3)) continue;
           if (tSample.isPaddyBund || tSample.height < RIVER_WATER_Y + 0.35) continue;
           const slope = getTerrainSlope(gx, gz);
-          if (slope > 0.32) continue;
+          if (slope > 0.34) continue;
 
           const isPaddy = tSample.isPaddyPlot;
           const isAlpine = tSample.height > 42;
-          const dryBias = rand() < 0.32 ? 0.08 : 0.0;
+          const dryBias = isHighway ? (rand() < 0.5 ? 0.09 : 0.02) : rand() < 0.32 ? 0.08 : 0.0;
+          const hMult = isHighway ? 0.68 : s.regionId === 'riverside' ? 1.15 : 1.0;
+          const baseScale = isPaddy ? 0.96 + rand() * 0.44 : 0.66 + rand() * 0.62;
+          const tint = pickGrassTint(s.regionId, isPaddy, isAlpine, dryBias);
           grassTufts.push({
             position: [gx, tSample.height - (0.05 + slope * 0.14), gz],
-            scale: isPaddy ? 0.96 + rand() * 0.44 : 0.68 + rand() * 0.62,
-            scaleY: isPaddy ? 1.0 + rand() * 0.4 : 0.70 + rand() * 0.64,
+            scale: baseScale,
+            scaleY: (isPaddy ? 1.0 + rand() * 0.4 : 0.68 + rand() * 0.64) * hMult,
             rotationY: rand() * Math.PI * 2,
-            tint: isPaddy
-              ? [0.34 + rand() * 0.12, 0.50 + rand() * 0.12, 0.16 + rand() * 0.05]
-              : isAlpine
-                ? [0.34 + rand() * 0.12 + dryBias, 0.39 + rand() * 0.10, 0.21 + rand() * 0.06]
-                : [0.26 + rand() * 0.12 + dryBias, 0.38 + rand() * 0.11, 0.16 + rand() * 0.05],
+            tint,
           });
+
+          // Organic satellite clump blade-tuft nearby for natural irregular patch clusters
+          if (patchVal > 0.62 && g === 0 && grassTufts.length < 4350 && rand() < 0.58) {
+            const ox = gx + (rand() - 0.5) * 1.6;
+            const oz = gz + (rand() - 0.5) * 1.6;
+            if (!isInOrNearWater(ox, oz, 1.4) && !isNearDirtTrail(ox, oz, 2.8)) {
+              const oSample = sampleTerrain(ox, oz);
+              const oSlope = getTerrainSlope(ox, oz);
+              if (
+                oSample.roadDist >= oSample.halfWidth + (isHighway ? 3.4 : 2.2) &&
+                !oSample.isPaddyBund &&
+                oSlope <= 0.34
+              ) {
+                grassTufts.push({
+                  position: [ox, oSample.height - (0.05 + oSlope * 0.14), oz],
+                  scale: baseScale * (0.62 + rand() * 0.25),
+                  scaleY: (0.58 + rand() * 0.42) * hMult,
+                  rotationY: rand() * Math.PI * 2,
+                  tint,
+                });
+              }
+            }
+          }
         }
       }
     }
@@ -3457,35 +4014,37 @@ export function getWorldPropsData(): WorldPropsData {
           }
         }
 
-        // Occasional verge grass tufts & clustered shoulder rock-shrub ecotones softening the transition
-        if (edgeMask > 0.44 && grassTufts.length < 5900 && rand() < 0.45) {
-          const lat = s.halfWidth + 1.9 + rand() * 1.4;
+        // Occasional verge grass tufts & regional roadside shrub/fern/wildflower pockets softening the transition
+        if (edgeMask > 0.44 && grassTufts.length < 6050 && rand() < 0.46) {
+          const isHighway = s.regionId === 'indian-highway';
+          const lat = s.halfWidth + (isHighway ? 3.2 : 1.9) + rand() * 1.4;
           const along = (rand() - 0.5) * 4.8;
           const gx = s.point.x + s.right.x * side * lat + s.tangent.x * along;
           const gz = s.point.z + s.right.z * side * lat + s.tangent.z * along;
           if (!isInOrNearWater(gx, gz, 1.4) && !isBlockedByBuiltEnv(gx, gz, 0.9) && !isNearDirtTrail(gx, gz, 2.8)) {
             const gSample = sampleTerrain(gx, gz);
             const gSlope = getTerrainSlope(gx, gz);
-            if (gSample.roadDist >= gSample.halfWidth + 1.8 && gSlope <= 0.38) {
-              const dryBias = rand() < 0.4 ? 0.09 : 0.0;
+            if (gSample.roadDist >= gSample.halfWidth + (isHighway ? 3.1 : 1.8) && gSlope <= 0.38) {
+              const dryBias = isHighway ? 0.10 : rand() < 0.4 ? 0.09 : 0.0;
               grassTufts.push({
                 position: [gx, gSample.height - (0.05 + gSlope * 0.16), gz],
                 scale: 0.58 + rand() * 0.48,
-                scaleY: 0.56 + rand() * 0.48,
+                scaleY: (0.56 + rand() * 0.48) * (isHighway ? 0.72 : 1.0),
                 rotationY: rand() * Math.PI * 2,
-                tint: [0.30 + rand() * 0.11 + dryBias, 0.38 + rand() * 0.10, 0.18 + rand() * 0.05],
+                tint: pickGrassTint(s.regionId, false, gSample.height > 42, dryBias),
               });
             }
           }
         }
         if (
-          edgeMask > 0.56 &&
+          edgeMask > 0.54 &&
           i % 4 === 2 &&
-          roadsideShrubs.length < 1850 &&
-          rand() < 0.42 &&
+          roadsideShrubs.length < 1940 &&
+          rand() < 0.44 &&
           s.regionId !== 'tea-gardens'
         ) {
-          const lat = s.halfWidth + 2.8 + rand() * 1.6;
+          const isHighway = s.regionId === 'indian-highway';
+          const lat = s.halfWidth + (isHighway ? 5.2 : 2.8) + rand() * 1.9;
           const along = (rand() - 0.5) * 3.6;
           const vx = s.point.x + s.right.x * side * lat + s.tangent.x * along;
           const vz = s.point.z + s.right.z * side * lat + s.tangent.z * along;
@@ -3497,19 +4056,57 @@ export function getWorldPropsData(): WorldPropsData {
             const vSample = sampleTerrain(vx, vz);
             const vSlope = getTerrainSlope(vx, vz);
             if (
-              vSample.roadDist >= vSample.halfWidth + 2.6 &&
+              vSample.roadDist >= vSample.halfWidth + (isHighway ? 4.8 : 2.6) &&
               !vSample.isPaddyPlot &&
               !vSample.isTeaZone &&
               vSlope <= 0.34
             ) {
-              const wScale = 0.62 + rand() * 0.48;
+              const wScale = (isHighway ? 0.54 : 0.64) + rand() * 0.48;
+              const shrubTint: [number, number, number] =
+                s.regionId === 'northeast-mountains'
+                  ? [0.24 + rand() * 0.09, 0.32 + rand() * 0.08, 0.19 + rand() * 0.05]
+                  : [0.22 + rand() * 0.09, 0.34 + rand() * 0.10, 0.14 + rand() * 0.05];
               roadsideShrubs.push({
                 position: [vx, vSample.height - (0.08 + vSlope * 0.24), vz],
                 scale: wScale,
-                scaleY: wScale * (0.82 + rand() * 0.28),
+                scaleY: wScale * (0.80 + rand() * 0.34),
                 rotationY: rand() * Math.PI * 2,
-                tint: [0.22 + rand() * 0.09, 0.33 + rand() * 0.10, 0.15 + rand() * 0.05],
+                tint: shrubTint,
               });
+              // Paired companion herb/fern clump beside shrub for multi-layered roadside foliage
+              if (
+                (s.regionId === 'northeast-mountains' || s.regionId === 'riverside') &&
+                hillFerns.length < 1280 &&
+                rand() < 0.55
+              ) {
+                const fx = vx + (rand() - 0.5) * 1.9;
+                const fz = vz + (rand() - 0.5) * 1.9;
+                const fSample = sampleTerrain(fx, fz);
+                if (fSample.roadDist >= fSample.halfWidth + 2.4 && !isNearDirtTrail(fx, fz, 3.0)) {
+                  const fScale = 0.68 + rand() * 0.38;
+                  hillFerns.push({
+                    position: [fx, fSample.height - 0.08, fz],
+                    scale: fScale,
+                    scaleY: fScale * 0.92,
+                    rotationY: rand() * Math.PI * 2,
+                    tint: [0.74 + rand() * 0.15, 0.80 + rand() * 0.12, 0.66 + rand() * 0.12],
+                  });
+                }
+              } else if (understoryPlants.length < 1260 && rand() < 0.58) {
+                const ux = vx + (rand() - 0.5) * 1.8;
+                const uz = vz + (rand() - 0.5) * 1.8;
+                const uSample = sampleTerrain(ux, uz);
+                if (uSample.roadDist >= uSample.halfWidth + 2.4 && !isNearDirtTrail(ux, uz, 3.0)) {
+                  const uScale = 0.64 + rand() * 0.42;
+                  understoryPlants.push({
+                    position: [ux, uSample.height - 0.07, uz],
+                    scale: uScale,
+                    scaleY: uScale * 0.9,
+                    rotationY: rand() * Math.PI * 2,
+                    tint: [0.78 + rand() * 0.16, 0.80 + rand() * 0.14, 0.70 + rand() * 0.12],
+                  });
+                }
+              }
               if (smallStones.length < 1460) {
                 const stSize = 0.18 + rand() * 0.24;
                 const sx = vx + (rand() - 0.5) * 1.1;
@@ -3524,6 +4121,53 @@ export function getWorldPropsData(): WorldPropsData {
                     variant: 2,
                   });
                 }
+              }
+            }
+          }
+        }
+
+        // Regional wildflower herb & tea-edge fern pockets along rural, tea, & mountain shoulders
+        if (
+          edgeMask > 0.50 &&
+          i % 5 === 1 &&
+          s.regionId !== 'indian-highway' &&
+          understoryPlants.length < 1290 &&
+          rand() < 0.40
+        ) {
+          const lat = s.halfWidth + 2.5 + rand() * 2.2;
+          const along = (rand() - 0.5) * 3.8;
+          const hx = s.point.x + s.right.x * side * lat + s.tangent.x * along;
+          const hz = s.point.z + s.right.z * side * lat + s.tangent.z * along;
+          if (
+            !isInOrNearWater(hx, hz, 1.6) &&
+            !isBlockedByBuiltEnv(hx, hz, 1.2) &&
+            !isNearDirtTrail(hx, hz, 3.2)
+          ) {
+            const hSample = sampleTerrain(hx, hz);
+            const hSlope = getTerrainSlope(hx, hz);
+            if (hSample.roadDist >= hSample.halfWidth + 2.4 && !hSample.isPaddyPlot && hSlope <= 0.36) {
+              if (
+                (s.regionId === 'tea-gardens' || s.regionId === 'northeast-mountains') &&
+                hillFerns.length < 1300 &&
+                rand() < 0.52
+              ) {
+                const fScale = 0.72 + rand() * 0.40;
+                hillFerns.push({
+                  position: [hx, hSample.height - (0.06 + hSlope * 0.18), hz],
+                  scale: fScale,
+                  scaleY: fScale * 0.92,
+                  rotationY: rand() * Math.PI * 2,
+                  tint: [0.74 + rand() * 0.16, 0.80 + rand() * 0.12, 0.66 + rand() * 0.12],
+                });
+              } else {
+                const uScale = 0.68 + rand() * 0.44;
+                understoryPlants.push({
+                  position: [hx, hSample.height - (0.06 + hSlope * 0.18), hz],
+                  scale: uScale,
+                  scaleY: uScale * 0.90,
+                  rotationY: rand() * Math.PI * 2,
+                  tint: [0.78 + rand() * 0.16, 0.80 + rand() * 0.14, 0.70 + rand() * 0.12],
+                });
               }
             }
           }
@@ -3563,7 +4207,73 @@ export function getWorldPropsData(): WorldPropsData {
     }
   }
 
-  // 12. Roadside Living Props (Bamboo Fences, Haystacks, Timber Stacks, Firewood Sheds, Benches, Notice Boards, Village Wells, Signposts, Stone Markers, Tea Baskets & Temple Bunting)
+  // 11e. Structure-Hugging Ground Cover along Fences, Boundary Walls & Drainage Culverts
+  for (let i = 0; i < fences.length && grassTufts.length < 6150; i += 3) {
+    const fn = fences[i];
+    const sideOff = (i % 2 === 0 ? 1 : -1) * 0.45;
+    const fx = fn.position[0] + Math.cos(fn.rotationY) * sideOff;
+    const fz = fn.position[2] - Math.sin(fn.rotationY) * sideOff;
+    if (isInOrNearWater(fx, fz, 1.4) || isNearDirtTrail(fx, fz, 2.5)) continue;
+    const fSample = sampleTerrain(fx, fz);
+    const fSlope = getTerrainSlope(fx, fz);
+    if (fSample.roadDist < fSample.halfWidth + 2.5 || fSlope > 0.36) continue;
+    grassTufts.push({
+      position: [fx, fSample.height - (0.05 + fSlope * 0.14), fz],
+      scale: 0.62 + rand() * 0.38,
+      scaleY: 0.62 + rand() * 0.42,
+      rotationY: rand() * Math.PI * 2,
+      tint: pickGrassTint(fSample.regionId, false, fSample.height > 42, 0.04),
+    });
+    if (i % 6 === 0 && understoryPlants.length < 1320) {
+      understoryPlants.push({
+        position: [fx + (rand() - 0.5) * 0.7, fSample.height - 0.06, fz + (rand() - 0.5) * 0.7],
+        scale: 0.64 + rand() * 0.34,
+        scaleY: 0.66 + rand() * 0.32,
+        rotationY: rand() * Math.PI * 2,
+        tint: [0.76 + rand() * 0.16, 0.80 + rand() * 0.14, 0.68 + rand() * 0.14],
+      });
+    }
+  }
+  for (let i = 0; i < culverts.length; i++) {
+    const cv = culverts[i];
+    const cosY = Math.cos(cv.rotationY);
+    const sinY = Math.sin(cv.rotationY);
+    for (const side of [-1, 1] as const) {
+      const lat = side * (cv.halfWidth + 2.35);
+      const along = (side === 1 ? 1.55 : -1.55);
+      const cx = cv.position[0] + cosY * lat + sinY * along;
+      const cz = cv.position[2] - sinY * lat + cosY * along;
+      if (isInOrNearWater(cx, cz, 0.8) || isNearDirtTrail(cx, cz, 2.2)) continue;
+      const cSample = sampleTerrain(cx, cz);
+      if (cSample.roadDist < cSample.halfWidth + 1.9) continue;
+      if (smallStones.length < 1520) {
+        const st = 0.20 + rand() * 0.22;
+        smallStones.push({
+          position: [cx, cSample.height - st * 0.42, cz],
+          scale: [st * 1.4, st * 0.65, st * 1.15],
+          rotation: [(rand() - 0.5) * 0.25, rand() * Math.PI * 2, (rand() - 0.5) * 0.25],
+          tint: pickRockTint(true, cSample.height),
+          variant: 2,
+        });
+      }
+      if (hillFerns.length < 1320) {
+        const fx = cx + sinY * (side * 0.9);
+        const fz = cz + cosY * (side * 0.9);
+        const fSample = sampleTerrain(fx, fz);
+        if (fSample.roadDist >= fSample.halfWidth + 2.0) {
+          hillFerns.push({
+            position: [fx, fSample.height - 0.08, fz],
+            scale: 0.72 + rand() * 0.34,
+            scaleY: 0.74 + rand() * 0.32,
+            rotationY: rand() * Math.PI * 2,
+            tint: [0.74 + rand() * 0.14, 0.80 + rand() * 0.12, 0.66 + rand() * 0.12],
+          });
+        }
+      }
+    }
+  }
+
+  // 12. Roadside Living Props (Bamboo Fences, Haystacks, Timber Stacks, Firewood Sheds, Benches, Notice Boards, Village Wells, Signposts, Stone Markers, Tea Baskets, Temple Bunting, Handcarts, Bicycle Racks, Water Drums, Household Laundry Lines & Shopfront Crates)
   for (let i = 0; i < structures.length; i++) {
     const st = structures[i];
     if (st.kind === 'assam-house' || st.kind === 'modern-rural-house') {
@@ -3578,6 +4288,32 @@ export function getWorldPropsData(): WorldPropsData {
           scale: 0.95 + (i % 3) * 0.12,
         });
       }
+      // Clustered household water storage drums / matka pots beside plinth
+      if (i % 2 === 0) {
+        const dPos = localOffset(st.position, st.rotationY, st.variant % 2 === 0 ? -4.2 : 4.2, 2.3);
+        const dq = roadSpline.queryXZ(dPos[0], dPos[2]);
+        if (dq.distance > dq.halfWidth + 4.4 && !isInOrNearWater(dPos[0], dPos[2], 2.2) && getTerrainSlope(dPos[0], dPos[2]) < 0.28) {
+          roadsideProps.push({
+            kind: 'water-drums',
+            position: [dPos[0], getTerrainHeight(dPos[0], dPos[2]), dPos[2]],
+            rotationY: st.rotationY + 0.2,
+            scale: 0.95,
+          });
+        }
+      }
+      // Quiet household clothesline tucked cleanly inside rear/side compound yard
+      if (i % 4 === 0) {
+        const lPos = localOffset(st.position, st.rotationY, st.variant % 2 === 0 ? -4.6 : 4.6, -2.8);
+        const lq = roadSpline.queryXZ(lPos[0], lPos[2]);
+        if (lq.distance > lq.halfWidth + 6.0 && !isInOrNearWater(lPos[0], lPos[2], 2.5) && getTerrainSlope(lPos[0], lPos[2]) < 0.24) {
+          roadsideProps.push({
+            kind: 'laundry-line',
+            position: [lPos[0], getTerrainHeight(lPos[0], lPos[2]), lPos[2]],
+            rotationY: st.rotationY + (i % 2 === 0 ? 0.3 : -0.3),
+            scale: 0.95,
+          });
+        }
+      }
       // Occasional traditional masonry village well
       if (i % 5 === 1) {
         const wPos = localOffset(st.position, st.rotationY, -5.0, 2.2);
@@ -3591,6 +4327,31 @@ export function getWorldPropsData(): WorldPropsData {
           });
         }
       }
+    } else if (st.kind === 'himalayan-house' || st.kind === 'mountain-cabin') {
+      if (i % 3 === 0) {
+        const dPos = localOffset(st.position, st.rotationY, 3.8, 1.6);
+        const dq = roadSpline.queryXZ(dPos[0], dPos[2]);
+        if (dq.distance > dq.halfWidth + 4.5 && !isInOrNearWater(dPos[0], dPos[2], 2.2) && getTerrainSlope(dPos[0], dPos[2]) < 0.34) {
+          roadsideProps.push({
+            kind: 'water-drums',
+            position: [dPos[0], getTerrainHeight(dPos[0], dPos[2]), dPos[2]],
+            rotationY: st.rotationY,
+            scale: 0.92,
+          });
+        }
+      }
+      if (i % 4 === 2) {
+        const lPos = localOffset(st.position, st.rotationY, -4.0, -2.2);
+        const lq = roadSpline.queryXZ(lPos[0], lPos[2]);
+        if (lq.distance > lq.halfWidth + 6.0 && !isInOrNearWater(lPos[0], lPos[2], 2.4) && getTerrainSlope(lPos[0], lPos[2]) < 0.28) {
+          roadsideProps.push({
+            kind: 'laundry-line',
+            position: [lPos[0], getTerrainHeight(lPos[0], lPos[2]), lPos[2]],
+            rotationY: st.rotationY + 0.25,
+            scale: 0.9,
+          });
+        }
+      }
     } else if (st.kind === 'village-hall') {
       const nPos = localOffset(st.position, st.rotationY, 3.8, 3.8);
       const nq = roadSpline.queryXZ(nPos[0], nPos[2]);
@@ -3601,6 +4362,89 @@ export function getWorldPropsData(): WorldPropsData {
           rotationY: st.rotationY,
           scale: 1.0,
         });
+      }
+    } else if (st.kind === 'bus-stop') {
+      const bPos = localOffset(st.position, st.rotationY, 2.9, 0.2);
+      const bq = roadSpline.queryXZ(bPos[0], bPos[2]);
+      if (bq.distance > bq.halfWidth + 3.0 && !isInOrNearWater(bPos[0], bPos[2], 2.0) && i % 2 === 0) {
+        roadsideProps.push({
+          kind: 'bicycle-rack',
+          position: [bPos[0], getTerrainHeight(bPos[0], bPos[2]), bPos[2]],
+          rotationY: st.rotationY,
+          scale: 0.92,
+        });
+      }
+    } else if (st.kind === 'kirana-shop' || st.kind === 'fruit-vendor' || st.kind === 'tea-stall') {
+      // Crates, rice sacks & shopfront counter details on the stall apron (kept off road)
+      const cPos = localOffset(st.position, st.rotationY, -2.4, 1.4);
+      const cq = roadSpline.queryXZ(cPos[0], cPos[2]);
+      if (cq.distance > cq.halfWidth + 2.8 && !isInOrNearWater(cPos[0], cPos[2], 2.0)) {
+        roadsideProps.push({
+          kind: 'shop-crates',
+          position: [cPos[0], getTerrainHeight(cPos[0], cPos[2]), cPos[2]],
+          rotationY: st.rotationY + 0.15,
+          scale: 0.96,
+        });
+      }
+      if (st.kind === 'tea-stall' && i % 2 === 0) {
+        const bPos = localOffset(st.position, st.rotationY, 2.5, 1.3);
+        const bq = roadSpline.queryXZ(bPos[0], bPos[2]);
+        if (bq.distance > bq.halfWidth + 2.8 && !isInOrNearWater(bPos[0], bPos[2], 2.0)) {
+          roadsideProps.push({
+            kind: 'outdoor-bench',
+            position: [bPos[0], getTerrainHeight(bPos[0], bPos[2]), bPos[2]],
+            rotationY: st.rotationY - 0.12,
+            scale: 0.92,
+          });
+        }
+      } else if ((st.kind === 'kirana-shop' || st.kind === 'fruit-vendor') && i % 2 === 1) {
+        const kPos = localOffset(st.position, st.rotationY, 3.0, 0.8);
+        const kq = roadSpline.queryXZ(kPos[0], kPos[2]);
+        if (kq.distance > kq.halfWidth + 3.2 && !isInOrNearWater(kPos[0], kPos[2], 2.0)) {
+          roadsideProps.push({
+            kind: 'wooden-cart',
+            position: [kPos[0], getTerrainHeight(kPos[0], kPos[2]), kPos[2]],
+            rotationY: st.rotationY + Math.PI * 0.45,
+            scale: 0.95,
+          });
+        }
+      }
+    } else if (st.kind === 'town-building') {
+      if (i % 4 === 0) {
+        const bPos = localOffset(st.position, st.rotationY, 4.4, 3.6);
+        const bq = roadSpline.queryXZ(bPos[0], bPos[2]);
+        if (bq.distance > bq.halfWidth + 3.2 && !isInOrNearWater(bPos[0], bPos[2], 2.0)) {
+          roadsideProps.push({
+            kind: i % 8 === 0 ? 'bicycle-rack' : 'wooden-cart',
+            position: [bPos[0], getTerrainHeight(bPos[0], bPos[2]), bPos[2]],
+            rotationY: st.rotationY + 0.25,
+            scale: 0.96,
+          });
+        }
+      } else if (i % 5 === 2) {
+        const dPos = localOffset(st.position, st.rotationY, -4.6, 2.8);
+        const dq = roadSpline.queryXZ(dPos[0], dPos[2]);
+        if (dq.distance > dq.halfWidth + 3.2 && !isInOrNearWater(dPos[0], dPos[2], 2.0)) {
+          roadsideProps.push({
+            kind: 'water-drums',
+            position: [dPos[0], getTerrainHeight(dPos[0], dPos[2]), dPos[2]],
+            rotationY: st.rotationY,
+            scale: 0.95,
+          });
+        }
+      }
+    } else if (st.kind === 'market-stall') {
+      if (i % 3 === 0) {
+        const cPos = localOffset(st.position, st.rotationY, 1.9, 1.0);
+        const cq = roadSpline.queryXZ(cPos[0], cPos[2]);
+        if (cq.distance > cq.halfWidth + 2.6 && !isInOrNearWater(cPos[0], cPos[2], 2.0)) {
+          roadsideProps.push({
+            kind: i % 6 === 0 ? 'wooden-cart' : 'shop-crates',
+            position: [cPos[0], getTerrainHeight(cPos[0], cPos[2]), cPos[2]],
+            rotationY: st.rotationY + 0.2,
+            scale: 0.92,
+          });
+        }
       }
     } else if (st.kind === 'rest-stop') {
       const bPos = localOffset(st.position, st.rotationY, -3.2, 1.4);
@@ -3620,10 +4464,10 @@ export function getWorldPropsData(): WorldPropsData {
         rotationY: st.rotationY,
         scale: 1.1,
       });
-    } else if (st.kind === 'tea-factory' || st.kind === 'tea-bungalow') {
-      const bPos = localOffset(st.position, st.rotationY, 5.2, 4.6);
+    } else if (st.kind === 'tea-factory' || st.kind === 'tea-bungalow' || (st.kind === 'utility-shed' && st.accentHex === '#14532d')) {
+      const bPos = localOffset(st.position, st.rotationY, st.kind === 'utility-shed' ? 2.6 : 5.2, st.kind === 'utility-shed' ? 1.8 : 4.6);
       const bq = roadSpline.queryXZ(bPos[0], bPos[2]);
-      if (bq.distance > bq.halfWidth + 4.5 && !isInOrNearWater(bPos[0], bPos[2], 2.0)) {
+      if (bq.distance > bq.halfWidth + 4.2 && !isInOrNearWater(bPos[0], bPos[2], 2.0)) {
         roadsideProps.push({
           kind: 'tea-baskets',
           position: [bPos[0], getTerrainHeight(bPos[0], bPos[2]), bPos[2]],
@@ -3631,7 +4475,48 @@ export function getWorldPropsData(): WorldPropsData {
           scale: 1.05,
         });
       }
+      if (st.kind === 'tea-factory' || st.kind === 'utility-shed') {
+        const cPos = localOffset(st.position, st.rotationY, -3.4, 2.4);
+        const cq = roadSpline.queryXZ(cPos[0], cPos[2]);
+        if (cq.distance > cq.halfWidth + 4.2 && !isInOrNearWater(cPos[0], cPos[2], 2.0)) {
+          roadsideProps.push({
+            kind: 'wooden-cart',
+            position: [cPos[0], getTerrainHeight(cPos[0], cPos[2]), cPos[2]],
+            rotationY: st.rotationY + 0.5,
+            scale: 1.02,
+          });
+        }
+      }
+    } else if (st.kind === 'bhoral' && i % 2 === 0) {
+      const dPos = localOffset(st.position, st.rotationY, 2.5, 1.4);
+      const dq = roadSpline.queryXZ(dPos[0], dPos[2]);
+      if (dq.distance > dq.halfWidth + 4.8 && !isInOrNearWater(dPos[0], dPos[2], 2.0)) {
+        roadsideProps.push({
+          kind: 'water-drums',
+          position: [dPos[0], getTerrainHeight(dPos[0], dPos[2]), dPos[2]],
+          rotationY: st.rotationY,
+          scale: 0.94,
+        });
+      }
     }
+  }
+
+  // Restrained Highway Dhaba service yard props (water drums & supply cart tucked well inside forecourt)
+  {
+    const dhDrums = localOffset(highwayDhaba.position, highwayDhaba.rotationY, -4.8, 3.6);
+    roadsideProps.push({
+      kind: 'water-drums',
+      position: [dhDrums[0], highwayDhaba.position[1], dhDrums[2]],
+      rotationY: highwayDhaba.rotationY,
+      scale: 1.0,
+    });
+    const dhCart = localOffset(highwayDhaba.position, highwayDhaba.rotationY, 5.4, 3.8);
+    roadsideProps.push({
+      kind: 'wooden-cart',
+      position: [dhCart[0], highwayDhaba.position[1], dhCart[2]],
+      rotationY: highwayDhaba.rotationY + 0.4,
+      scale: 1.0,
+    });
   }
 
   // Rustic wooden trail signposts, carved stone route markers & scenic pull-off benches
@@ -3643,10 +4528,12 @@ export function getWorldPropsData(): WorldPropsData {
     { roadId: 'main' as RoadId, t: 0.542, side: 1 as const, off: 3.8, kind: 'outdoor-bench' as const },
     { roadId: 'rural-tea-link' as RoadId, t: 0.34, side: -1 as const, off: 3.4, kind: 'roadside-signpost' as const },
     { roadId: 'rural-tea-link' as RoadId, t: 0.68, side: 1 as const, off: 3.4, kind: 'stone-marker' as const },
+    { roadId: 'rural-tea-link' as RoadId, t: 0.82, side: -1 as const, off: 3.4, kind: 'stone-marker' as const },
     { roadId: 'hill-valley-connector' as RoadId, t: 0.36, side: 1 as const, off: 3.4, kind: 'stone-marker' as const },
     { roadId: 'hill-valley-connector' as RoadId, t: 0.528, side: 1 as const, off: 3.8, kind: 'outdoor-bench' as const },
     { roadId: 'central-valley-road' as RoadId, t: 0.40, side: 1 as const, off: 3.4, kind: 'roadside-signpost' as const },
     { roadId: 'riverside-boulevard' as RoadId, t: 0.28, side: 1 as const, off: 3.6, kind: 'outdoor-bench' as const },
+    { roadId: 'riverside-boulevard' as RoadId, t: 0.68, side: 1 as const, off: 3.6, kind: 'outdoor-bench' as const },
   ]) {
     const p = placeSidePlot(rsProp.t, rsProp.side, rsProp.off, false, rsProp.roadId);
     if (
@@ -3667,7 +4554,9 @@ export function getWorldPropsData(): WorldPropsData {
     { roadId: 'main' as RoadId, t: 0.036, side: 1 as const, off: 16.5 },
     { roadId: 'main' as RoadId, t: 0.058, side: -1 as const, off: 18.0 },
     { roadId: 'central-valley-road' as RoadId, t: 0.36, side: 1 as const, off: 15.5 },
+    { roadId: 'central-valley-road' as RoadId, t: 0.49, side: 1 as const, off: 15.8 },
     { roadId: 'central-valley-road' as RoadId, t: 0.64, side: -1 as const, off: 16.5 },
+    { roadId: 'rural-tea-link' as RoadId, t: 0.28, side: -1 as const, off: 15.0 },
   ]) {
     const p = placeSidePlot(hSpec.t, hSpec.side, hSpec.off, false, hSpec.roadId);
     if (!isInOrNearWater(p.position[0], p.position[2], 3.0) && !isBlockedByBuiltEnv(p.position[0], p.position[2], 2.5)) {
@@ -3944,8 +4833,12 @@ export function getWorldPropsData(): WorldPropsData {
     smallStones,
     signs,
     milestones,
+    hectometreStones,
     electricPoles,
     guardrailPosts,
+    guardrailTerminals,
+    roadStuds,
+    drainGrates,
     medianBlocks,
     medianNoses,
     retainingWalls,
@@ -3960,6 +4853,7 @@ export function getWorldPropsData(): WorldPropsData {
     footpathSlabs,
     cropRows,
     hedgeRows,
+    irrigationChannels,
     riverBoats,
     lotusPads,
     wildlife,

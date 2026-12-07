@@ -614,7 +614,7 @@ export default function TerrainMesh({
       polygonOffsetFactor: 3,
       polygonOffsetUnits: 3,
     });
-    tMat.customProgramCacheKey = () => 'openroad_terrain_v5';
+    tMat.customProgramCacheKey = () => 'openroad_terrain_v6';
     tMat.onBeforeCompile = (shader) => {
       shader.uniforms.uTerrainTime = tTimeUniform;
       shader.vertexShader = shader.vertexShader
@@ -758,7 +758,12 @@ export default function TerrainMesh({
            float tCloud = tNoise((vWorldPos.xz + tCloudShift) * 0.0055);
            float tCanopyDapple = tNoise(vWorldPos.xz * 0.092);
            float sunMottle = mix(0.84, 1.04, smoothstep(0.24, 0.76, tCloud * 0.72 + tCanopyDapple * 0.28));
-           diffuseColor.rgb *= sunMottle;`,
+           diffuseColor.rgb *= sunMottle;
+
+           // Subtle sun-facing warmth vs cool shaded hillside sky bounce for crisp terrain separation
+           float tSunFace = clamp(dot(normalize(vWorldNorm), ATMOS_SUN_DIR) * 0.5 + 0.5, 0.0, 1.0);
+           vec3 tSkyCoolBounce = mix(vec3(0.90, 0.94, 1.03), vec3(1.04, 1.00, 0.93), tSunFace);
+           diffuseColor.rgb *= mix(vec3(1.0), tSkyCoolBounce, 0.34);`,
         )
         .replace(
           '#include <roughnessmap_fragment>',
@@ -999,7 +1004,7 @@ export default function TerrainMesh({
     const dMat = distantMatRef.current;
     if (dMat) {
       dMat.customProgramCacheKey = () =>
-        isMobile ? 'openroad_distant_m_v1' : 'openroad_distant_v1';
+        isMobile ? 'openroad_distant_m_v2' : 'openroad_distant_v2';
       dMat.onBeforeCompile = (shader) => {
         shader.vertexShader = shader.vertexShader
           .replace(
@@ -1088,15 +1093,19 @@ export default function TerrainMesh({
             '#include <fog_fragment>',
             `#ifdef USE_FOG
                #ifdef FOG_EXP2
-                 vec3 mBaseHaze = applyAtmosphericHaze(gl_FragColor.rgb, vMountPos, fogDensity, 0.25);
+                 vec3 mBaseHaze = applyAtmosphericHaze(gl_FragColor.rgb, vMountPos, fogDensity, 0.28);
                  vec3 mViewVec = vMountPos - cameraPosition;
                  float mDist = length(mViewVec);
                  vec3 mViewDir = mViewVec / max(mDist, 0.001);
                  float mSunAlign = max(0.0, dot(mViewDir, ATMOS_SUN_DIR));
                  vec3 mSkyHorizon = mix(vec3(0.69, 0.80, 0.88), vec3(0.95, 0.83, 0.67), pow(mSunAlign, 2.0) * 0.68);
+                 vec3 mMidRangeBlue = mix(vec3(0.54, 0.69, 0.81), vec3(0.84, 0.78, 0.68), pow(mSunAlign, 2.0) * 0.45);
+                 // Mid-range foothill ridge separation before outer Himalayan horizon blend
+                 float midRangeVeil = smoothstep(1940.0, 2950.0, mDist) * (1.0 - smoothstep(130.0, 265.0, vMountPos.y)) * 0.26;
+                 vec3 mLayered = mix(mBaseHaze, mMidRangeBlue, midRangeVeil);
                  // Progressive aerial perspective blends outer mountain rings seamlessly into sky horizon
-                 float ridgeFade = smoothstep(2050.0, 4150.0, mDist) * mix(0.62, 0.94, 1.0 - smoothstep(45.0, 240.0, vMountPos.y));
-                 gl_FragColor.rgb = mix(mBaseHaze, mSkyHorizon, ridgeFade);
+                 float ridgeFade = smoothstep(2100.0, 4180.0, mDist) * mix(0.66, 0.96, 1.0 - smoothstep(55.0, 245.0, vMountPos.y));
+                 gl_FragColor.rgb = mix(mLayered, mSkyHorizon, ridgeFade);
                #else
                  float fogFactor = smoothstep( fogNear, fogFar, vFogDepth );
                  gl_FragColor.rgb = mix( gl_FragColor.rgb, fogColor, fogFactor );

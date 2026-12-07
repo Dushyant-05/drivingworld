@@ -95,7 +95,7 @@ function SettingRow({
 }) {
   return (
     <div className="py-5 sm:py-6 flex flex-col lg:flex-row lg:items-center justify-between gap-4 lg:gap-8">
-      <div className="min-w-0 max-w-md">
+      <div className="min-w-0 max-w-lg">
         <div className="text-sm sm:text-[15px] font-medium text-slate-100 tracking-wide">
           {title}
         </div>
@@ -103,7 +103,7 @@ function SettingRow({
           {description}
         </p>
       </div>
-      <div className="shrink-0 flex items-center lg:justify-end max-w-full">{children}</div>
+      <div className="shrink-0 flex items-center lg:justify-end w-full lg:w-auto overflow-x-auto pb-1 lg:pb-0">{children}</div>
     </div>
   );
 }
@@ -119,7 +119,7 @@ function SegmentedOption<T extends string | number>({
 }) {
   return (
     <div
-      className="inline-flex max-w-full overflow-x-auto items-center bg-[#0C1018] border border-white/10 p-1 gap-1"
+      className="inline-flex max-w-full overflow-x-auto items-center bg-[#0C1018] border border-white/12 rounded-xl p-1 gap-1 shadow-inner"
       role="group"
     >
       {options.map((opt) => {
@@ -130,10 +130,10 @@ function SegmentedOption<T extends string | number>({
             type="button"
             onClick={() => onSelect(opt.value)}
             aria-pressed={active}
-            className={`min-h-[38px] px-3 sm:px-4 text-xs font-medium tracking-wider transition-colors cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 ${
+            className={`min-h-[40px] px-3.5 sm:px-4 text-xs font-medium tracking-wider transition-all cursor-pointer whitespace-nowrap shrink-0 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 ${
               active
-                ? 'bg-amber-500 text-[#090C12] font-semibold'
-                : 'text-slate-300 hover:text-white hover:bg-white/[0.04]'
+                ? 'bg-amber-500 text-[#090C12] font-semibold shadow-sm'
+                : 'text-slate-300 hover:text-white hover:bg-white/[0.05]'
             }`}
           >
             {opt.label}
@@ -164,7 +164,7 @@ function ToggleSwitch({
       aria-checked={checked}
       disabled={disabled}
       onClick={onToggle}
-      className={`min-h-[40px] min-w-[104px] px-4 inline-flex items-center justify-between gap-3 border text-xs font-semibold tracking-wider uppercase transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 ${
+      className={`min-h-[44px] min-w-[110px] px-4 rounded-xl inline-flex items-center justify-between gap-3 border text-xs font-semibold tracking-wider uppercase transition-all cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 ${
         checked
           ? 'bg-amber-500/15 border-amber-400/60 text-amber-300'
           : 'bg-[#0C1018] border-white/12 text-slate-400 hover:text-slate-200 hover:border-white/25'
@@ -173,11 +173,11 @@ function ToggleSwitch({
       <span>{checked ? labelOn : labelOff}</span>
       <span
         aria-hidden="true"
-        className={`w-7 h-3.5 p-0.5 flex items-center transition-colors ${
+        className={`w-7 h-3.5 p-0.5 flex items-center rounded-full transition-colors ${
           checked ? 'bg-amber-500 justify-end' : 'bg-white/15 justify-start'
         }`}
       >
-        <span className="w-2.5 h-2.5 bg-[#090C12] block" />
+        <span className="w-2.5 h-2.5 rounded-full bg-[#090C12] block" />
       </span>
     </button>
   );
@@ -203,7 +203,7 @@ function RangeSlider({
   onChange: (next: number) => void;
 }) {
   return (
-    <div className="flex items-center gap-4 w-full sm:w-64">
+    <div className="flex items-center gap-4 w-full sm:w-64 shrink-0">
       <input
         type="range"
         aria-label={ariaLabel}
@@ -213,9 +213,9 @@ function RangeSlider({
         disabled={disabled}
         value={value}
         onChange={(e) => onChange(parseFloat(e.target.value))}
-        className="flex-1 h-1.5 bg-white/15 appearance-none cursor-pointer accent-amber-500 text-base touch-none disabled:opacity-40 disabled:cursor-not-allowed"
+        className="flex-1 h-2 bg-white/15 appearance-none cursor-pointer accent-amber-500 rounded-full touch-none disabled:opacity-40 disabled:cursor-not-allowed"
       />
-      <span className="w-12 text-right font-mono text-xs text-slate-200 tabular-nums shrink-0">
+      <span className="w-14 text-right font-mono text-xs sm:text-sm text-slate-200 tabular-nums shrink-0">
         {displayValue}
       </span>
     </div>

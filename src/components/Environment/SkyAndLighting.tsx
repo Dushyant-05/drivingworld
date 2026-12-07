@@ -143,14 +143,14 @@ const SKY_FRAG = /* glsl */ `
       sky = mix(sky, cloudCol, density * horizonFade * 0.86);
     }
 
-    // Subtle luminous haze band right along horizon line
-    float horizonBand = exp(-abs(dir.y) * 26.0);
-    vec3 horizonHaze = mix(horizonCool, horizonWarm, pow(sunDot, 2.0) * 0.68);
-    sky = mix(sky, horizonHaze, horizonBand * 0.42);
+    // Subtle luminous haze band right along horizon line for seamless mountain-to-sky blending
+    float horizonBand = exp(-abs(dir.y) * 24.0);
+    vec3 horizonHaze = mix(horizonCool, horizonWarm, pow(sunDot, 2.0) * 0.66);
+    sky = mix(sky, horizonHaze, horizonBand * 0.46);
 
-    // Sub-horizon earth mist blend
+    // Sub-horizon valley mist blend
     if (dir.y < 0.0) {
-      sky = mix(horizonHaze, vec3(0.54, 0.65, 0.69), smoothstep(0.0, -0.26, dir.y));
+      sky = mix(horizonHaze, vec3(0.56, 0.67, 0.72), smoothstep(0.0, -0.26, dir.y));
     }
 
     gl_FragColor = vec4(sky, 1.0);
@@ -278,28 +278,28 @@ export default function SkyAndLighting({
       <Environment
         resolution={isSoftwareGl ? 64 : isMobile ? 128 : 256}
         frames={1}
-        environmentIntensity={0.90}
+        environmentIntensity={0.92}
       >
-        <color attach="background" args={['#8fb8df']} />
+        <color attach="background" args={['#91bae0']} />
         <Lightformer
           form="circle"
-          intensity={3.6}
-          color="#ffe9c4"
+          intensity={3.65}
+          color="#ffeac7"
           position={[14, 7, -11]}
           rotation={[Math.PI / 3, -Math.PI / 4, 0]}
           scale={[11, 11, 1]}
         />
         <Lightformer
           form="rect"
-          intensity={1.65}
-          color="#b2d7fa"
+          intensity={1.7}
+          color="#b5d9fb"
           position={[0, 10, 0]}
           rotation={[Math.PI / 2, 0, 0]}
           scale={[28, 28, 1]}
         />
         <Lightformer
           form="rect"
-          intensity={1.35}
+          intensity={1.38}
           color="#f7dfc4"
           position={[-10, 3, -6]}
           rotation={[0, Math.PI / 2.5, 0]}
@@ -307,16 +307,16 @@ export default function SkyAndLighting({
         />
         <Lightformer
           form="rect"
-          intensity={1.15}
-          color="#9ac3ed"
+          intensity={1.18}
+          color="#9cc5ef"
           position={[10, 4, 6]}
           rotation={[0, -Math.PI / 2, 0]}
           scale={[20, 7, 1]}
         />
         <Lightformer
           form="ring"
-          intensity={0.75}
-          color="#425831"
+          intensity={0.78}
+          color="#465c34"
           position={[0, -5, 0]}
           rotation={[-Math.PI / 2, 0, 0]}
           scale={[30, 30, 1]}
@@ -324,28 +324,28 @@ export default function SkyAndLighting({
       </Environment>
 
       {/* Cool Himalayan Sky / Deep Forest Valley Ground Ambient Balance */}
-      <hemisphereLight args={['#b8daf6', '#3d4c2c', 0.80]} />
+      <hemisphereLight args={['#bcdcf7', '#445432', 0.82]} />
 
       {/* Cool Sky Fill for Shaded Terrain Faces, Trunks & Boulders */}
       <directionalLight
         position={[-96, 44, 82]}
-        color="#7db0e8"
-        intensity={0.44}
+        color="#84b7eb"
+        intensity={0.47}
       />
 
       {/* Restrained Valley Ground Bounce */}
       <directionalLight
         position={[-40, -34, 34]}
-        color="#5e6f3a"
-        intensity={0.18}
+        color="#677740"
+        intensity={0.20}
       />
 
       {/* Warm Late-Afternoon Key Sunlight with Softened Consistent Shadows */}
       <object3D ref={targetRef} />
       <directionalLight
         ref={sunRef}
-        color="#ffe7c2"
-        intensity={2.75}
+        color="#ffe8c6"
+        intensity={2.80}
         castShadow={shadowsEnabled}
         shadow-mapSize-width={shadowMapSize}
         shadow-mapSize-height={shadowMapSize}

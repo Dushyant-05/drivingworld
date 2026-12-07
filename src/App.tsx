@@ -15,9 +15,22 @@ import type {
 import MainMenu from './components/Menu/MainMenu';
 import SettingsModal from './components/Menu/SettingsModal';
 import AboutModal from './components/Menu/AboutModal';
+import DrivingHUD from './components/HUD/DrivingHUD';
 
-const GameCanvas = dynamic(() => import('./components/GameCanvas'), { ssr: false });
-const DrivingHUD = dynamic(() => import('./components/HUD/DrivingHUD'), { ssr: false });
+function loadWithRetry<T>(importer: () => Promise<T>, retries = 2, delayMs = 350): Promise<T> {
+  return importer().catch((err: unknown) => {
+    if (retries <= 0) throw err;
+    return new Promise<T>((resolve, reject) => {
+      setTimeout(() => {
+        loadWithRetry(importer, retries - 1, delayMs * 2).then(resolve, reject);
+      }, delayMs);
+    });
+  });
+}
+
+const GameCanvas = dynamic(() => loadWithRetry(() => import('./components/GameCanvas')), {
+  ssr: false,
+});
 
 const INITIAL_TELEMETRY: VehicleTelemetry = {
   speedKmh: 0,
@@ -76,15 +89,15 @@ function getActiveFullscreenElement(): Element | null {
   );
 }
 
-function tryLockLandscape(lockLandscape: boolean) {
-  if (!lockLandscape || typeof screen === 'undefined') return;
+function tryLockLandscape(force = false) {
+  if (typeof screen === 'undefined') return;
   try {
     const orientation = screen.orientation as ScreenOrientation & {
       lock?: (mode: string) => Promise<void>;
     };
     if (orientation && typeof orientation.lock === 'function') {
       void orientation.lock('landscape').catch(() => {
-        // Orientation lock unsupported — portrait prompt handles fallback
+        // Orientation lock unsupported or requires fullscreen
       });
     }
   } catch {
@@ -226,13 +239,15 @@ export default function App() {
   }, []);
 
   const handleStartDriving = useCallback(() => {
+    tryLockLandscape(true);
+
     if (typeof document !== 'undefined') {
       const doc = document as FullscreenDocument;
       const docEl = document.documentElement as FullscreenRootElement;
       const activeFullscreen = getActiveFullscreenElement();
 
       if (activeFullscreen) {
-        tryLockLandscape(isTouchDevice);
+        tryLockLandscape(true);
       } else if (!fullscreenInFlightRef.current) {
         const policyEnabled =
           typeof document.fullscreenEnabled === 'boolean'
@@ -266,7 +281,7 @@ export default function App() {
               fullscreenInFlightRef.current = true;
               void fsResult
                 .then(() => {
-                  tryLockLandscape(isTouchDevice);
+                  tryLockLandscape(true);
                 })
                 .catch((error: unknown) => {
                   console.warn('[DrivingWorld] Fullscreen unavailable:', error);
@@ -275,7 +290,7 @@ export default function App() {
                   fullscreenInFlightRef.current = false;
                 });
             } else {
-              tryLockLandscape(isTouchDevice);
+              tryLockLandscape(true);
             }
           } catch (error: unknown) {
             fullscreenInFlightRef.current = false;
@@ -297,7 +312,6 @@ export default function App() {
     setGameMode('playing');
   }, [
     audioSystem,
-    isTouchDevice,
     settings,
   ]);
 

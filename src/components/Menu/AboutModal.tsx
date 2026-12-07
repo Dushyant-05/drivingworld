@@ -3,7 +3,7 @@
 import { useEffect, useRef } from 'react';
 import { motion } from 'motion/react';
 import Image from 'next/image';
-import { ArrowLeft } from 'lucide-react';
+import { ArrowLeft, Instagram } from 'lucide-react';
 
 interface AboutModalProps {
   isTouchDevice: boolean;
@@ -108,13 +108,13 @@ export default function AboutModal({ isTouchDevice, onClose }: AboutModalProps) 
             <div className="lg:col-span-6 space-y-8">
               <div>
                 <div className="flex items-center gap-3 mb-3">
-                  <div className="relative w-12 h-12 rounded-2xl bg-slate-900 border border-amber-400/35 p-1.5 shadow-[0_0_24px_rgba(245,158,11,0.2)] shrink-0 overflow-hidden">
+                  <div className="relative w-12 h-12 rounded-2xl bg-[#10141D] border border-white/12 shrink-0 overflow-hidden">
                     <Image
                       src="/assets/aistudio/Minimal_Racing_Steering_Wheel_Icon__1__8f3e4268.png"
                       alt="DrivingWorld Logo"
                       fill
                       sizes="48px"
-                      className="object-contain"
+                      className="object-contain p-1.5"
                       referrerPolicy="no-referrer"
                     />
                   </div>
@@ -178,17 +178,31 @@ export default function AboutModal({ isTouchDevice, onClose }: AboutModalProps) 
             </div>
           </div>
 
-          {/* Footer Action */}
-          <div className="pt-6 border-t border-white/[0.08] flex flex-col sm:flex-row sm:items-center justify-between gap-4 text-xs text-slate-500">
-            <span>DrivingWorld · Build 0.1.0</span>
-            <button
-              type="button"
-              onClick={onClose}
-              className="min-h-[44px] px-6 inline-flex items-center justify-center gap-2 border border-white/15 bg-white/[0.04] hover:bg-white/[0.09] text-xs font-semibold tracking-wider text-white uppercase transition-colors cursor-pointer self-start sm:self-auto"
-            >
-              <ArrowLeft className="w-3.5 h-3.5" />
-              <span>Return to Menu</span>
-            </button>
+          {/* Footer Action & Social Link */}
+          <div className="space-y-4 pt-4">
+            <div className="pt-6 border-t border-white/[0.08] flex flex-col sm:flex-row sm:items-center justify-between gap-4 text-xs text-slate-500">
+              <span>DrivingWorld · Build 0.1.0</span>
+              <button
+                type="button"
+                onClick={onClose}
+                className="min-h-[44px] px-6 rounded-xl inline-flex items-center justify-center gap-2 border border-white/15 bg-white/[0.04] hover:bg-white/[0.09] text-xs font-semibold tracking-wider text-white uppercase transition-colors cursor-pointer self-stretch sm:self-auto shadow-sm"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+                <span>Return to Menu</span>
+              </button>
+            </div>
+
+            <div className="pt-3 border-t border-white/[0.06] flex items-center text-xs text-slate-400">
+              <a
+                href="https://www.instagram.com/drivingworldofficial?gwpx=MWRueGtsamg1Nm5veg=="
+                target="_blank"
+                rel="noopener noreferrer"
+                className="min-h-[44px] px-2 -ml-2 rounded-lg inline-flex items-center gap-2 text-slate-300 hover:text-amber-400 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
+              >
+                <Instagram className="w-4 h-4 text-amber-400 shrink-0" aria-hidden="true" />
+                <span className="font-medium tracking-wider">@drivingworldofficial</span>
+              </a>
+            </div>
           </div>
         </div>
       </div>

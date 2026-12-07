@@ -9,6 +9,7 @@ import {
   type PrayerFlagSpan,
 } from '@/src/world/worldData';
 import type { GraphicsQuality, VehicleTelemetry } from '@/src/types/game';
+import { ATMOS_HAZE_GLSL_PARS } from '@/src/world/atmosphere';
 
 interface HimalayanDetailsProps {
   telemetryRef: React.MutableRefObject<VehicleTelemetry | null>;
@@ -152,7 +153,7 @@ export default function HimalayanDetails({
       roughness: 0.82,
       side: THREE.DoubleSide,
     });
-    flagsMat.customProgramCacheKey = () => 'openroad_flags_v1';
+    flagsMat.customProgramCacheKey = () => 'openroad_flags_v2';
     flagsMat.onBeforeCompile = (shader) => {
       shader.uniforms.uFlagTime = flagTimeUniform;
       shader.vertexShader = shader.vertexShader
@@ -161,17 +162,43 @@ export default function HimalayanDetails({
           `#include <common>
            uniform float uFlagTime;
            attribute float aFlagFlutter;
-           attribute float aFlagPhase;`,
+           attribute float aFlagPhase;
+           varying vec3 vFlagWorldPos;`,
         )
         .replace(
           '#include <begin_vertex>',
           `#include <begin_vertex>
-           float fAmp = aFlagFlutter * 0.24;
-           float w1 = sin(uFlagTime * 4.8 + aFlagPhase + position.x * 0.45);
-           float w2 = cos(uFlagTime * 3.1 + aFlagPhase * 1.4 + position.z * 0.4);
+           float fGust = 0.72 + 0.42 * sin(uFlagTime * 0.65 + position.x * 0.045 - position.z * 0.03);
+           float fAmp = aFlagFlutter * 0.24 * fGust;
+           float w1 = sin(uFlagTime * 4.4 + aFlagPhase + position.x * 0.42);
+           float w2 = cos(uFlagTime * 2.9 + aFlagPhase * 1.4 + position.z * 0.38);
            transformed.x += w1 * fAmp;
            transformed.z += w2 * fAmp;
-           transformed.y += abs(w1) * aFlagFlutter * 0.06;`,
+           transformed.y += abs(w1) * aFlagFlutter * 0.05 * fGust;`,
+        )
+        .replace(
+          '#include <project_vertex>',
+          `#include <project_vertex>
+           vFlagWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;`,
+        );
+
+      shader.fragmentShader = shader.fragmentShader
+        .replace(
+          '#include <common>',
+          `#include <common>
+           varying vec3 vFlagWorldPos;
+           ${ATMOS_HAZE_GLSL_PARS}`,
+        )
+        .replace(
+          '#include <fog_fragment>',
+          `#ifdef USE_FOG
+             #ifdef FOG_EXP2
+               gl_FragColor.rgb = applyAtmosphericHaze(gl_FragColor.rgb, vFlagWorldPos, fogDensity, 0.0);
+             #else
+               float fogFactor = smoothstep( fogNear, fogFar, vFogDepth );
+               gl_FragColor.rgb = mix( gl_FragColor.rgb, fogColor, fogFactor );
+             #endif
+           #endif`,
         );
     };
 

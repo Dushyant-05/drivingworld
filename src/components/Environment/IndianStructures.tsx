@@ -1,7 +1,8 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { useFrame, useThree } from '@react-three/fiber';
 import type { VehicleTelemetry } from '@/src/types/game';
 import { getWorldPropsData, type StructurePlacement } from '@/src/world/worldData';
@@ -9,9 +10,11 @@ import {
   acquireConcreteNormalTexture,
   acquireConcreteTexture,
   acquireStoneMasonryTexture,
+  createAwningStripeTexture,
   createBannerTexture,
   createBrickPlasterTexture,
   createBuildingFacadeTexture,
+  createBusRouteBoardTexture,
   createCorrugatedRoofTexture,
   createIkraWallTexture,
   createInfoBoardTexture,
@@ -60,6 +63,47 @@ function createGablePrismGeo(): THREE.BufferGeometry {
   return geo;
 }
 
+function mergeNormGeos(parts: THREE.BufferGeometry[]): THREE.BufferGeometry {
+  const normed: THREE.BufferGeometry[] = [];
+  for (let i = 0; i < parts.length; i++) {
+    const src = parts[i];
+    const g = src.index ? src.toNonIndexed() : src.clone();
+    if (!g.getAttribute('normal')) g.computeVertexNormals();
+    if (!g.getAttribute('uv')) {
+      const count = g.getAttribute('position').count;
+      g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(count * 2), 2));
+    }
+    for (const attr of Object.keys(g.attributes)) {
+      if (attr !== 'position' && attr !== 'normal' && attr !== 'uv') {
+        g.deleteAttribute(attr);
+      }
+    }
+    normed.push(g);
+    src.dispose();
+  }
+  const merged = mergeGeometries(normed, false);
+  for (let i = 0; i < normed.length; i++) normed[i].dispose();
+  if (!merged) return new THREE.BoxGeometry(0.1, 0.1, 0.1);
+  merged.computeBoundingSphere();
+  return merged;
+}
+
+function buildPart(
+  geo: THREE.BufferGeometry,
+  px = 0,
+  py = 0,
+  pz = 0,
+  rx = 0,
+  ry = 0,
+  rz = 0,
+): THREE.BufferGeometry {
+  if (rx !== 0) geo.rotateX(rx);
+  if (ry !== 0) geo.rotateY(ry);
+  if (rz !== 0) geo.rotateZ(rz);
+  if (px !== 0 || py !== 0 || pz !== 0) geo.translate(px, py, pz);
+  return geo;
+}
+
 interface ArchMaterials {
   gableGeo: THREE.BufferGeometry;
   timberDark: THREE.MeshStandardMaterial;
@@ -74,11 +118,242 @@ interface ArchMaterials {
   stoneSill: THREE.MeshStandardMaterial;
   shutterGreen: THREE.MeshStandardMaterial;
   shutterBlue: THREE.MeshStandardMaterial;
+  shutterTeak: THREE.MeshStandardMaterial;
+  shutterMaroon: THREE.MeshStandardMaterial;
   railingSteel: THREE.MeshStandardMaterial;
+  roofFascia: THREE.MeshStandardMaterial;
+  concreteTrim: THREE.MeshStandardMaterial;
+  terracotta: THREE.MeshStandardMaterial;
   pool: (key: string, factory: () => THREE.Material) => THREE.Material;
+  stdMat: (
+    key: string,
+    params: THREE.MeshStandardMaterialParameters,
+  ) => THREE.MeshStandardMaterial;
+  geoPool: (key: string, factory: () => THREE.BufferGeometry) => THREE.BufferGeometry;
+  box: (w: number, h: number, d: number) => THREE.BufferGeometry;
+  cyl: (rt: number, rb: number, h: number, seg?: number) => THREE.BufferGeometry;
+  cone: (r: number, h: number, seg?: number) => THREE.BufferGeometry;
+  sphere: (r: number, ws?: number, hs?: number) => THREE.BufferGeometry;
+  plane: (w: number, h: number) => THREE.BufferGeometry;
+  dodeca: (r: number) => THREE.BufferGeometry;
+  torus: (r: number, tube: number, rs?: number, ts?: number) => THREE.BufferGeometry;
 }
 
-function WindowUnit({
+function getColonialPillarGeo(arch: ArchMaterials): THREE.BufferGeometry {
+  return arch.geoPool('sub:colonial-pillar', () =>
+    mergeNormGeos([
+      buildPart(new THREE.BoxGeometry(0.46, 0.24, 0.46), 0, -1.38, 0),
+      buildPart(new THREE.CylinderGeometry(0.145, 0.185, 2.58, 10), 0, -0.02, 0),
+      buildPart(new THREE.CylinderGeometry(0.18, 0.16, 0.1, 10), 0, 1.29, 0),
+      buildPart(new THREE.BoxGeometry(0.46, 0.14, 0.46), 0, 1.43, 0),
+    ]),
+  );
+}
+
+function getTimberPostGeo(arch: ArchMaterials, h: number): THREE.BufferGeometry {
+  const key = `sub:timber-post:${h.toFixed(2)}`;
+  return arch.geoPool(key, () =>
+    mergeNormGeos([
+      buildPart(new THREE.BoxGeometry(0.24, 0.14, 0.24), 0, -h * 0.5 + 0.07, 0),
+      buildPart(new THREE.BoxGeometry(0.14, h, 0.14), 0, 0, 0),
+      buildPart(new THREE.BoxGeometry(0.16, 0.1, 0.34), 0, h * 0.5 - 0.07, 0),
+    ]),
+  );
+}
+
+function getVerandaRailGeo(arch: ArchMaterials, w: number, hasMid = true): THREE.BufferGeometry {
+  const key = `sub:veranda-rail:${w.toFixed(2)}:${hasMid ? 1 : 0}`;
+  return arch.geoPool(key, () => {
+    const parts: THREE.BufferGeometry[] = [
+      buildPart(new THREE.BoxGeometry(w, 0.085, 0.085), 0, 0.34, 0),
+      buildPart(new THREE.BoxGeometry(w, 0.065, 0.065), 0, 0, 0),
+    ];
+    if (hasMid) {
+      const count = 5;
+      for (let i = 0; i < count; i++) {
+        const bx = ((i + 0.5) / count - 0.5) * (w - 0.18);
+        parts.push(buildPart(new THREE.BoxGeometry(0.045, 0.32, 0.045), bx, 0.17, 0));
+      }
+    }
+    return mergeNormGeos(parts);
+  });
+}
+
+function getBalconyBalustradeGeo(arch: ArchMaterials, w: number, depth = 0.88): THREE.BufferGeometry {
+  const key = `sub:bal-rail:${w.toFixed(2)}:${depth.toFixed(2)}`;
+  return arch.geoPool(key, () => {
+    const parts: THREE.BufferGeometry[] = [
+      buildPart(new THREE.BoxGeometry(w, 0.06, 0.06), 0, 0.86, depth * 0.48),
+      buildPart(new THREE.BoxGeometry(w, 0.04, 0.04), 0, 0.46, depth * 0.48),
+      buildPart(new THREE.BoxGeometry(0.05, 0.06, depth), -w * 0.485, 0.86, 0),
+      buildPart(new THREE.BoxGeometry(0.05, 0.06, depth), w * 0.485, 0.86, 0),
+    ];
+    const count = 7;
+    for (let i = 0; i < count; i++) {
+      const bx = (i / (count - 1) - 0.5) * (w * 0.96);
+      parts.push(buildPart(new THREE.BoxGeometry(0.042, 0.84, 0.042), bx, 0.44, depth * 0.48));
+    }
+    return mergeNormGeos(parts);
+  });
+}
+
+function getBambooLadderGeo(arch: ArchMaterials): THREE.BufferGeometry {
+  return arch.geoPool('sub:bamboo-ladder', () =>
+    mergeNormGeos([
+      buildPart(new THREE.CylinderGeometry(0.045, 0.045, 1.48, 6), -0.46, 0, 0),
+      buildPart(new THREE.CylinderGeometry(0.045, 0.045, 1.48, 6), 0.46, 0, 0),
+      buildPart(new THREE.BoxGeometry(0.94, 0.06, 0.08), 0, -0.45, 0),
+      buildPart(new THREE.BoxGeometry(0.94, 0.06, 0.08), 0, -0.15, 0),
+      buildPart(new THREE.BoxGeometry(0.94, 0.06, 0.08), 0, 0.15, 0),
+      buildPart(new THREE.BoxGeometry(0.94, 0.06, 0.08), 0, 0.45, 0),
+    ]),
+  );
+}
+
+function getParapetCopingGeo(arch: ArchMaterials, w: number, d: number): THREE.BufferGeometry {
+  const key = `sub:parapet-coping:${w.toFixed(2)}:${d.toFixed(2)}`;
+  return arch.geoPool(key, () =>
+    mergeNormGeos([
+      buildPart(new THREE.BoxGeometry(w + 0.14, 0.09, 0.24), 0, 0, d * 0.5),
+      buildPart(new THREE.BoxGeometry(w + 0.14, 0.09, 0.24), 0, 0, -d * 0.5),
+      buildPart(new THREE.BoxGeometry(0.24, 0.09, d - 0.1), -w * 0.5, 0, 0),
+      buildPart(new THREE.BoxGeometry(0.24, 0.09, d - 0.1), w * 0.5, 0, 0),
+    ]),
+  );
+}
+
+function getGableRoofSheetsGeo(
+  arch: ArchMaterials,
+  width: number,
+  frontDepth: number,
+  backDepth: number,
+  frontPitch: number,
+  backPitch: number,
+  frontY: number,
+  frontZ: number,
+  backY: number,
+  backZ: number,
+  thickness = 0.12,
+): THREE.BufferGeometry {
+  const key = `sub:roof-sheets:${width.toFixed(2)}:${frontDepth.toFixed(2)}:${backDepth.toFixed(2)}:${frontPitch.toFixed(2)}:${backPitch.toFixed(2)}:${frontY.toFixed(2)}:${backY.toFixed(2)}:${thickness.toFixed(2)}`;
+  return arch.geoPool(key, () =>
+    mergeNormGeos([
+      buildPart(
+        new THREE.BoxGeometry(width, thickness, frontDepth),
+        0,
+        frontY,
+        frontZ,
+        frontPitch,
+        0,
+        0,
+      ),
+      buildPart(
+        new THREE.BoxGeometry(width, thickness, backDepth),
+        0,
+        backY,
+        backZ,
+        -backPitch,
+        0,
+        0,
+      ),
+    ]),
+  );
+}
+
+function getGableRoofTrimGeo(
+  arch: ArchMaterials,
+  width: number,
+  frontDepth: number,
+  backDepth: number,
+  frontPitch: number,
+  backPitch: number,
+  frontY: number,
+  frontZ: number,
+  backY: number,
+  backZ: number,
+  ridgeY: number,
+  ridgeZ: number,
+  hasFinials = true,
+): THREE.BufferGeometry {
+  const key = `sub:roof-trim:${width.toFixed(2)}:${frontDepth.toFixed(2)}:${backDepth.toFixed(2)}:${frontPitch.toFixed(2)}:${backPitch.toFixed(2)}:${ridgeY.toFixed(2)}:${ridgeZ.toFixed(2)}:${hasFinials ? 1 : 0}`;
+  return arch.geoPool(key, () => {
+    const fCos = Math.cos(frontPitch);
+    const fSin = Math.sin(frontPitch);
+    const bCos = Math.cos(backPitch);
+    const bSin = Math.sin(backPitch);
+    const fEaveZ = frontZ + frontDepth * 0.5 * fCos;
+    const fEaveY = frontY - frontDepth * 0.5 * fSin - 0.04;
+    const bEaveZ = backZ - backDepth * 0.5 * bCos;
+    const bEaveY = backY - backDepth * 0.5 * bSin - 0.04;
+    const xBarge = width * 0.5 - 0.035;
+
+    const parts: THREE.BufferGeometry[] = [
+      // Ridge cap beam
+      buildPart(new THREE.BoxGeometry(width + 0.1, 0.14, 0.24), 0, ridgeY, ridgeZ),
+      // Front & Back eave fascia boards
+      buildPart(new THREE.BoxGeometry(width + 0.04, 0.11, 0.07), 0, fEaveY, fEaveZ),
+      buildPart(new THREE.BoxGeometry(width + 0.04, 0.11, 0.07), 0, bEaveY, bEaveZ),
+      // Left & Right gable bargeboards
+      buildPart(
+        new THREE.BoxGeometry(0.07, 0.13, frontDepth),
+        -xBarge,
+        frontY - 0.03,
+        frontZ,
+        frontPitch,
+        0,
+        0,
+      ),
+      buildPart(
+        new THREE.BoxGeometry(0.07, 0.13, frontDepth),
+        xBarge,
+        frontY - 0.03,
+        frontZ,
+        frontPitch,
+        0,
+        0,
+      ),
+      buildPart(
+        new THREE.BoxGeometry(0.07, 0.13, backDepth),
+        -xBarge,
+        backY - 0.03,
+        backZ,
+        -backPitch,
+        0,
+        0,
+      ),
+      buildPart(
+        new THREE.BoxGeometry(0.07, 0.13, backDepth),
+        xBarge,
+        backY - 0.03,
+        backZ,
+        -backPitch,
+        0,
+        0,
+      ),
+    ];
+    if (hasFinials) {
+      parts.push(
+        buildPart(new THREE.BoxGeometry(0.09, 0.2, 0.09), -xBarge, ridgeY + 0.12, ridgeZ),
+        buildPart(new THREE.BoxGeometry(0.09, 0.2, 0.09), xBarge, ridgeY + 0.12, ridgeZ),
+      );
+    }
+    return mergeNormGeos(parts);
+  });
+}
+
+function getCrossBraceBayGeo(arch: ArchMaterials, span: number, height: number): THREE.BufferGeometry {
+  const key = `sub:xbrace:${span.toFixed(2)}:${height.toFixed(2)}`;
+  return arch.geoPool(key, () => {
+    const diagLen = Math.hypot(span, height);
+    const angle = Math.atan2(height, span);
+    return mergeNormGeos([
+      buildPart(new THREE.BoxGeometry(diagLen, 0.09, 0.09), 0, 0, 0, 0, 0, angle),
+      buildPart(new THREE.BoxGeometry(diagLen, 0.09, 0.09), 0, 0, 0, 0, 0, -angle),
+    ]);
+  });
+}
+
+const WindowUnit = memo(function WindowUnit({
   pos,
   rotY = 0,
   w = 1.0,
@@ -86,6 +361,8 @@ function WindowUnit({
   hasShutters = false,
   shutterOpen = true,
   shutterMat,
+  hasHood = true,
+  hasGrille = true,
   arch,
   emissiveWarm = false,
 }: {
@@ -96,35 +373,54 @@ function WindowUnit({
   hasShutters?: boolean;
   shutterOpen?: boolean;
   shutterMat?: THREE.MeshStandardMaterial;
+  hasHood?: boolean;
+  hasGrille?: boolean;
   arch: ArchMaterials;
   emissiveWarm?: boolean;
 }) {
   const sMat = shutterMat ?? arch.shutterGreen;
+  const frameGeo = arch.geoPool(`win-frame:${w.toFixed(2)}:${h.toFixed(2)}:${hasHood ? 1 : 0}`, () => {
+    const parts: THREE.BufferGeometry[] = [
+      buildPart(new THREE.BoxGeometry(w, h, 0.08)),
+      buildPart(new THREE.BoxGeometry(w + 0.16, 0.075, 0.13), 0, h * 0.5 + 0.035, 0.03),
+    ];
+    if (hasHood) {
+      parts.push(
+        buildPart(new THREE.BoxGeometry(w + 0.28, 0.055, 0.28), 0, h * 0.5 + 0.08, 0.13, 0.14, 0, 0),
+        buildPart(new THREE.BoxGeometry(0.055, 0.12, 0.14), -w * 0.48, h * 0.5 - 0.02, 0.08),
+        buildPart(new THREE.BoxGeometry(0.055, 0.12, 0.14), w * 0.48, h * 0.5 - 0.02, 0.08),
+      );
+    }
+    return mergeNormGeos(parts);
+  });
+  const mullionGeo = arch.geoPool(`win-mul:${w.toFixed(2)}:${h.toFixed(2)}:${hasGrille ? 1 : 0}`, () => {
+    const parts: THREE.BufferGeometry[] = [
+      buildPart(new THREE.BoxGeometry(0.045, h * 0.78, 0.025), 0, 0, 0.055),
+      buildPart(new THREE.BoxGeometry(w * 0.78, 0.045, 0.025), 0, 0, 0.055),
+    ];
+    if (hasGrille) {
+      parts.push(
+        buildPart(new THREE.BoxGeometry(0.02, h * 0.76, 0.015), -w * 0.2, 0, 0.048),
+        buildPart(new THREE.BoxGeometry(0.02, h * 0.76, 0.015), w * 0.2, 0, 0.048),
+      );
+    }
+    return mergeNormGeos(parts);
+  });
+
   return (
     <group position={pos} rotation={[0, rotY, 0]}>
-      {/* Outer timber/masonry casing */}
-      <mesh material={arch.timberDark}>
-        <boxGeometry args={[w, h, 0.08]} />
-      </mesh>
-      {/* Recessed glazed sash */}
-      <mesh position={[0, 0, 0.025]} material={emissiveWarm ? arch.windowWarm : arch.windowGlass}>
-        <boxGeometry args={[w * 0.78, h * 0.78, 0.05]} />
-      </mesh>
-      {/* Vertical & horizontal mullion bars */}
-      <mesh position={[0, 0, 0.055]} material={arch.timberMid}>
-        <boxGeometry args={[0.045, h * 0.78, 0.025]} />
-      </mesh>
-      <mesh position={[0, 0, 0.055]} material={arch.timberMid}>
-        <boxGeometry args={[w * 0.78, 0.045, 0.025]} />
-      </mesh>
-      {/* Projecting sill ledge & lintel */}
-      <mesh position={[0, -h * 0.5 - 0.035, 0.045]} material={arch.stoneSill}>
-        <boxGeometry args={[w + 0.18, 0.07, 0.16]} />
-      </mesh>
-      <mesh position={[0, h * 0.5 + 0.035, 0.03]} material={arch.timberDark}>
-        <boxGeometry args={[w + 0.14, 0.07, 0.12]} />
-      </mesh>
-      {/* Optional louvered wooden shutters */}
+      <mesh geometry={frameGeo} material={arch.timberDark} castShadow={false} />
+      <mesh
+        position={[0, 0, 0.025]}
+        geometry={arch.box(w * 0.78, h * 0.78, 0.05)}
+        material={emissiveWarm ? arch.windowWarm : arch.windowGlass}
+      />
+      <mesh geometry={mullionGeo} material={arch.timberMid} />
+      <mesh
+        position={[0, -h * 0.5 - 0.035, 0.05]}
+        geometry={arch.box(w + 0.22, 0.07, 0.18)}
+        material={arch.stoneSill}
+      />
       {hasShutters &&
         [-1, 1].map((side, i) => (
           <mesh
@@ -134,17 +430,15 @@ function WindowUnit({
               0,
               shutterOpen ? 0.04 : 0.06,
             ]}
+            geometry={arch.box(w * 0.36, h * 0.84, 0.04)}
             material={sMat}
-            castShadow
-          >
-            <boxGeometry args={[w * 0.36, h * 0.84, 0.04]} />
-          </mesh>
+          />
         ))}
     </group>
   );
-}
+});
 
-function DoorUnit({
+const DoorUnit = memo(function DoorUnit({
   pos,
   rotY = 0,
   w = 1.05,
@@ -157,29 +451,39 @@ function DoorUnit({
   h?: number;
   arch: ArchMaterials;
 }) {
+  const frameGeo = arch.geoPool(`door-frame:${w.toFixed(2)}:${h.toFixed(2)}`, () =>
+    mergeNormGeos([
+      buildPart(new THREE.BoxGeometry(w + 0.14, h + 0.09, 0.095)),
+      buildPart(new THREE.BoxGeometry(w + 0.26, 0.09, 0.16), 0, h * 0.5 + 0.06, 0.035),
+    ]),
+  );
+  const leafGeo = arch.geoPool(`door-leaf:${w.toFixed(2)}:${h.toFixed(2)}`, () =>
+    mergeNormGeos([
+      buildPart(new THREE.BoxGeometry(w * 0.88, h * 0.94, 0.07), 0, 0, 0.02),
+      buildPart(new THREE.BoxGeometry(w * 0.7, 0.07, 0.02), 0, h * 0.28, 0.052),
+      buildPart(new THREE.BoxGeometry(w * 0.7, 0.07, 0.02), 0, -0.02, 0.052),
+      buildPart(new THREE.BoxGeometry(w * 0.7, 0.07, 0.02), 0, -h * 0.3, 0.052),
+    ]),
+  );
   return (
     <group position={pos} rotation={[0, rotY, 0]}>
-      {/* Door frame */}
-      <mesh material={arch.timberDark}>
-        <boxGeometry args={[w + 0.12, h + 0.08, 0.09]} />
-      </mesh>
-      {/* Recessed paneled leaf */}
-      <mesh position={[0, 0, 0.02]} material={arch.timberMid}>
-        <boxGeometry args={[w * 0.88, h * 0.94, 0.07]} />
-      </mesh>
-      {/* Brass handle plate */}
-      <mesh position={[w * 0.3, -0.05, 0.065]} material={arch.brassHandle}>
-        <boxGeometry args={[0.04, 0.14, 0.03]} />
-      </mesh>
-      {/* Stone threshold step */}
-      <mesh position={[0, -h * 0.5 - 0.04, 0.12]} material={arch.stoneSill}>
-        <boxGeometry args={[w + 0.28, 0.08, 0.26]} />
-      </mesh>
+      <mesh geometry={frameGeo} material={arch.timberDark} />
+      <mesh geometry={leafGeo} material={arch.timberMid} />
+      <mesh
+        position={[w * 0.3, -0.05, 0.068]}
+        geometry={arch.box(0.04, 0.14, 0.03)}
+        material={arch.brassHandle}
+      />
+      <mesh
+        position={[0, -h * 0.5 - 0.04, 0.12]}
+        geometry={arch.box(w + 0.3, 0.08, 0.28)}
+        material={arch.stoneSill}
+      />
     </group>
   );
-}
+});
 
-function AssamHouse({
+const AssamHouse = memo(function AssamHouse({
   s,
   roofTex,
   ikraTex,
@@ -200,79 +504,136 @@ function AssamHouse({
   const isWideBay = layout === 3;
   const baseY = isStilt ? 1.18 : 0.72;
   const bodyW = isWideBay ? 8.0 : 6.8;
-  const shutterMat = s.variant % 2 === 0 ? arch.shutterGreen : arch.shutterBlue;
-  const ikraWallMat = arch.pool(`ikra:${s.colorHex}`, () => new THREE.MeshStandardMaterial({ map: ikraTex, color: s.colorHex, roughness: 0.88 }));
-  const roofMat = arch.pool(`roof:${s.accentHex}`, () => new THREE.MeshStandardMaterial({ map: roofTex, color: s.accentHex, roughness: 0.56, metalness: 0.36 }));
-  const plinthMat = arch.pool('ah-plinth', () => new THREE.MeshStandardMaterial({ map: concreteTex, normalMap: concreteNormal, normalScale: new THREE.Vector2(0.45, 0.45), color: '#8a837b', roughness: 0.92 }));
-  const postMat = arch.pool('ah-post', () => new THREE.MeshStandardMaterial({ color: '#5c3a21', roughness: 0.9 }));
+  const shutterMat =
+    s.variant % 3 === 0
+      ? arch.shutterGreen
+      : s.variant % 3 === 1
+        ? arch.shutterBlue
+        : arch.shutterTeak;
+  const ikraWallMat = arch.stdMat(`ikra:${s.colorHex}`, { map: ikraTex, color: s.colorHex, roughness: 0.88 });
+  const roofMat = arch.stdMat(`roof:${s.accentHex}`, { map: roofTex, color: s.accentHex, roughness: 0.56, metalness: 0.36 });
+  const plinthMat = arch.stdMat('ah-plinth', {
+    map: concreteTex,
+    normalMap: concreteNormal,
+    normalScale: new THREE.Vector2(0.45, 0.45),
+    color: '#8a837b',
+    roughness: 0.92,
+  });
+  const plinthTrimMat = arch.stdMat('ah-plinth-trim', { color: '#6b645c', roughness: 0.92 });
+  const postMat = arch.stdMat('ah-post', { color: '#5c3a21', roughness: 0.9 });
+  const dirtPadMat = arch.stdMat('ah-dirt-pad', { color: '#6e5c4b', roughness: 0.95 });
+  const deckMat = arch.stdMat('ah-deck', { color: '#7c4a27', roughness: 0.9 });
+  const ladderMat = arch.stdMat('ah-lad', { color: '#946f3d', roughness: 0.88 });
+  const subMat = arch.stdMat('ah-sub', { color: '#5f5852', roughness: 0.95 });
+  const stepMat = arch.stdMat('ah-step1', { color: '#8c847a', roughness: 0.92 });
+
+  const postGeo = getTimberPostGeo(arch, 2.48);
+  const railGeo = getVerandaRailGeo(arch, 1.82);
+  const roofWidth = bodyW + 1.28;
+  const roofSheetsGeo = getGableRoofSheetsGeo(
+    arch,
+    roofWidth,
+    2.85,
+    2.85,
+    0.37,
+    0.37,
+    baseY + 3.02,
+    1.02,
+    baseY + 3.02,
+    -1.62,
+    0.1,
+  );
+  const roofTrimGeo = getGableRoofTrimGeo(
+    arch,
+    roofWidth,
+    2.85,
+    2.85,
+    0.37,
+    0.37,
+    baseY + 3.02,
+    1.02,
+    baseY + 3.02,
+    -1.62,
+    baseY + 3.55,
+    -0.3,
+  );
+  const showMatka = s.variant % 2 === 0 && !isLWing;
 
   return (
     <group position={s.position} rotation={[0, s.rotationY, 0]} scale={s.scale}>
-      {/* Ground Contact Shadow Skirt & Gravel Transition Apron */}
-      <mesh position={[0, -0.25, 0]} rotation={[-Math.PI * 0.5, 0, 0]} material={arch.groundShadow70} receiveShadow>
-        <planeGeometry args={[bodyW + 2.2, 7.2]} />
-      </mesh>
+      <mesh
+        position={[0, -0.25, 0]}
+        rotation={[-Math.PI * 0.5, 0, 0]}
+        geometry={arch.plane(bodyW + 2.2, 7.2)}
+        material={arch.groundShadow70}
+        receiveShadow
+      />
       {isStilt ? (
         <>
-          {/* Chang Ghar (Assamese Bamboo & Timber Stilt House) */}
-          <mesh position={[0, -0.14, 0]} material={arch.pool('ah-dirt-pad', () => new THREE.MeshStandardMaterial({ color: '#6e5c4b', roughness: 0.95 }))} receiveShadow>
-            <boxGeometry args={[7.4, 0.34, 5.8]} />
-          </mesh>
+          <mesh position={[0, -0.14, 0]} geometry={arch.box(7.4, 0.34, 5.8)} material={dirtPadMat} receiveShadow />
           {[-3.1, 0, 3.1].map((sx) =>
             [-2.2, 0.2, 2.3].map((sz) => (
               <mesh
                 key={`stilt-${sx}-${sz}`}
                 position={[sx, 0.36, sz]}
+                geometry={arch.cyl(0.1, 0.13, 1.82, 7)}
                 material={postMat}
                 castShadow
-              >
-                <cylinderGeometry args={[0.1, 0.13, 1.82, 7]} />
-              </mesh>
+              />
             )),
           )}
-          {/* Elevated Timber Platform Deck */}
-          <mesh position={[0, 1.16, 0]} material={arch.pool('ah-deck', () => new THREE.MeshStandardMaterial({ color: '#7c4a27', roughness: 0.9 }))} castShadow receiveShadow>
-            <boxGeometry args={[7.4, 0.16, 5.8]} />
-          </mesh>
-          {/* Bamboo Entry Ladder */}
-          <group position={[0, 0.58, 3.25]} rotation={[-0.45, 0, 0]}>
-            {[-0.48, 0.48].map((lx, i) => (
-              <mesh key={`lad-${i}`} position={[lx, 0, 0]} material={arch.pool('ah-lad', () => new THREE.MeshStandardMaterial({ color: '#856338', roughness: 0.88 }))} castShadow>
-                <cylinderGeometry args={[0.045, 0.045, 1.45, 6]} />
-              </mesh>
-            ))}
-            {[-0.45, -0.15, 0.15, 0.45].map((ry, i) => (
-              <mesh key={`rung-${i}`} position={[0, ry, 0]} material={arch.pool('ah-rung', () => new THREE.MeshStandardMaterial({ color: '#a17a45', roughness: 0.88 }))} castShadow>
-                <boxGeometry args={[0.96, 0.06, 0.08]} />
-              </mesh>
-            ))}
-          </group>
+          <mesh
+            position={[0, 1.16, 0]}
+            geometry={arch.box(7.4, 0.16, 5.8)}
+            material={deckMat}
+            castShadow
+            receiveShadow
+          />
+          <mesh
+            position={[0, 0.58, 3.25]}
+            rotation={[-0.45, 0, 0]}
+            geometry={getBambooLadderGeo(arch)}
+            material={ladderMat}
+            castShadow
+          />
         </>
       ) : (
         <>
-          {/* Deep Sub-ground Foundation Skirt (prevents floating on rolling terrain slopes) */}
-          <mesh position={[0, -0.52, 0]} material={arch.pool('ah-sub', () => new THREE.MeshStandardMaterial({ color: '#5f5852', roughness: 0.95 }))} receiveShadow>
-            <boxGeometry args={[bodyW + 1.0, 1.24, 6.3]} />
-          </mesh>
-          {/* Raised Masonry & Bamboo Plinth */}
-          <mesh position={[0, 0.36, 0]} material={plinthMat} castShadow receiveShadow>
-            <boxGeometry args={[bodyW + 0.8, 0.72, 6.0]} />
-          </mesh>
-          {/* Tiered Front Porch Steps */}
-          <mesh position={[0, 0.14, 3.32]} material={arch.pool('ah-step1', () => new THREE.MeshStandardMaterial({ color: '#8c847a', roughness: 0.92 }))} receiveShadow>
-            <boxGeometry args={[2.3, 0.28, 0.72]} />
-          </mesh>
-          <mesh position={[0, 0.36, 3.12]} material={plinthMat} receiveShadow>
-            <boxGeometry args={[2.1, 0.22, 0.48]} />
-          </mesh>
+          <mesh position={[0, -0.52, 0]} geometry={arch.box(bodyW + 1.0, 1.24, 6.3)} material={subMat} receiveShadow />
+          <mesh
+            position={[0, 0.36, 0]}
+            geometry={arch.box(bodyW + 0.8, 0.72, 6.0)}
+            material={plinthMat}
+            castShadow
+            receiveShadow
+          />
+          <mesh position={[0, 0.69, 0]} geometry={arch.box(bodyW + 0.88, 0.08, 6.08)} material={plinthTrimMat} />
+          <mesh position={[0, 0.14, 3.32]} geometry={arch.box(2.3, 0.28, 0.72)} material={stepMat} receiveShadow />
+          <mesh position={[0, 0.36, 3.12]} geometry={arch.box(2.1, 0.22, 0.48)} material={plinthMat} receiveShadow />
         </>
       )}
 
-      {/* Whitewashed Ikra Walls with Timber Battens */}
-      <mesh position={[0, baseY + 1.28, -0.3]} material={ikraWallMat} castShadow receiveShadow>
-        <boxGeometry args={[bodyW, 2.58, 4.6]} />
-      </mesh>
-      {/* Triangular Gable End Infill under Pitched Roof */}
+      {/* Ikra Walls + Corner Timber Battens + Gable Infill */}
+      <mesh
+        position={[0, baseY + 1.28, -0.3]}
+        geometry={arch.box(bodyW, 2.58, 4.6)}
+        material={ikraWallMat}
+        castShadow
+        receiveShadow
+      />
+      {[
+        [-bodyW * 0.5 + 0.04, 1.96],
+        [bodyW * 0.5 - 0.04, 1.96],
+        [-bodyW * 0.5 + 0.04, -2.56],
+        [bodyW * 0.5 - 0.04, -2.56],
+      ].map(([cx, cz], i) => (
+        <mesh
+          key={`cb-${i}`}
+          position={[cx, baseY + 1.28, cz]}
+          geometry={arch.box(0.14, 2.58, 0.14)}
+          material={arch.timberDark}
+        />
+      ))}
       <mesh
         position={[0, baseY + 2.56, -0.3]}
         rotation={[0, Math.PI * 0.5, 0]}
@@ -282,40 +643,45 @@ function AssamHouse({
         castShadow
       />
 
-      {/* Optional Projecting L-Wing Bedroom Extension */}
       {isLWing && (
         <group position={[-2.1, 0, 1.85]}>
-          <mesh position={[0, baseY + 1.18, 0]} material={ikraWallMat} castShadow receiveShadow>
-            <boxGeometry args={[2.8, 2.38, 2.5]} />
-          </mesh>
-          <mesh position={[0, baseY + 2.66, 0]} rotation={[0.28, 0, 0]} material={roofMat} castShadow>
-            <boxGeometry args={[3.2, 0.1, 2.95]} />
-          </mesh>
+          <mesh
+            position={[0, baseY + 1.18, 0]}
+            geometry={arch.box(2.8, 2.38, 2.5)}
+            material={ikraWallMat}
+            castShadow
+            receiveShadow
+          />
+          <mesh
+            position={[0, baseY + 2.66, 0]}
+            rotation={[0.28, 0, 0]}
+            geometry={arch.box(3.2, 0.1, 2.95)}
+            material={roofMat}
+            castShadow
+          />
         </group>
       )}
 
-      {/* Timber Verandah Posts & Bamboo Railing */}
       {(isWideBay ? [-3.3, -1.1, 1.1, 3.3] : [-2.8, -0.95, 0.95, 2.8]).map((px, i) => (
-        <mesh key={i} position={[px, baseY + 1.24, 2.62]} material={postMat} castShadow>
-          <boxGeometry args={[0.14, 2.48, 0.14]} />
-        </mesh>
+        <mesh key={i} position={[px, baseY + 1.24, 2.62]} geometry={postGeo} material={postMat} castShadow />
       ))}
       {[-1.88, 1.88].map((rx, i) => (
-        <group key={`rail-${i}`}>
-          <mesh position={[rx, baseY + 0.72, 2.62]} material={arch.timberMid} castShadow>
-            <boxGeometry args={[1.82, 0.09, 0.08]} />
-          </mesh>
-          <mesh position={[rx, baseY + 0.38, 2.62]} material={arch.timberMid} castShadow>
-            <boxGeometry args={[1.82, 0.07, 0.06]} />
-          </mesh>
-        </group>
+        <mesh key={`rail-${i}`} position={[rx, baseY + 0.38, 2.62]} geometry={railGeo} material={arch.timberMid} />
       ))}
 
-      {/* Paneled Door, Framed Shuttered Windows & Warm Porch Lantern */}
       <DoorUnit pos={[isLWing ? 1.1 : 0, baseY + 0.96, 2.02]} arch={arch} />
-      <mesh position={[isLWing ? 1.1 : 0, baseY + 2.05, 2.15]} material={arch.lanternGlow}>
-        <sphereGeometry args={[0.1, 8, 8]} />
-      </mesh>
+      <mesh
+        position={[isLWing ? 1.1 : 0, baseY + 2.05, 2.15]}
+        geometry={arch.sphere(0.1, 8, 8)}
+        material={arch.lanternGlow}
+      />
+      {showMatka && (
+        <mesh
+          position={[-0.95, baseY + 0.16, 2.32]}
+          geometry={arch.sphere(0.17, 8, 6)}
+          material={arch.terracotta}
+        />
+      )}
       {(isWideBay ? [-2.75, -1.35, 1.45, 2.75] : [-1.95, 1.95]).map((wx, i) => (
         <WindowUnit
           key={i}
@@ -325,10 +691,11 @@ function AssamHouse({
           hasShutters
           shutterOpen={s.variant % 3 !== 2}
           shutterMat={shutterMat}
+          hasHood={false}
           arch={arch}
+          emissiveWarm={s.variant % 4 === 2}
         />
       ))}
-      {/* Side Wall Windows */}
       {[-bodyW * 0.5 - 0.01, bodyW * 0.5 + 0.01].map((sx, i) => (
         <WindowUnit
           key={`sw-${i}`}
@@ -342,170 +709,187 @@ function AssamHouse({
         />
       ))}
 
-      {/* True A-Frame Pitched Corrugated Tin Roof (Chala) + Verandah Canopy + Ridge Cap */}
-      <mesh position={[0, baseY + 3.02, -1.62]} rotation={[-0.37, 0, 0]} material={roofMat} castShadow receiveShadow>
-        <boxGeometry args={[bodyW + 1.25, 0.1, 2.85]} />
-      </mesh>
-      <mesh position={[0, baseY + 3.02, 1.02]} rotation={[0.37, 0, 0]} material={roofMat} castShadow receiveShadow>
-        <boxGeometry args={[bodyW + 1.25, 0.1, 2.85]} />
-      </mesh>
-      {/* Front Verandah Sloped Lean-To Roof Overhang */}
-      <mesh position={[0, baseY + 2.46, 2.52]} rotation={[0.18, 0, 0]} material={roofMat} castShadow receiveShadow>
-        <boxGeometry args={[bodyW + 1.2, 0.09, 1.45]} />
-      </mesh>
-      {/* Timber & Metal Ridge Cap */}
-      <mesh position={[0, baseY + 3.55, -0.3]} material={arch.timberDark} castShadow>
-        <boxGeometry args={[bodyW + 1.32, 0.14, 0.24]} />
-      </mesh>
+      {/* Merged Pitched Roof + Verandah Canopy + Merged Bargeboards/Eaves/Ridge */}
+      <mesh geometry={roofSheetsGeo} material={roofMat} castShadow receiveShadow />
+      <mesh
+        position={[0, baseY + 2.46, 2.52]}
+        rotation={[0.18, 0, 0]}
+        geometry={arch.box(bodyW + 1.2, 0.09, 1.45)}
+        material={roofMat}
+        castShadow
+        receiveShadow
+      />
+      <mesh geometry={roofTrimGeo} material={arch.timberDark} />
       {isWideBay && (
-        <mesh position={[0, baseY + 3.68, 0.2]} material={roofMat} castShadow>
-          <boxGeometry args={[2.2, 0.42, 1.1]} />
-        </mesh>
+        <mesh
+          position={[0, baseY + 3.68, 0.2]}
+          geometry={arch.box(2.2, 0.42, 1.1)}
+          material={roofMat}
+          castShadow
+        />
       )}
     </group>
   );
-}
+});
 
-function RoadsideStall({
+const RoadsideStall = memo(function RoadsideStall({
   s,
   roofTex,
+  awningTex,
   signMap,
+  arch,
 }: {
   s: StructurePlacement;
   roofTex: THREE.CanvasTexture;
+  awningTex: THREE.CanvasTexture;
   signMap: THREE.CanvasTexture;
+  arch: ArchMaterials;
 }) {
   const isTea = s.kind === 'tea-stall';
   const isKirana = s.kind === 'kirana-shop';
   const isFruit = s.kind === 'fruit-vendor';
   const isMarket = s.kind === 'market-stall';
 
+  const plinthMat = arch.stdMat('rs-plinth', { color: '#5c381e', roughness: 0.92 });
+  const poleMat = arch.stdMat('rs-pole', { color: '#6b4423', roughness: 0.9 });
+  const backWallMat = arch.stdMat(`rs-bw:${s.accentHex}`, { color: s.accentHex, roughness: 0.86 });
+  const counterMat = arch.stdMat(isKirana ? 'rs-cnt-k' : 'rs-cnt-w', {
+    color: isKirana ? '#475569' : '#7c4a27',
+    roughness: 0.88,
+  });
+  const counterTopMat = arch.stdMat('rs-cnt-top', { color: '#a17a4e', roughness: 0.78 });
+  const benchMat = arch.stdMat('rs-bench', { color: '#854d0e', roughness: 0.88 });
+  const benchLegMat = arch.stdMat('rs-bench-leg', { color: '#713f12', roughness: 0.9 });
+  const bananaMat = arch.stdMat('rs-banana', { color: '#eab308', roughness: 0.55 });
+  const kettleMat = arch.stdMat('rs-kettle', { color: '#d97706', metalness: 0.8, roughness: 0.28 });
+  const jarMat = arch.stdMat('rs-jar', { color: '#e2e8f0', metalness: 0.08, roughness: 0.4 });
+  const crateMat = arch.stdMat('rs-crate-gray', { color: '#94a3b8', metalness: 0.08, roughness: 0.65 });
+  const fruitCrateMats = [
+    arch.stdMat('rs-fc-0', { color: '#f59e0b', roughness: 0.65 }),
+    arch.stdMat('rs-fc-1', { color: '#dc2626', roughness: 0.65 }),
+    arch.stdMat('rs-fc-2', { color: '#65a30d', roughness: 0.65 }),
+  ];
+  const awningMat =
+    isMarket || isFruit
+      ? arch.stdMat(`rs-awn:${s.colorHex}`, { map: awningTex, color: s.colorHex, roughness: 0.68 })
+      : arch.stdMat(`rs-roof:${s.colorHex}`, {
+          map: roofTex,
+          color: s.colorHex,
+          roughness: 0.58,
+          metalness: isKirana || isTea ? 0.35 : 0.05,
+        });
+  const valanceMat = arch.stdMat(`rs-val:${s.accentHex}`, { color: s.accentHex, roughness: 0.7 });
+  const signMat = arch.stdMat(`rs-sign:${s.kind}`, { map: signMap, roughness: 0.45 });
+
   return (
     <group position={s.position} rotation={[0, s.rotationY, 0]} scale={s.scale}>
-      {/* Ground Contact Shadow Skirt */}
-      <mesh position={[0, -0.1, 0.28]} rotation={[-Math.PI * 0.5, 0, 0]} receiveShadow>
-        <planeGeometry args={[4.4, 3.4]} />
-        <meshBasicMaterial color="#1a1512" transparent opacity={0.65} />
-      </mesh>
-      {/* Foundation Plinth Floor (anchors firmly into terrain) */}
-      <mesh position={[0, -0.06, 0.28]} receiveShadow>
-        <boxGeometry args={[3.65, 0.32, 2.75]} />
-        <meshStandardMaterial color="#5c381e" roughness={0.92} />
-      </mesh>
+      <mesh
+        position={[0, -0.1, 0.28]}
+        rotation={[-Math.PI * 0.5, 0, 0]}
+        geometry={arch.plane(4.4, 3.4)}
+        material={arch.groundShadow65}
+        receiveShadow
+      />
+      <mesh position={[0, -0.06, 0.28]} geometry={arch.box(3.65, 0.32, 2.75)} material={plinthMat} receiveShadow />
       {[
         [-1.65, -1.1],
         [1.65, -1.1],
         [-1.65, 1.1],
         [1.65, 1.1],
       ].map(([px, pz], i) => (
-        <mesh key={i} position={[px, 1.0, pz]} castShadow>
-          <cylinderGeometry args={[0.065, 0.07, 3.1, 6]} />
-          <meshStandardMaterial color="#6b4423" roughness={0.9} />
-        </mesh>
+        <mesh key={i} position={[px, 1.0, pz]} geometry={arch.cyl(0.065, 0.07, 3.1, 6)} material={poleMat} castShadow />
+      ))}
+
+      {/* Knee braces on front corners */}
+      {[-1.65, 1.65].map((px, i) => (
+        <mesh
+          key={`kb-${i}`}
+          position={[px, 2.15, 0.76]}
+          rotation={[0.72, 0, 0]}
+          geometry={arch.box(0.06, 0.68, 0.06)}
+          material={arch.timberDark}
+        />
       ))}
 
       {(isKirana || isTea) && (
-        <mesh position={[0, 1.22, -1.08]} castShadow receiveShadow>
-          <boxGeometry args={[3.4, 2.44, 0.14]} />
-          <meshStandardMaterial color={s.accentHex} roughness={0.86} />
-        </mesh>
+        <>
+          <mesh
+            position={[0, 1.22, -1.08]}
+            geometry={arch.box(3.4, 2.44, 0.14)}
+            material={backWallMat}
+            castShadow
+            receiveShadow
+          />
+          {/* Rear merchandise shelf */}
+          <mesh position={[0, 1.38, -0.88]} geometry={arch.box(2.9, 0.07, 0.28)} material={counterTopMat} />
+        </>
       )}
 
-      {/* Counter Table */}
-      <mesh position={[0, 0.56, 0.72]} castShadow receiveShadow>
-        <boxGeometry args={[3.2, 0.92, 0.78]} />
-        <meshStandardMaterial
-          color={isKirana ? '#475569' : '#7c4a27'}
-          roughness={0.88}
-        />
-      </mesh>
+      {/* Counter Table + Overhanging Countertop Lip */}
+      <mesh position={[0, 0.54, 0.72]} geometry={arch.box(3.2, 0.9, 0.76)} material={counterMat} castShadow receiveShadow />
+      <mesh position={[0, 1.01, 0.72]} geometry={arch.box(3.32, 0.06, 0.86)} material={counterTopMat} />
 
-      {/* Wooden Customer Bench in front of Tea Stall */}
       {isTea && (
         <group>
-          <mesh position={[0, 0.34, 1.75]} castShadow>
-            <boxGeometry args={[2.1, 0.1, 0.45]} />
-            <meshStandardMaterial color="#854d0e" roughness={0.88} />
-          </mesh>
+          <mesh position={[0, 0.34, 1.75]} geometry={arch.box(2.1, 0.1, 0.45)} material={benchMat} />
           {[-0.8, 0.8].map((lx, i) => (
-            <mesh key={`bl-${i}`} position={[lx, 0.16, 1.75]} castShadow>
-              <boxGeometry args={[0.1, 0.34, 0.4]} />
-              <meshStandardMaterial color="#713f12" roughness={0.9} />
-            </mesh>
+            <mesh key={`bl-${i}`} position={[lx, 0.16, 1.75]} geometry={arch.box(0.1, 0.34, 0.4)} material={benchLegMat} />
           ))}
         </group>
       )}
 
-      {/* Hanging Bright Banana Bunches for Fruit Vendors */}
       {isFruit &&
         [-1.15, -0.55, 0.65].map((bx, i) => (
-          <mesh key={`ban-${i}`} position={[bx, 2.02, 1.18]} castShadow>
-            <cylinderGeometry args={[0.14, 0.09, 0.48, 7]} />
-            <meshStandardMaterial color="#eab308" roughness={0.55} />
-          </mesh>
+          <mesh key={`ban-${i}`} position={[bx, 2.02, 1.18]} geometry={arch.cyl(0.14, 0.09, 0.48, 7)} material={bananaMat} />
         ))}
 
-      {/* Merchandise: Brass Tea Kettle & Glass Biscuit Jars or Fruit Crates */}
       {[-0.88, 0, 0.88].map((cx, i) => (
-        <mesh key={i} position={[cx, 1.18, 0.72]} castShadow>
-          {isTea && i === 0 ? (
-            <cylinderGeometry args={[0.2, 0.24, 0.38, 10]} />
-          ) : (
-            <boxGeometry args={[0.52, 0.3, 0.44]} />
-          )}
-          <meshStandardMaterial
-            color={
-              isTea
-                ? i === 0
-                  ? '#d97706'
-                  : '#e2e8f0'
-                : isMarket || isFruit
-                  ? ['#f59e0b', '#dc2626', '#65a30d'][i]
-                  : '#94a3b8'
-            }
-            metalness={isTea && i === 0 ? 0.8 : 0.08}
-            roughness={isTea && i === 0 ? 0.28 : 0.65}
-          />
-        </mesh>
+        <mesh
+          key={i}
+          position={[cx, 1.18, 0.72]}
+          geometry={isTea && i === 0 ? arch.cyl(0.2, 0.24, 0.38, 10) : arch.box(0.52, 0.3, 0.44)}
+          material={
+            isTea
+              ? i === 0
+                ? kettleMat
+                : jarMat
+              : isMarket || isFruit
+                ? fruitCrateMats[i]
+                : crateMat
+          }
+        />
       ))}
 
-      {/* Slanted Corrugated Tin or Striped Tarpaulin Awning */}
-      <mesh position={[0, 2.58, 0.08]} rotation={[0.18, 0, 0]} castShadow>
-        <boxGeometry args={[3.95, 0.08, 3.05]} />
-        <meshStandardMaterial
-          map={isMarket || isFruit ? undefined : roofTex}
-          color={s.colorHex}
-          roughness={0.62}
-          metalness={isKirana || isTea ? 0.35 : 0.05}
-        />
-      </mesh>
-      {/* Front Scalloped Tarpaulin Valance */}
-      <mesh position={[0, 2.28, 1.56]} castShadow>
-        <boxGeometry args={[3.9, 0.22, 0.06]} />
-        <meshStandardMaterial color={s.accentHex} roughness={0.7} />
-      </mesh>
-
-      {/* Painted Storefront Signboard */}
-      <mesh position={[0, 2.46, 1.6]}>
-        <boxGeometry args={[3.0, 0.56, 0.06]} />
-        <meshStandardMaterial map={signMap} roughness={0.45} />
-      </mesh>
+      {/* Slanted Corrugated Tin or Striped Tarpaulin Awning + Edge Fascia */}
+      <mesh
+        position={[0, 2.58, 0.08]}
+        rotation={[0.18, 0, 0]}
+        geometry={arch.box(3.95, 0.08, 3.05)}
+        material={awningMat}
+        castShadow
+      />
+      <mesh position={[0, 2.28, 1.56]} geometry={arch.box(3.9, 0.22, 0.06)} material={valanceMat} />
+      <mesh position={[0, 2.46, 1.62]} geometry={arch.box(3.0, 0.56, 0.06)} material={signMat} />
     </group>
   );
-}
+});
 
-function TownBuilding({
+const TownBuilding = memo(function TownBuilding({
   s,
   facadeTex,
+  awningTex,
   shopBanner,
+  signIdx,
   arch,
 }: {
   s: StructurePlacement;
   facadeTex: THREE.CanvasTexture;
+  awningTex: THREE.CanvasTexture;
   shopBanner: THREE.CanvasTexture;
+  signIdx: number;
   arch: ArchMaterials;
 }) {
-  const floors = 2 + (s.variant % 3); // 2, 3, or 4 storeys
+  const floors = 2 + (s.variant % 3);
   const height = floors * 3.1;
   const width = 6.6 + (s.variant % 3) * 1.15;
   const depth = 5.8 + ((s.variant >> 1) % 2) * 0.9;
@@ -513,139 +897,153 @@ function TownBuilding({
   const hasSolarTank = s.variant % 3 === 1;
   const balconyFloors = floors >= 3 ? [3.2, 6.3] : [3.2];
 
+  const foundMat = arch.stdMat('tb-found', { color: '#52525b', roughness: 0.94 });
+  const facadeMat = arch.stdMat(`tb-fac:${s.colorHex}`, {
+    map: facadeTex,
+    color: s.colorHex,
+    roughness: 0.86,
+    metalness: 0.05,
+  });
+  const wallSolidMat = arch.stdMat(`tb-sol:${s.colorHex}`, { color: s.colorHex, roughness: 0.85 });
+  const shutterBayMat = arch.stdMat('tb-shutter', { color: '#1e293b', roughness: 0.45, metalness: 0.22 });
+  const accentMat = arch.stdMat(`tb-acc:${s.accentHex}`, { color: s.accentHex, roughness: 0.84 });
+  const awningMat = hasStripedAwning
+    ? arch.stdMat(`tb-awn:${s.accentHex}`, { map: awningTex, color: s.accentHex, roughness: 0.65 })
+    : arch.stdMat(`tb-chh:${s.accentHex}`, { color: s.accentHex, roughness: 0.78 });
+  const signMat = arch.stdMat(`tb-sign:${signIdx}`, { map: shopBanner, roughness: 0.4 });
+  const slabMat = arch.stdMat('tb-slab', { color: '#cbd5e1', roughness: 0.84 });
+  const acMat = arch.stdMat('tb-ac', { color: '#e2e8f0', roughness: 0.55 });
+  const tankMat = arch.stdMat('tb-tank', { color: '#18181b', roughness: 0.55 });
+  const solarTankMat = arch.stdMat('tb-soltank', { color: '#e2e8f0', metalness: 0.6, roughness: 0.3 });
+  const solarPanelMat = arch.stdMat('tb-solpan', { color: '#0f172a', metalness: 0.4, roughness: 0.25 });
+
+  const balRailGeo = getBalconyBalustradeGeo(arch, width * 0.74, 0.88);
+  const copingGeo = getParapetCopingGeo(arch, width + 0.16, depth + 0.16);
+
   return (
     <group position={s.position} rotation={[0, s.rotationY, 0]} scale={s.scale}>
-      {/* Ground Contact Shadow Skirt */}
-      <mesh position={[0, -0.24, 0]} rotation={[-Math.PI * 0.5, 0, 0]} receiveShadow>
-        <planeGeometry args={[width + 1.8, depth + 1.8]} />
-        <meshBasicMaterial color="#1a1512" transparent opacity={0.75} />
-      </mesh>
-      {/* Ground Foundation Skirt */}
-      <mesh position={[0, -0.26, 0]} receiveShadow>
-        <boxGeometry args={[width + 0.32, 0.68, depth + 0.32]} />
-        <meshStandardMaterial color="#52525b" roughness={0.94} />
-      </mesh>
+      <mesh
+        position={[0, -0.24, 0]}
+        rotation={[-Math.PI * 0.5, 0, 0]}
+        geometry={arch.plane(width + 1.8, depth + 1.8)}
+        material={arch.groundShadow75}
+        receiveShadow
+      />
+      <mesh
+        position={[0, -0.26, 0]}
+        geometry={arch.box(width + 0.32, 0.68, depth + 0.32)}
+        material={foundMat}
+        receiveShadow
+      />
 
-      {/* Main Multi-Storey Concrete Block */}
-      <mesh position={[0, height * 0.5, 0]} castShadow receiveShadow>
-        <boxGeometry args={[width, height, depth]} />
-        <meshStandardMaterial
-          map={facadeTex}
-          color={s.colorHex}
-          roughness={0.86}
-          metalness={0.05}
-        />
-      </mesh>
+      {/* Main Multi-Storey Block + Horizontal Floor Cornice Reveal */}
+      <mesh
+        position={[0, height * 0.5, 0]}
+        geometry={arch.box(width, height, depth)}
+        material={facadeMat}
+        castShadow
+        receiveShadow
+      />
+      <mesh position={[0, 3.04, 0]} geometry={arch.box(width + 0.12, 0.14, depth + 0.12)} material={arch.concreteTrim} />
 
-      {/* Ground-Floor Colonnade Pillars, Roller Shutter Bay & Side Moulding */}
-      <mesh position={[0, 1.4, depth * 0.5 - 0.04]}>
-        <boxGeometry args={[width * 0.84, 2.55, 0.14]} />
-        <meshStandardMaterial color="#1e293b" roughness={0.45} metalness={0.22} />
-      </mesh>
+      {/* Ground-Floor Colonnade, Roller Shutter Bay, Lock Bar & Threshold Step */}
+      <mesh position={[0, 1.4, depth * 0.5 - 0.04]} geometry={arch.box(width * 0.84, 2.55, 0.14)} material={shutterBayMat} />
+      <mesh position={[0, 0.26, depth * 0.5 + 0.035]} geometry={arch.box(width * 0.84, 0.08, 0.04)} material={arch.railingSteel} />
+      <mesh position={[0, 0.09, depth * 0.5 + 0.35]} geometry={arch.box(width * 0.9, 0.18, 0.68)} material={arch.concreteTrim} receiveShadow />
       {[-width * 0.44, 0, width * 0.44].map((cx, i) => (
-        <mesh key={`col-${i}`} position={[cx, 1.45, depth * 0.5 + 0.06]} castShadow>
-          <boxGeometry args={[0.32, 2.9, 0.32]} />
-          <meshStandardMaterial color={s.accentHex} roughness={0.82} />
-        </mesh>
+        <mesh
+          key={`col-${i}`}
+          position={[cx, 1.45, depth * 0.5 + 0.06]}
+          geometry={arch.box(0.32, 2.9, 0.32)}
+          material={accentMat}
+          castShadow
+        />
       ))}
 
-      {/* Concrete Shopfront Sunshade Chhajja or Sloped Cloth Awning */}
+      {/* Shopfront Striped Awning / Chhajja Sunshade + Signboard */}
       <mesh
         position={[0, 2.94, depth * 0.5 + 0.58]}
         rotation={[hasStripedAwning ? 0.28 : 0, 0, 0]}
+        geometry={arch.box(width + 0.22, 0.14, 1.24)}
+        material={awningMat}
         castShadow
-      >
-        <boxGeometry args={[width + 0.22, 0.14, 1.24]} />
-        <meshStandardMaterial color={s.accentHex} roughness={hasStripedAwning ? 0.65 : 0.78} />
-      </mesh>
+      />
+      <mesh position={[0, 3.3, depth * 0.5 + 1.18]} geometry={arch.box(width * 0.86, 0.72, 0.08)} material={signMat} />
 
-      {/* Painted Indian Commercial Shop Signboard */}
-      <mesh position={[0, 3.3, depth * 0.5 + 1.18]}>
-        <boxGeometry args={[width * 0.86, 0.72, 0.08]} />
-        <meshStandardMaterial map={shopBanner} roughness={0.4} />
-      </mesh>
-
-      {/* Open Upper Floor Balconies (floor slab + corner posts + open steel balustrade + doors/windows) */}
+      {/* Open Upper Floor Balconies (Merged 1-mesh balustrade per floor!) */}
       {balconyFloors.map((by, bi) => (
         <group key={`bal-${bi}`}>
-          {/* Floor Slab */}
-          <mesh position={[0, by, depth * 0.5 + 0.44]} castShadow receiveShadow>
-            <boxGeometry args={[width * 0.74, 0.14, 0.92]} />
-            <meshStandardMaterial color="#cbd5e1" roughness={0.84} />
-          </mesh>
-          {/* Top & Mid Railings */}
-          <mesh position={[0, by + 0.86, depth * 0.5 + 0.86]} material={arch.railingSteel} castShadow>
-            <boxGeometry args={[width * 0.74, 0.06, 0.06]} />
-          </mesh>
-          <mesh position={[0, by + 0.48, depth * 0.5 + 0.86]} material={arch.railingSteel}>
-            <boxGeometry args={[width * 0.74, 0.04, 0.04]} />
-          </mesh>
-          {/* Side Return Rails & Baluster Stanchions */}
-          {[-width * 0.35, -width * 0.18, 0, width * 0.18, width * 0.35].map((bx, k) => (
-            <mesh key={`st-${k}`} position={[bx, by + 0.44, depth * 0.5 + 0.86]} material={arch.railingSteel}>
-              <boxGeometry args={[0.045, 0.86, 0.045]} />
-            </mesh>
-          ))}
-          {[-width * 0.36, width * 0.36].map((sx, k) => (
-            <mesh key={`sr-${k}`} position={[sx, by + 0.86, depth * 0.5 + 0.44]} material={arch.railingSteel}>
-              <boxGeometry args={[0.05, 0.06, 0.88]} />
-            </mesh>
-          ))}
-          {/* Balcony Windows / French Doors */}
+          <mesh
+            position={[0, by, depth * 0.5 + 0.44]}
+            geometry={arch.box(width * 0.74, 0.14, 0.92)}
+            material={slabMat}
+            castShadow
+            receiveShadow
+          />
+          <mesh
+            position={[0, by, depth * 0.5 + 0.44]}
+            geometry={balRailGeo}
+            material={arch.railingSteel}
+          />
           {[-width * 0.2, width * 0.2].map((wx, k) => (
             <WindowUnit
               key={`bw-${k}`}
               pos={[wx, by + 1.25, depth * 0.5 + 0.02]}
               w={1.05}
               h={1.25}
+              hasHood={false}
               arch={arch}
             />
           ))}
         </group>
       ))}
-      <mesh position={[width * 0.38, 4.15, depth * 0.5 + 0.25]} castShadow>
-        <boxGeometry args={[0.72, 0.48, 0.32]} />
-        <meshStandardMaterial color="#e2e8f0" roughness={0.55} />
-      </mesh>
+      <mesh position={[width * 0.38, 4.15, depth * 0.5 + 0.25]} geometry={arch.box(0.72, 0.48, 0.32)} material={acMat} />
 
-      {/* Rooftop Parapet, Raised Staircase Mumty, Water Tank & Optional Solar Water Heater */}
-      <mesh position={[0, height + 0.35, 0]} castShadow>
-        <boxGeometry args={[width + 0.16, 0.7, depth + 0.16]} />
-        <meshStandardMaterial color={s.accentHex} roughness={0.85} />
-      </mesh>
+      {/* Rooftop Parapet, Coping Trim, Staircase Mumty & Water Tank */}
+      <mesh position={[0, height + 0.35, 0]} geometry={arch.box(width + 0.16, 0.7, depth + 0.16)} material={accentMat} castShadow />
+      <mesh position={[0, height + 0.73, 0]} geometry={copingGeo} material={arch.concreteTrim} />
       {s.variant % 2 === 0 && (
-        <mesh position={[-width * 0.22, height + 1.05, -depth * 0.18]} castShadow>
-          <boxGeometry args={[width * 0.34, 1.5, depth * 0.38]} />
-          <meshStandardMaterial color={s.colorHex} roughness={0.85} />
-        </mesh>
+        <mesh
+          position={[-width * 0.22, height + 1.05, -depth * 0.18]}
+          geometry={arch.box(width * 0.34, 1.5, depth * 0.38)}
+          material={wallSolidMat}
+          castShadow
+        />
       )}
-      <mesh position={[width * 0.25, height + 1.15, -depth * 0.2]} castShadow>
-        <cylinderGeometry args={[0.58, 0.58, 1.15, 10]} />
-        <meshStandardMaterial color="#18181b" roughness={0.55} />
-      </mesh>
+      <mesh
+        position={[width * 0.25, height + 1.15, -depth * 0.2]}
+        geometry={arch.cyl(0.58, 0.58, 1.15, 10)}
+        material={tankMat}
+        castShadow
+      />
       {hasSolarTank && (
         <group position={[0, height + 0.95, 0.4]}>
-          <mesh position={[0, 0.36, -0.35]} rotation={[0, 0, Math.PI * 0.5]} castShadow>
-            <cylinderGeometry args={[0.24, 0.24, 1.5, 10]} />
-            <meshStandardMaterial color="#e2e8f0" metalness={0.6} roughness={0.3} />
-          </mesh>
-          <mesh position={[0, -0.05, 0.38]} rotation={[0.52, 0, 0]} castShadow>
-            <boxGeometry args={[1.6, 0.08, 1.3]} />
-            <meshStandardMaterial color="#0f172a" metalness={0.4} roughness={0.25} />
-          </mesh>
+          <mesh
+            position={[0, 0.36, -0.35]}
+            rotation={[0, 0, Math.PI * 0.5]}
+            geometry={arch.cyl(0.24, 0.24, 1.5, 10)}
+            material={solarTankMat}
+          />
+          <mesh
+            position={[0, -0.05, 0.38]}
+            rotation={[0.52, 0, 0]}
+            geometry={arch.box(1.6, 0.08, 1.3)}
+            material={solarPanelMat}
+          />
         </group>
       )}
     </group>
   );
-}
+});
 
-function TeaFactory({
+const TeaFactory = memo(function TeaFactory({
   s,
   roofTex,
   ikraTex,
   concreteTex,
   concreteNormal,
   factoryBanner,
+  arch,
 }: {
   s: StructurePlacement;
   roofTex: THREE.CanvasTexture;
@@ -653,99 +1051,85 @@ function TeaFactory({
   concreteTex: THREE.CanvasTexture;
   concreteNormal: THREE.DataTexture;
   factoryBanner: THREE.CanvasTexture;
+  arch: ArchMaterials;
 }) {
+  const plinthMat = arch.stdMat('tf-plinth', {
+    map: concreteTex,
+    normalMap: concreteNormal,
+    normalScale: new THREE.Vector2(0.5, 0.5),
+    color: '#78716c',
+    roughness: 0.94,
+  });
+  const wallMat = arch.stdMat(`tf-wall:${s.colorHex}`, { map: ikraTex, color: s.colorHex, roughness: 0.86 });
+  const roofMat = arch.stdMat(`tf-roof:${s.accentHex}`, {
+    map: roofTex,
+    color: s.accentHex,
+    roughness: 0.55,
+    metalness: 0.38,
+  });
+  const clerestoryMat = arch.stdMat('tf-clere', {
+    map: roofTex,
+    color: '#cbd5e1',
+    roughness: 0.52,
+    metalness: 0.35,
+  });
+  const chimneyMat = arch.stdMat('tf-chim', { color: '#475569', metalness: 0.48, roughness: 0.58 });
+  const chimneyTopMat = arch.stdMat('tf-chim-top', { color: '#b91c1c', roughness: 0.62 });
+  const steelColMat = arch.stdMat('tf-col', { color: '#334155', metalness: 0.55, roughness: 0.45 });
+  const bannerMat = arch.stdMat('tf-banner', { map: factoryBanner, roughness: 0.4 });
+  const pilasterMat = arch.stdMat('tf-pilaster', { color: '#9ca3af', roughness: 0.86 });
+
+  const roofSheetsGeo = getGableRoofSheetsGeo(arch, 16.8, 5.2, 5.2, -0.28, -0.28, 6.2, 1.75, 6.2, -2.55, 0.14);
+  const roofTrimGeo = getGableRoofTrimGeo(arch, 16.8, 5.2, 5.2, -0.28, -0.28, 6.2, 1.75, 6.2, -2.55, 6.9, -0.4, false);
+
   return (
     <group position={s.position} rotation={[0, s.rotationY, 0]} scale={s.scale}>
-      {/* Ground Contact Shadow Skirt */}
-      <mesh position={[0, -0.58, 0]} rotation={[-Math.PI * 0.5, 0, 0]} receiveShadow>
-        <planeGeometry args={[19.2, 12.4]} />
-        <meshBasicMaterial color="#1a1512" transparent opacity={0.75} />
-      </mesh>
-      {/* Heavy Masonry Plinth */}
-      <mesh position={[0, -0.15, 0]} receiveShadow>
-        <boxGeometry args={[17.2, 0.85, 10.6]} />
-        <meshStandardMaterial
-          map={concreteTex}
-          normalMap={concreteNormal}
-          normalScale={new THREE.Vector2(0.5, 0.5)}
-          color="#78716c"
-          roughness={0.94}
-        />
-      </mesh>
-
-      {/* Main Brick & Ikra Withering Hall */}
-      <mesh position={[0, 3.05, -0.4]} castShadow receiveShadow>
-        <boxGeometry args={[15.8, 5.6, 8.6]} />
-        <meshStandardMaterial map={ikraTex} color={s.colorHex} roughness={0.86} />
-      </mesh>
-
-      {/* Corrugated Pitched Roof Leaves + Clerestory Monitor Vent Ridge */}
-      <mesh position={[0, 6.2, -2.55]} rotation={[0.28, 0, 0]} castShadow receiveShadow>
-        <boxGeometry args={[16.8, 0.14, 5.2]} />
-        <meshStandardMaterial
-          map={roofTex}
-          color={s.accentHex}
-          roughness={0.55}
-          metalness={0.38}
-        />
-      </mesh>
-      <mesh position={[0, 6.2, 1.75]} rotation={[-0.28, 0, 0]} castShadow receiveShadow>
-        <boxGeometry args={[16.8, 0.14, 5.2]} />
-        <meshStandardMaterial
-          map={roofTex}
-          color={s.accentHex}
-          roughness={0.55}
-          metalness={0.38}
-        />
-      </mesh>
-      {/* Upper Clerestory Loft Ridge */}
-      <mesh position={[0, 7.2, -0.4]} castShadow>
-        <boxGeometry args={[12.4, 1.2, 2.2]} />
-        <meshStandardMaterial
-          map={roofTex}
-          color="#cbd5e1"
-          roughness={0.52}
-          metalness={0.35}
-        />
-      </mesh>
-
-      {/* Industrial Tea-Leaf Dryer Chimney Stack */}
-      <mesh position={[6.5, 6.8, -3.2]} castShadow>
-        <cylinderGeometry args={[0.48, 0.72, 13.6, 12]} />
-        <meshStandardMaterial color="#475569" metalness={0.48} roughness={0.58} />
-      </mesh>
-      <mesh position={[6.5, 13.1, -3.2]} castShadow>
-        <cylinderGeometry args={[0.56, 0.56, 0.85, 12]} />
-        <meshStandardMaterial color="#b91c1c" roughness={0.62} />
-      </mesh>
-
-      {/* Covered Front Loading Bay Portico */}
-      {[-5.6, -2.0, 2.0, 5.6].map((px, i) => (
-        <mesh key={`fp-${i}`} position={[px, 2.1, 5.4]} castShadow>
-          <boxGeometry args={[0.24, 4.0, 0.24]} />
-          <meshStandardMaterial color="#334155" metalness={0.55} roughness={0.45} />
-        </mesh>
+      <mesh
+        position={[0, -0.58, 0]}
+        rotation={[-Math.PI * 0.5, 0, 0]}
+        geometry={arch.plane(19.2, 12.4)}
+        material={arch.groundShadow75}
+        receiveShadow
+      />
+      <mesh position={[0, -0.15, 0]} geometry={arch.box(17.2, 0.85, 10.6)} material={plinthMat} receiveShadow />
+      <mesh
+        position={[0, 3.05, -0.4]}
+        geometry={arch.box(15.8, 5.6, 8.6)}
+        material={wallMat}
+        castShadow
+        receiveShadow
+      />
+      {/* Industrial Brick/Concrete Buttress Pilasters along Hall Walls */}
+      {[-7.4, -3.7, 0, 3.7, 7.4].map((bx, i) => (
+        <mesh key={`tfp-${i}`} position={[bx, 3.05, 3.94]} geometry={arch.box(0.32, 5.5, 0.16)} material={pilasterMat} />
       ))}
-      <mesh position={[0, 4.15, 4.7]} rotation={[-0.14, 0, 0]} castShadow>
-        <boxGeometry args={[12.8, 0.12, 2.9]} />
-        <meshStandardMaterial
-          map={roofTex}
-          color={s.accentHex}
-          roughness={0.56}
-          metalness={0.35}
-        />
-      </mesh>
 
-      {/* Heritage Tea Estate Factory Banner */}
-      <mesh position={[0, 4.85, 4.05]}>
-        <boxGeometry args={[10.8, 1.35, 0.12]} />
-        <meshStandardMaterial map={factoryBanner} roughness={0.4} />
-      </mesh>
+      <mesh geometry={roofSheetsGeo} material={roofMat} castShadow receiveShadow />
+      <mesh geometry={roofTrimGeo} material={arch.roofFascia} />
+      <mesh position={[0, 7.2, -0.4]} geometry={arch.box(12.4, 1.2, 2.2)} material={clerestoryMat} castShadow />
+
+      {/* Industrial Dryer Chimney + Collar Band */}
+      <mesh position={[6.5, 6.8, -3.2]} geometry={arch.cyl(0.48, 0.72, 13.6, 12)} material={chimneyMat} castShadow />
+      <mesh position={[6.5, 10.2, -3.2]} geometry={arch.cyl(0.62, 0.62, 0.25, 12)} material={steelColMat} />
+      <mesh position={[6.5, 13.1, -3.2]} geometry={arch.cyl(0.56, 0.56, 0.85, 12)} material={chimneyTopMat} castShadow />
+
+      {/* Front Loading Bay Portico */}
+      {[-5.6, -2.0, 2.0, 5.6].map((px, i) => (
+        <mesh key={`fp-${i}`} position={[px, 2.1, 5.4]} geometry={arch.box(0.24, 4.0, 0.24)} material={steelColMat} castShadow />
+      ))}
+      <mesh
+        position={[0, 4.15, 4.7]}
+        rotation={[-0.14, 0, 0]}
+        geometry={arch.box(12.8, 0.12, 2.9)}
+        material={roofMat}
+        castShadow
+      />
+      <mesh position={[0, 4.85, 4.05]} geometry={arch.box(10.8, 1.35, 0.12)} material={bannerMat} />
     </group>
   );
-}
+});
 
-function TeaBungalow({
+const TeaBungalow = memo(function TeaBungalow({
   s,
   roofTex,
   ikraTex,
@@ -760,63 +1144,62 @@ function TeaBungalow({
   concreteNormal: THREE.DataTexture;
   arch: ArchMaterials;
 }) {
+  const subMat = arch.stdMat('tbg-sub', { color: '#6e6761', roughness: 0.95 });
+  const plinthMat = arch.stdMat('tbg-plinth', {
+    map: concreteTex,
+    normalMap: concreteNormal,
+    normalScale: new THREE.Vector2(0.45, 0.45),
+    color: '#9e958b',
+    roughness: 0.9,
+  });
+  const stepMat = arch.stdMat('tbg-step', { color: '#a8a29e', roughness: 0.88 });
+  const wallMat = arch.stdMat(`tbg-wall:${s.colorHex}`, { map: ikraTex, color: s.colorHex, roughness: 0.86 });
+  const pillarMat = arch.stdMat('tbg-pillar', { color: '#f8fafc', roughness: 0.78 });
+  const brickMat = arch.stdMat('tbg-brick', { color: '#7c2d12', roughness: 0.9 });
+  const chimneyCapMat = arch.stdMat('tbg-chcap', { color: '#94a3b8', roughness: 0.85 });
+  const roofMat = arch.stdMat(`tbg-roof:${s.accentHex}`, {
+    map: roofTex,
+    color: s.accentHex,
+    roughness: 0.56,
+    metalness: 0.34,
+  });
+
+  const pillarGeo = getColonialPillarGeo(arch);
+  const railGeo = getVerandaRailGeo(arch, 3.1);
+  const roofSheetsGeo = getGableRoofSheetsGeo(arch, 12.4, 5.1, 3.7, 0.32, 0.36, 4.52, 1.9, 4.68, -1.95, 0.12);
+  const roofTrimGeo = getGableRoofTrimGeo(arch, 12.4, 5.1, 3.7, 0.32, 0.36, 4.52, 1.9, 4.68, -1.95, 5.3, -0.4);
+
   return (
     <group position={s.position} rotation={[0, s.rotationY, 0]} scale={s.scale}>
-      {/* Sub-ground Skirt & Raised Planter's Masonry Plinth */}
-      <mesh position={[0, -0.32, 0]} receiveShadow>
-        <boxGeometry args={[11.6, 0.84, 9.0]} />
-        <meshStandardMaterial color="#6e6761" roughness={0.95} />
-      </mesh>
-      <mesh position={[0, 0.45, 0]} castShadow receiveShadow>
-        <boxGeometry args={[11.2, 0.9, 8.6]} />
-        <meshStandardMaterial
-          map={concreteTex}
-          normalMap={concreteNormal}
-          normalScale={new THREE.Vector2(0.45, 0.45)}
-          color="#9e958b"
-          roughness={0.9}
-        />
-      </mesh>
-      {/* Front Porch Staircase */}
-      <mesh position={[0, 0.28, 4.7]} receiveShadow>
-        <boxGeometry args={[3.2, 0.56, 1.1]} />
-        <meshStandardMaterial color="#a8a29e" roughness={0.88} />
-      </mesh>
+      <mesh position={[0, -0.32, 0]} geometry={arch.box(11.6, 0.84, 9.0)} material={subMat} receiveShadow />
+      <mesh
+        position={[0, 0.45, 0]}
+        geometry={arch.box(11.2, 0.9, 8.6)}
+        material={plinthMat}
+        castShadow
+        receiveShadow
+      />
+      <mesh position={[0, 0.87, 0]} geometry={arch.box(11.3, 0.08, 8.7)} material={stepMat} />
+      <mesh position={[0, 0.28, 4.7]} geometry={arch.box(3.2, 0.56, 1.1)} material={stepMat} receiveShadow />
 
-      {/* Main Whitewashed Colonial-Assam Core + Gable Wall */}
-      <mesh position={[0, 2.5, -0.4]} castShadow receiveShadow>
-        <boxGeometry args={[8.4, 3.2, 5.6]} />
-        <meshStandardMaterial map={ikraTex} color={s.colorHex} roughness={0.86} />
-      </mesh>
+      <mesh position={[0, 2.5, -0.4]} geometry={arch.box(8.4, 3.2, 5.6)} material={wallMat} castShadow receiveShadow />
       <mesh
         position={[0, 4.08, -0.4]}
         rotation={[0, Math.PI * 0.5, 0]}
         scale={[5.58, 1.15, 8.36]}
         geometry={arch.gableGeo}
+        material={wallMat}
         castShadow
-      >
-        <meshStandardMaterial map={ikraTex} color={s.colorHex} roughness={0.86} />
-      </mesh>
+      />
 
-      {/* Wraparound Verandah White Pillars & Timber Balustrade */}
+      {/* Colonial Verandah Pillars (1 draw call each incl. plinth & capital) + Merged Balustrade */}
       {[-4.8, -1.7, 1.7, 4.8].map((px, i) => (
-        <mesh key={`bc-${i}`} position={[px, 2.35, 3.8]} castShadow>
-          <cylinderGeometry args={[0.16, 0.19, 3.0, 10]} />
-          <meshStandardMaterial color="#f8fafc" roughness={0.78} />
-        </mesh>
+        <mesh key={`bc-${i}`} position={[px, 2.35, 3.8]} geometry={pillarGeo} material={pillarMat} castShadow />
       ))}
       {[-3.25, 3.25].map((rx, i) => (
-        <group key={`br-${i}`}>
-          <mesh position={[rx, 1.45, 3.8]} material={arch.timberDark} castShadow>
-            <boxGeometry args={[3.1, 0.12, 0.12]} />
-          </mesh>
-          <mesh position={[rx, 1.12, 3.8]} material={arch.timberMid}>
-            <boxGeometry args={[3.1, 0.08, 0.08]} />
-          </mesh>
-        </group>
+        <mesh key={`br-${i}`} position={[rx, 1.12, 3.8]} geometry={railGeo} material={arch.timberDark} />
       ))}
 
-      {/* Framed French Windows, Paneled Double Door & Warm Verandah Lamps */}
       {[-2.8, 2.8].map((wx, i) => (
         <WindowUnit
           key={`bw-${i}`}
@@ -825,507 +1208,536 @@ function TeaBungalow({
           h={1.78}
           hasShutters
           shutterMat={arch.shutterGreen}
+          hasHood={false}
           arch={arch}
         />
       ))}
       <DoorUnit pos={[0, 2.25, 2.42]} w={1.35} h={2.4} arch={arch} />
       {[-1.7, 1.7].map((lx, i) => (
-        <mesh key={`bl-${i}`} position={[lx, 3.35, 3.55]}>
-          <sphereGeometry args={[0.12, 8, 8]} />
-          <meshStandardMaterial
-            color="#fef3c7"
-            emissive="#f59e0b"
-            emissiveIntensity={1.5}
-          />
-        </mesh>
+        <mesh key={`bl-${i}`} position={[lx, 3.35, 3.55]} geometry={arch.sphere(0.12, 8, 8)} material={arch.lanternGlow} />
       ))}
 
-      {/* Planter's Brick Fireplace Chimney Stack */}
-      <mesh position={[-3.3, 4.1, -2.0]} castShadow>
-        <boxGeometry args={[0.88, 3.8, 0.88]} />
-        <meshStandardMaterial color="#7c2d12" roughness={0.9} />
-      </mesh>
-      <mesh position={[-3.3, 6.08, -2.0]} castShadow>
-        <boxGeometry args={[1.05, 0.18, 1.05]} />
-        <meshStandardMaterial color="#94a3b8" roughness={0.85} />
-      </mesh>
+      {/* Planter's Brick Fireplace Chimney + Corbel Crown + Terracotta Pots */}
+      <mesh position={[-3.3, 4.1, -2.0]} geometry={arch.box(0.88, 3.8, 0.88)} material={brickMat} castShadow />
+      <mesh position={[-3.3, 6.08, -2.0]} geometry={arch.box(1.08, 0.18, 1.08)} material={chimneyCapMat} castShadow />
+      <mesh position={[-3.3, 6.32, -2.0]} geometry={arch.cyl(0.14, 0.18, 0.34, 8)} material={arch.terracotta} />
 
-      {/* True Pitched Planter's Roof Overhang & Ridge Cap */}
-      <mesh position={[0, 4.68, -1.95]} rotation={[-0.36, 0, 0]} castShadow receiveShadow>
-        <boxGeometry args={[12.4, 0.12, 3.7]} />
-        <meshStandardMaterial
-          map={roofTex}
-          color={s.accentHex}
-          roughness={0.56}
-          metalness={0.34}
-        />
-      </mesh>
-      <mesh position={[0, 4.52, 1.9]} rotation={[0.32, 0, 0]} castShadow receiveShadow>
-        <boxGeometry args={[12.4, 0.12, 5.1]} />
-        <meshStandardMaterial
-          map={roofTex}
-          color={s.accentHex}
-          roughness={0.56}
-          metalness={0.34}
-        />
-      </mesh>
-      <mesh position={[0, 5.3, -0.4]} material={arch.timberDark} castShadow>
-        <boxGeometry args={[12.5, 0.16, 0.28]} />
-      </mesh>
+      <mesh geometry={roofSheetsGeo} material={roofMat} castShadow receiveShadow />
+      <mesh geometry={roofTrimGeo} material={arch.timberDark} />
     </group>
   );
-}
+});
 
-function BhoralGranary({ s }: { s: StructurePlacement }) {
+const BhoralGranary = memo(function BhoralGranary({
+  s,
+  arch,
+}: {
+  s: StructurePlacement;
+  arch: ArchMaterials;
+}) {
+  const padMat = arch.stdMat('bh-pad', { color: '#6e5c4b', roughness: 0.95 });
+  const stiltMat = arch.stdMat('bh-stilt', { color: '#5c3a21', roughness: 0.92 });
+  const guardMat = arch.stdMat('bh-guard', { color: '#94a3b8', roughness: 0.72, metalness: 0.25 });
+  const binMat = arch.stdMat(`bh-bin:${s.colorHex}`, { color: s.colorHex, roughness: 0.9 });
+  const thatchMat = arch.stdMat(`bh-thatch:${s.accentHex}`, { color: s.accentHex, roughness: 0.94 });
+
   return (
     <group position={s.position} rotation={[0, s.rotationY, 0]} scale={s.scale}>
-      {/* Packed Earth Pad */}
-      <mesh position={[0, -0.08, 0]} receiveShadow>
-        <cylinderGeometry args={[1.65, 1.75, 0.24, 10]} />
-        <meshStandardMaterial color="#6e5c4b" roughness={0.95} />
-      </mesh>
-      {/* 4 Timber Stilts */}
+      <mesh position={[0, -0.08, 0]} geometry={arch.cyl(1.65, 1.75, 0.24, 10)} material={padMat} receiveShadow />
       {[
         [-0.78, -0.78],
         [0.78, -0.78],
         [-0.78, 0.78],
         [0.78, 0.78],
       ].map(([sx, sz], i) => (
-        <mesh key={`bs-${i}`} position={[sx, 0.5, sz]} castShadow>
-          <cylinderGeometry args={[0.08, 0.1, 1.08, 6]} />
-          <meshStandardMaterial color="#5c3a21" roughness={0.92} />
-        </mesh>
+        <group key={`bs-${i}`} position={[sx, 0, sz]}>
+          <mesh position={[0, 0.5, 0]} geometry={arch.cyl(0.08, 0.1, 1.08, 6)} material={stiltMat} castShadow />
+          {/* Traditional Assamese tin/stone rat-guard disc */}
+          <mesh position={[0, 0.88, 0]} geometry={arch.cyl(0.22, 0.24, 0.05, 10)} material={guardMat} />
+        </group>
       ))}
-      {/* Woven Bamboo Grain Bin */}
-      <mesh position={[0, 1.62, 0]} castShadow receiveShadow>
-        <cylinderGeometry args={[1.05, 0.96, 1.35, 12]} />
-        <meshStandardMaterial color={s.colorHex} roughness={0.9} />
-      </mesh>
-      {/* Overhanging Conical Thatch Roof */}
-      <mesh position={[0, 2.72, 0]} castShadow receiveShadow>
-        <coneGeometry args={[1.62, 1.25, 12]} />
-        <meshStandardMaterial color={s.accentHex} roughness={0.94} />
-      </mesh>
+      <mesh position={[0, 1.02, 0]} geometry={arch.box(1.9, 0.1, 1.9)} material={stiltMat} />
+      <mesh position={[0, 1.62, 0]} geometry={arch.cyl(1.05, 0.96, 1.35, 12)} material={binMat} castShadow receiveShadow />
+      <mesh position={[0, 1.48, 0]} geometry={arch.cyl(1.04, 1.02, 0.07, 12)} material={stiltMat} />
+      <mesh position={[0, 2.72, 0]} geometry={arch.cone(1.62, 1.25, 12)} material={thatchMat} castShadow receiveShadow />
+      <mesh position={[0, 3.36, 0]} geometry={arch.cyl(0.16, 0.22, 0.12, 10)} material={arch.terracotta} />
     </group>
   );
-}
+});
 
-function TeaEstateGate({
+const TeaEstateGate = memo(function TeaEstateGate({
   s,
   gateBanner,
+  arch,
 }: {
   s: StructurePlacement;
   gateBanner: THREE.CanvasTexture;
+  arch: ArchMaterials;
 }) {
+  const baseMat = arch.stdMat('tg-base', { color: '#57534e', roughness: 0.94 });
+  const pillarMat = arch.stdMat('tg-pil', { color: '#f5f0e4', roughness: 0.84 });
+  const bandMat = arch.stdMat('tg-band', { color: '#9c4221', roughness: 0.86 });
+  const roofMat = arch.stdMat('tg-roof', { color: '#14532d', roughness: 0.62 });
+  const beamMat = arch.stdMat('tg-beam', { color: '#14532d', roughness: 0.45, metalness: 0.28 });
+  const goldMat = arch.stdMat('tg-gold', { color: '#facc15', metalness: 0.8, roughness: 0.25 });
+  const bannerMat = arch.stdMat('tg-banner', { map: gateBanner, roughness: 0.36 });
+
   return (
     <group position={s.position} rotation={[0, s.rotationY, 0]} scale={s.scale}>
-      {/* Twin Masonry Entrance Pillars well clear of road edges (x = ±7.6m outside 5.4m carriageway) */}
       {[-7.6, 7.6].map((px, i) => (
         <group key={`tp-${i}`} position={[px, 0, 0]}>
-          <mesh position={[0, -0.25, 0]} receiveShadow>
-            <boxGeometry args={[1.55, 0.6, 1.55]} />
-            <meshStandardMaterial color="#57534e" roughness={0.94} />
-          </mesh>
-          <mesh position={[0, 2.7, 0]} castShadow receiveShadow>
-            <boxGeometry args={[1.25, 5.4, 1.25]} />
-            <meshStandardMaterial color="#f5f0e4" roughness={0.84} />
-          </mesh>
-          <mesh position={[0, 1.2, 0]} castShadow>
-            <boxGeometry args={[1.34, 0.55, 1.34]} />
-            <meshStandardMaterial color="#9c4221" roughness={0.86} />
-          </mesh>
-          <mesh position={[0, 5.6, 0]} castShadow>
-            <coneGeometry args={[0.98, 0.85, 4]} />
-            <meshStandardMaterial color="#14532d" roughness={0.62} />
-          </mesh>
-          <mesh position={[0, 6.18, 0]} castShadow>
-            <sphereGeometry args={[0.2, 10, 10]} />
-            <meshStandardMaterial color="#facc15" metalness={0.8} roughness={0.25} />
-          </mesh>
+          <mesh position={[0, -0.25, 0]} geometry={arch.box(1.55, 0.6, 1.55)} material={baseMat} receiveShadow />
+          <mesh position={[0, 2.7, 0]} geometry={arch.box(1.25, 5.4, 1.25)} material={pillarMat} castShadow receiveShadow />
+          <mesh position={[0, 1.2, 0]} geometry={arch.box(1.34, 0.55, 1.34)} material={bandMat} />
+          <mesh position={[0, 5.2, 0]} geometry={arch.box(1.42, 0.2, 1.42)} material={baseMat} />
+          <mesh position={[0, 5.6, 0]} geometry={arch.cone(0.98, 0.85, 4)} material={roofMat} castShadow />
+          <mesh position={[0, 6.18, 0]} geometry={arch.sphere(0.2, 10, 10)} material={goldMat} />
         </group>
       ))}
-
-      {/* Overhead Heritage Arch Beam (y = 6.2m clearance for all buses/trucks) */}
-      <mesh position={[0, 6.2, 0]} castShadow>
-        <boxGeometry args={[16.2, 0.42, 0.44]} />
-        <meshStandardMaterial color="#14532d" roughness={0.45} metalness={0.28} />
-      </mesh>
-      <mesh position={[0, 6.2, 0.28]}>
-        <boxGeometry args={[10.4, 1.35, 0.14]} />
-        <meshStandardMaterial map={gateBanner} roughness={0.36} />
-      </mesh>
-      <mesh position={[0, 6.2, -0.28]} rotation={[0, Math.PI, 0]}>
-        <boxGeometry args={[10.4, 1.35, 0.14]} />
-        <meshStandardMaterial map={gateBanner} roughness={0.36} />
-      </mesh>
+      <mesh position={[0, 6.2, 0]} geometry={arch.box(16.2, 0.42, 0.44)} material={beamMat} castShadow />
+      <mesh position={[0, 6.2, 0.28]} geometry={arch.box(10.4, 1.35, 0.14)} material={bannerMat} />
+      <mesh
+        position={[0, 6.2, -0.28]}
+        rotation={[0, Math.PI, 0]}
+        geometry={arch.box(10.4, 1.35, 0.14)}
+        material={bannerMat}
+      />
     </group>
   );
-}
+});
 
-function SmallTemple({ s }: { s: StructurePlacement }) {
+const SmallTemple = memo(function SmallTemple({
+  s,
+  arch,
+}: {
+  s: StructurePlacement;
+  arch: ArchMaterials;
+}) {
+  const subMat = arch.stdMat('st-sub', { color: '#78716c', roughness: 0.94 });
+  const plinthMat = arch.stdMat('st-plinth', { color: '#d6d3d1', roughness: 0.88 });
+  const bodyMat = arch.stdMat(`st-body:${s.colorHex}`, { color: s.colorHex, roughness: 0.78 });
+  const pilMat = arch.stdMat('st-pil', { color: '#fed7aa', roughness: 0.72 });
+  const spireMat = arch.stdMat(`st-spire:${s.accentHex}`, { color: s.accentHex, roughness: 0.65 });
+  const upperSpireMat = arch.stdMat('st-uspire', { color: '#fb923c', roughness: 0.62 });
+  const kalashMat = arch.stdMat('st-kalash', { color: '#facc15', metalness: 0.85, roughness: 0.22 });
+  const sanctumMat = arch.stdMat('st-sanctum', { color: '#7c2d12', roughness: 0.82 });
+
   return (
     <group position={s.position} rotation={[0, s.rotationY, 0]} scale={s.scale}>
-      {/* Sub-ground Plinth Anchor */}
-      <mesh position={[0, -0.2, 0]} receiveShadow>
-        <boxGeometry args={[5.7, 0.5, 5.7]} />
-        <meshStandardMaterial color="#78716c" roughness={0.94} />
-      </mesh>
-      <mesh position={[0, 0.35, 0]} castShadow receiveShadow>
-        <boxGeometry args={[5.5, 0.7, 5.5]} />
-        <meshStandardMaterial color="#d6d3d1" roughness={0.88} />
-      </mesh>
-      <mesh position={[0, 2.0, -0.3]} castShadow receiveShadow>
-        <boxGeometry args={[3.4, 2.6, 3.4]} />
-        <meshStandardMaterial color={s.colorHex} roughness={0.78} />
-      </mesh>
+      <mesh position={[0, -0.2, 0]} geometry={arch.box(5.7, 0.5, 5.7)} material={subMat} receiveShadow />
+      <mesh position={[0, 0.35, 0]} geometry={arch.box(5.5, 0.7, 5.5)} material={plinthMat} castShadow receiveShadow />
+      <mesh position={[0, 0.28, 3.0]} geometry={arch.box(2.2, 0.46, 0.7)} material={plinthMat} receiveShadow />
+      <mesh position={[0, 2.0, -0.3]} geometry={arch.box(3.4, 2.6, 3.4)} material={bodyMat} castShadow receiveShadow />
+      <mesh position={[0, 3.24, -0.3]} geometry={arch.box(3.75, 0.22, 3.75)} material={pilMat} />
+      <mesh position={[0, 1.68, 1.42]} geometry={arch.box(1.18, 1.9, 0.14)} material={sanctumMat} />
       {[-1.3, 1.3].map((px, i) => (
-        <mesh key={i} position={[px, 2.0, 2.0]} castShadow>
-          <cylinderGeometry args={[0.16, 0.2, 2.6, 8]} />
-          <meshStandardMaterial color="#fed7aa" roughness={0.72} />
-        </mesh>
+        <mesh key={i} position={[px, 2.0, 2.0]} geometry={arch.cyl(0.16, 0.2, 2.6, 8)} material={pilMat} castShadow />
       ))}
-      <mesh position={[0, 3.8, -0.3]} castShadow>
-        <coneGeometry args={[2.1, 1.8, 4]} />
-        <meshStandardMaterial color={s.accentHex} roughness={0.65} />
-      </mesh>
-      <mesh position={[0, 4.9, -0.3]} castShadow>
-        <coneGeometry args={[1.35, 1.6, 4]} />
-        <meshStandardMaterial color="#fb923c" roughness={0.62} />
-      </mesh>
-      <mesh position={[0, 5.95, -0.3]} castShadow>
-        <sphereGeometry args={[0.24, 10, 10]} />
-        <meshStandardMaterial color="#facc15" metalness={0.85} roughness={0.22} />
-      </mesh>
+      <mesh position={[0, 3.8, -0.3]} geometry={arch.cone(2.1, 1.8, 4)} material={spireMat} castShadow />
+      <mesh position={[0, 4.9, -0.3]} geometry={arch.cone(1.35, 1.6, 4)} material={upperSpireMat} castShadow />
+      <mesh position={[0, 5.95, -0.3]} geometry={arch.sphere(0.24, 10, 10)} material={kalashMat} />
     </group>
   );
-}
+});
 
-function BusStopShelter({ s }: { s: StructurePlacement }) {
+const BusStopShelter = memo(function BusStopShelter({
+  s,
+  roofTex,
+  woodTex,
+  concreteTex,
+  concreteNormal,
+  stoneMap,
+  stoneNormal,
+  busRouteBoard,
+  busStopTotem,
+  arch,
+}: {
+  s: StructurePlacement;
+  roofTex: THREE.Texture;
+  woodTex: THREE.Texture;
+  concreteTex: THREE.Texture;
+  concreteNormal: THREE.Texture;
+  stoneMap: THREE.Texture;
+  stoneNormal: THREE.Texture;
+  busRouteBoard: THREE.Texture;
+  busStopTotem: THREE.Texture;
+  arch: ArchMaterials;
+}) {
+  const isTown = s.variant === 1;
+  const subMat = arch.stdMat('bs-sub-stone', {
+    map: stoneMap,
+    normalMap: stoneNormal,
+    normalScale: new THREE.Vector2(0.55, 0.55),
+    color: '#9ca3af',
+    roughness: 0.94,
+  });
+  const platMat = arch.stdMat('bs-plat-conc', {
+    map: concreteTex,
+    normalMap: concreteNormal,
+    normalScale: new THREE.Vector2(0.45, 0.45),
+    color: '#cbd5e1',
+    roughness: 0.9,
+  });
+  const curbWarnMat = arch.stdMat('bs-curb-warn', { color: '#eab308', roughness: 0.78 });
+  const wallMat = arch.stdMat(`bs-wall:${s.colorHex}`, {
+    map: concreteTex,
+    normalMap: concreteNormal,
+    normalScale: new THREE.Vector2(0.32, 0.32),
+    color: s.colorHex,
+    roughness: 0.72,
+  });
+  const poleMat = arch.stdMat('bs-pole', { color: '#cbd5e1', metalness: 0.65, roughness: 0.32 });
+  const accMat = arch.stdMat(`bs-acc:${s.accentHex}`, {
+    color: s.accentHex,
+    roughness: 0.52,
+    metalness: 0.2,
+  });
+  const tinRoofMat = arch.stdMat(`bs-tin:${s.accentHex}`, {
+    map: roofTex,
+    color: s.accentHex,
+    roughness: 0.6,
+    metalness: 0.25,
+  });
+  const benchWoodMat = arch.stdMat('bs-bench-wood', {
+    map: woodTex,
+    color: '#b45309',
+    roughness: 0.84,
+  });
+  const routeBoardMat = arch.stdMat('bs-route-board', {
+    map: busRouteBoard,
+    roughness: 0.42,
+  });
+  const totemSignMat = arch.stdMat('bs-totem-sign', {
+    map: busStopTotem,
+    roughness: 0.36,
+  });
+
   return (
     <group position={s.position} rotation={[0, s.rotationY, 0]} scale={s.scale}>
-      {/* Sub-ground Platform Anchor */}
-      <mesh position={[0, -0.16, 0]} receiveShadow>
-        <boxGeometry args={[4.86, 0.44, 2.16]} />
-        <meshStandardMaterial color="#64748b" roughness={0.94} />
-      </mesh>
-      <mesh position={[0, 0.08, 0]} receiveShadow>
-        <boxGeometry args={[4.8, 0.16, 2.1]} />
-        <meshStandardMaterial color="#94a3b8" roughness={0.9} />
-      </mesh>
-      <mesh position={[0, 1.25, -0.88]} castShadow>
-        <boxGeometry args={[4.6, 2.2, 0.1]} />
-        <meshStandardMaterial color={s.colorHex} roughness={0.6} />
-      </mesh>
-      {[-2.1, 2.1].map((px, i) => (
-        <mesh key={i} position={[px, 1.0, 0.72]} castShadow>
-          <cylinderGeometry args={[0.06, 0.06, 2.85, 8]} />
-          <meshStandardMaterial color="#cbd5e1" metalness={0.7} roughness={0.3} />
-        </mesh>
-      ))}
-      <mesh position={[0, 0.52, -0.32]} castShadow>
-        <boxGeometry args={[3.4, 0.12, 0.48]} />
-        <meshStandardMaterial color={s.accentHex} roughness={0.55} />
-      </mesh>
-      <mesh position={[0, 2.48, -0.05]} rotation={[0.12, 0, 0]} castShadow>
-        <boxGeometry args={[4.9, 0.1, 2.25]} />
-        <meshStandardMaterial color={s.accentHex} roughness={0.45} metalness={0.3} />
-      </mesh>
-    </group>
-  );
-}
+      {/* Foundation footing & textured waiting plinth */}
+      <mesh position={[0, -0.18, 0]} geometry={arch.box(5.05, 0.46, 2.28)} material={subMat} receiveShadow />
+      <mesh position={[0, 0.08, 0]} geometry={arch.box(4.95, 0.16, 2.18)} material={platMat} receiveShadow />
+      {/* Yellow boarding safety edge stripe */}
+      <mesh position={[0, 0.165, 1.01]} geometry={arch.box(4.92, 0.02, 0.14)} material={curbWarnMat} />
 
-function MountainViewpoint({ s }: { s: StructurePlacement }) {
-  return (
-    <group position={s.position} rotation={[0, s.rotationY, 0]} scale={s.scale}>
-      {/* Sub-ground Foundation Anchor */}
-      <mesh position={[0, -0.28, 0]} receiveShadow>
-        <boxGeometry args={[8.7, 0.62, 5.4]} />
-        <meshStandardMaterial color="#57534e" roughness={0.95} />
-      </mesh>
-      <mesh position={[0, 0.25, 0]} receiveShadow>
-        <boxGeometry args={[8.5, 0.5, 5.2]} />
-        <meshStandardMaterial color="#78716c" roughness={0.92} />
-      </mesh>
-      {/* Stone & Timber Safety Parapet overlooking Valley */}
-      <mesh position={[0, 0.82, -2.25]} castShadow>
-        <boxGeometry args={[8.5, 0.78, 0.45]} />
-        <meshStandardMaterial color="#57534e" roughness={0.9} />
-      </mesh>
-      <mesh position={[0, 1.24, -2.25]} castShadow>
-        <boxGeometry args={[8.7, 0.1, 0.55]} />
-        <meshStandardMaterial color="#78350f" roughness={0.85} />
-      </mesh>
-      {/* Carved Timber Pavilion Columns & Tiered Himalayan Roof */}
-      {[-1.55, 1.55].map((px, i) => (
-        <group key={i} position={[px, 0, 0.4]}>
-          <mesh position={[0, 1.75, 0]} castShadow>
-            <cylinderGeometry args={[0.12, 0.14, 2.8, 8]} />
-            <meshStandardMaterial color="#7f1d1d" roughness={0.82} />
-          </mesh>
-          <mesh position={[0, 2.95, 0]} castShadow>
-            <boxGeometry args={[0.38, 0.22, 0.38]} />
-            <meshStandardMaterial color="#eab308" roughness={0.55} />
-          </mesh>
-        </group>
-      ))}
-      <mesh position={[0, 3.28, 0.4]} castShadow>
-        <coneGeometry args={[2.75, 1.15, 4]} />
-        <meshStandardMaterial color="#991b1b" roughness={0.75} />
-      </mesh>
-      <mesh position={[0, 3.92, 0.4]} castShadow>
-        <coneGeometry args={[0.45, 0.45, 8]} />
-        <meshStandardMaterial color="#f59e0b" metalness={0.78} roughness={0.28} />
-      </mesh>
-      {/* Timber Viewing Bench & Stacked Himalayan Stone Cairn */}
-      <mesh position={[0, 0.72, -1.35]} castShadow>
-        <boxGeometry args={[2.6, 0.12, 0.52]} />
-        <meshStandardMaterial color="#78350f" roughness={0.85} />
-      </mesh>
-      <group position={[-3.3, 0.5, 1.2]}>
-        <mesh position={[0, 0.18, 0]} castShadow>
-          <dodecahedronGeometry args={[0.34, 0]} />
-          <meshStandardMaterial color="#64748b" roughness={0.94} />
-        </mesh>
-        <mesh position={[0.02, 0.52, -0.02]} castShadow>
-          <dodecahedronGeometry args={[0.24, 0]} />
-          <meshStandardMaterial color="#78716c" roughness={0.94} />
-        </mesh>
-        <mesh position={[0, 0.78, 0]} castShadow>
-          <dodecahedronGeometry args={[0.16, 0]} />
-          <meshStandardMaterial color="#94a3b8" roughness={0.92} />
-        </mesh>
+      {isTown ? (
+        <>
+          {/* Town / Highway Concrete Bus Shelter */}
+          <mesh position={[0, 1.24, -0.92]} geometry={arch.box(4.72, 2.18, 0.14)} material={wallMat} castShadow receiveShadow />
+          <mesh position={[0, 2.38, -0.92]} geometry={arch.box(4.78, 0.12, 0.2)} material={arch.concreteTrim} />
+          {/* Side masonry windbreak half-walls */}
+          {[-2.28, 2.28].map((wx, i) => (
+            <group key={`bsw-${i}`} position={[wx, 0, 0]}>
+              <mesh position={[0, 0.68, -0.18]} geometry={arch.box(0.14, 1.08, 1.48)} material={wallMat} castShadow />
+              <mesh position={[0, 1.24, -0.18]} geometry={arch.box(0.2, 0.08, 1.54)} material={arch.concreteTrim} />
+            </group>
+          ))}
+          {/* Brushed tubular steel front stanchions with base flanges */}
+          {[-2.14, 2.14].map((px, i) => (
+            <group key={`bsp-${i}`} position={[px, 0, 0.78]}>
+              <mesh position={[0, 0.2, 0]} geometry={arch.box(0.22, 0.08, 0.22)} material={arch.railingSteel} />
+              <mesh position={[0, 1.32, 0]} geometry={arch.cyl(0.065, 0.075, 2.35, 8)} material={poleMat} castShadow />
+            </group>
+          ))}
+          {/* Cantilevered RCC canopy slab + municipal accent fascia */}
+          <mesh
+            position={[0, 2.52, -0.04]}
+            rotation={[0.09, 0, 0]}
+            geometry={arch.box(5.05, 0.14, 2.38)}
+            material={platMat}
+            castShadow
+            receiveShadow
+          />
+          <mesh position={[0, 2.42, 1.13]} geometry={arch.box(5.06, 0.22, 0.08)} material={accMat} />
+          {/* Steel-framed public waiting bench with backrest */}
+          <mesh position={[0, 0.52, -0.36]} geometry={arch.box(3.48, 0.09, 0.46)} material={poleMat} />
+          <mesh position={[0, 0.84, -0.62]} rotation={[0.12, 0, 0]} geometry={arch.box(3.48, 0.34, 0.06)} material={accMat} />
+          {[-1.35, 0, 1.35].map((lx, i) => (
+            <mesh key={`bsl-${i}`} position={[lx, 0.32, -0.38]} geometry={arch.box(0.08, 0.34, 0.4)} material={arch.railingSteel} />
+          ))}
+        </>
+      ) : (
+        <>
+          {/* Rural / Hill Timber & Corrugated-Tin Bus Shelter */}
+          <mesh position={[0, 0.62, -0.9]} geometry={arch.box(4.78, 0.96, 0.24)} material={subMat} castShadow receiveShadow />
+          <mesh position={[0, 1.13, -0.9]} geometry={arch.box(4.84, 0.08, 0.3)} material={arch.concreteTrim} />
+          <mesh position={[0, 1.72, -0.9]} geometry={arch.box(4.56, 1.14, 0.12)} material={wallMat} castShadow />
+          {/* Stone dwarf wing walls */}
+          {[-2.28, 2.28].map((wx, i) => (
+            <group key={`bsrw-${i}`} position={[wx, 0, -0.22]}>
+              <mesh position={[0, 0.56, 0]} geometry={arch.box(0.22, 0.84, 1.32)} material={subMat} castShadow />
+              <mesh position={[0, 1.0, 0]} geometry={arch.box(0.26, 0.08, 1.38)} material={arch.concreteTrim} />
+            </group>
+          ))}
+          {/* Timber support posts */}
+          {[-2.14, 2.14].map((px, i) => (
+            <mesh
+              key={`bsrp-${i}`}
+              position={[px, 1.3, 0.72]}
+              geometry={getTimberPostGeo(arch, 2.28)}
+              material={arch.timberDark}
+              castShadow
+            />
+          ))}
+          {/* Pitched corrugated tin roof + timber eaves */}
+          <mesh
+            position={[0, 0, 0]}
+            geometry={getGableRoofSheetsGeo(arch, 5.2, 1.35, 1.35, 0.22, 0.22, 2.66, 0.56, 2.66, -0.56, 0.075)}
+            material={tinRoofMat}
+            castShadow
+            receiveShadow
+          />
+          <mesh position={[0, 2.42, 1.08]} geometry={arch.box(5.22, 0.14, 0.06)} material={arch.roofFascia} />
+          <mesh position={[0, 2.79, -0.02]} geometry={arch.box(5.24, 0.08, 0.14)} material={arch.roofFascia} />
+          {/* Slatted timber waiting bench */}
+          <mesh position={[0, 0.51, -0.34]} geometry={arch.box(3.4, 0.09, 0.48)} material={benchWoodMat} />
+          <mesh position={[0, 0.83, -0.58]} rotation={[0.1, 0, 0]} geometry={arch.box(3.4, 0.26, 0.07)} material={benchWoodMat} />
+          {[-1.25, 1.25].map((lx, i) => (
+            <mesh key={`bsbl-${i}`} position={[lx, 0.31, -0.35]} geometry={arch.box(0.22, 0.32, 0.42)} material={subMat} />
+          ))}
+        </>
+      )}
+
+      {/* Interior framed ASTC Bus Route & Timetable Board */}
+      <mesh position={[1.18, 1.56, -0.82]} geometry={arch.box(1.36, 0.94, 0.05)} material={arch.railingSteel} />
+      <mesh position={[1.18, 1.56, -0.785]} geometry={arch.plane(1.26, 0.84)} material={routeBoardMat} />
+
+      {/* Roadside ASTC BUS STOP pole totem */}
+      <group position={[2.76, 0, 0.82]}>
+        <mesh position={[0, 0.14, 0]} geometry={arch.cyl(0.14, 0.16, 0.28, 8)} material={arch.concreteTrim} />
+        <mesh position={[0, 1.48, 0]} geometry={arch.cyl(0.045, 0.05, 2.7, 8)} material={arch.railingSteel} />
+        <mesh position={[0, 2.52, 0]} geometry={arch.box(0.88, 0.48, 0.05)} material={arch.railingSteel} />
+        <mesh position={[0, 2.52, 0.028]} geometry={arch.plane(0.82, 0.42)} material={totemSignMat} />
+        <mesh position={[0, 2.52, -0.028]} rotation={[0, Math.PI, 0]} geometry={arch.plane(0.82, 0.42)} material={totemSignMat} />
       </group>
     </group>
   );
-}
+});
 
-function HimalayanMonastery({
+const MountainViewpoint = memo(function MountainViewpoint({
+  s,
+  arch,
+}: {
+  s: StructurePlacement;
+  arch: ArchMaterials;
+}) {
+  const subMat = arch.stdMat('mv-sub', { color: '#57534e', roughness: 0.95 });
+  const platMat = arch.stdMat('mv-plat', { color: '#78716c', roughness: 0.92 });
+  const woodCapMat = arch.stdMat('mv-wcap', { color: '#78350f', roughness: 0.85 });
+  const colMat = arch.stdMat('mv-col', { color: '#7f1d1d', roughness: 0.82 });
+  const goldTrimMat = arch.stdMat('mv-gtrim', { color: '#eab308', roughness: 0.55 });
+  const roofMat = arch.stdMat('mv-roof', { color: '#991b1b', roughness: 0.75 });
+  const finialMat = arch.stdMat('mv-finial', { color: '#f59e0b', metalness: 0.78, roughness: 0.28 });
+  const cairnMats = [
+    arch.stdMat('mv-c0', { color: '#64748b', roughness: 0.94 }),
+    arch.stdMat('mv-c1', { color: '#78716c', roughness: 0.94 }),
+    arch.stdMat('mv-c2', { color: '#94a3b8', roughness: 0.92 }),
+  ];
+
+  return (
+    <group position={s.position} rotation={[0, s.rotationY, 0]} scale={s.scale}>
+      <mesh position={[0, -0.28, 0]} geometry={arch.box(8.7, 0.62, 5.4)} material={subMat} receiveShadow />
+      <mesh position={[0, 0.25, 0]} geometry={arch.box(8.5, 0.5, 5.2)} material={platMat} receiveShadow />
+      <mesh position={[0, 0.82, -2.25]} geometry={arch.box(8.5, 0.78, 0.45)} material={subMat} castShadow />
+      <mesh position={[0, 1.24, -2.25]} geometry={arch.box(8.7, 0.1, 0.55)} material={woodCapMat} />
+      {[-4.05, 4.05].map((px, i) => (
+        <mesh key={`mvp-${i}`} position={[px, 0.9, -2.25]} geometry={arch.box(0.62, 0.98, 0.62)} material={platMat} />
+      ))}
+      {[-1.55, 1.55].map((px, i) => (
+        <group key={i} position={[px, 0, 0.4]}>
+          <mesh position={[0, 1.75, 0]} geometry={arch.cyl(0.12, 0.14, 2.8, 8)} material={colMat} castShadow />
+          <mesh position={[0, 2.95, 0]} geometry={arch.box(0.38, 0.22, 0.38)} material={goldTrimMat} />
+        </group>
+      ))}
+      <mesh position={[0, 3.28, 0.4]} geometry={arch.cone(2.75, 1.15, 4)} material={roofMat} castShadow />
+      <mesh position={[0, 3.92, 0.4]} geometry={arch.cone(0.45, 0.45, 8)} material={finialMat} />
+      <mesh position={[0, 0.72, -1.35]} geometry={arch.box(2.6, 0.12, 0.52)} material={woodCapMat} />
+      {[-0.95, 0.95].map((lx, i) => (
+        <mesh key={`mvl-${i}`} position={[lx, 0.58, -1.35]} geometry={arch.box(0.14, 0.28, 0.42)} material={subMat} />
+      ))}
+      <group position={[-3.3, 0.5, 1.2]}>
+        <mesh position={[0, 0.18, 0]} geometry={arch.dodeca(0.34)} material={cairnMats[0]} />
+        <mesh position={[0.02, 0.52, -0.02]} geometry={arch.dodeca(0.24)} material={cairnMats[1]} />
+        <mesh position={[0, 0.78, 0]} geometry={arch.dodeca(0.16)} material={cairnMats[2]} />
+      </group>
+    </group>
+  );
+});
+
+const HimalayanMonastery = memo(function HimalayanMonastery({
   s,
   concreteTex,
   concreteNormal,
+  arch,
 }: {
   s: StructurePlacement;
   concreteTex: THREE.CanvasTexture;
   concreteNormal: THREE.DataTexture;
+  arch: ArchMaterials;
 }) {
+  const subMat = arch.stdMat('hm-sub', { color: '#4b5563', roughness: 0.95 });
+  const terraceMat = arch.stdMat('hm-terr', {
+    map: concreteTex,
+    normalMap: concreteNormal,
+    normalScale: new THREE.Vector2(0.55, 0.55),
+    color: '#cbd5e1',
+    roughness: 0.9,
+  });
+  const stepMat = arch.stdMat('hm-step', { color: '#94a3b8', roughness: 0.92 });
+  const wallMat = arch.stdMat(`hm-wall:${s.colorHex}`, { color: s.colorHex, roughness: 0.86 });
+  const friezeMat = arch.stdMat(`hm-frieze:${s.accentHex}`, { color: s.accentHex, roughness: 0.78 });
+  const goldMat = arch.stdMat('hm-gold', { color: '#f59e0b', metalness: 0.62, roughness: 0.34 });
+  const winFrameMat = arch.stdMat('hm-wframe', { color: '#7f1d1d', roughness: 0.8 });
+  const winLintelMat = arch.stdMat('hm-wlint', { color: '#eab308', roughness: 0.55 });
+  const pillarMat = arch.stdMat('hm-pil', { color: '#b91c1c', roughness: 0.72 });
+  const doorMat = arch.stdMat('hm-door', { color: '#7c2d12', roughness: 0.75 });
+  const roofLowerMat = arch.stdMat('hm-rlow', { color: '#b45309', metalness: 0.45, roughness: 0.42 });
+  const roofUpperMat = arch.stdMat('hm-rup', { color: '#d97706', metalness: 0.62, roughness: 0.32 });
+  const spireMat = arch.stdMat('hm-spire', { color: '#facc15', metalness: 0.84, roughness: 0.22 });
+  const finialMat = arch.stdMat('hm-fin', { color: '#fde047', metalness: 0.86, roughness: 0.2 });
+
   return (
     <group position={s.position} rotation={[0, s.rotationY, 0]} scale={s.scale}>
-      {/* Ground Contact Shadow Skirt */}
-      <mesh position={[0, -0.98, 0]} rotation={[-Math.PI * 0.5, 0, 0]} receiveShadow>
-        <planeGeometry args={[16.8, 13.4]} />
-        <meshBasicMaterial color="#1a1512" transparent opacity={0.75} />
-      </mesh>
-      {/* Sub-ground Stone Foundation Skirt */}
-      <mesh position={[0, -0.45, 0]} receiveShadow>
-        <boxGeometry args={[14.8, 1.1, 11.4]} />
-        <meshStandardMaterial color="#4b5563" roughness={0.95} />
-      </mesh>
-      {/* Raised Monastery Courtyard Terrace */}
-      <mesh position={[0, 0.42, 0]} castShadow receiveShadow>
-        <boxGeometry args={[14.4, 0.85, 11.0]} />
-        <meshStandardMaterial
-          map={concreteTex}
-          normalMap={concreteNormal}
-          normalScale={new THREE.Vector2(0.55, 0.55)}
-          color="#cbd5e1"
-          roughness={0.9}
-        />
-      </mesh>
-      {/* Grand Entrance Stone Stairway */}
+      <mesh
+        position={[0, -0.98, 0]}
+        rotation={[-Math.PI * 0.5, 0, 0]}
+        geometry={arch.plane(16.8, 13.4)}
+        material={arch.groundShadow75}
+        receiveShadow
+      />
+      <mesh position={[0, -0.45, 0]} geometry={arch.box(14.8, 1.1, 11.4)} material={subMat} receiveShadow />
+      <mesh
+        position={[0, 0.42, 0]}
+        geometry={arch.box(14.4, 0.85, 11.0)}
+        material={terraceMat}
+        castShadow
+        receiveShadow
+      />
       {[0, 1, 2].map((st) => (
-        <mesh key={`ms-${st}`} position={[0, 0.14 + st * 0.24, 6.2 - st * 0.42]} receiveShadow>
-          <boxGeometry args={[4.2, 0.26, 0.65]} />
-          <meshStandardMaterial color="#94a3b8" roughness={0.92} />
-        </mesh>
+        <mesh
+          key={`ms-${st}`}
+          position={[0, 0.14 + st * 0.24, 6.2 - st * 0.42]}
+          geometry={arch.box(4.2, 0.26, 0.65)}
+          material={stepMat}
+          receiveShadow
+        />
       ))}
-      {/* Main Whitewashed Gompa Assembly Hall */}
-      <mesh position={[0, 3.05, -0.6]} castShadow receiveShadow>
-        <boxGeometry args={[10.8, 4.4, 7.6]} />
-        <meshStandardMaterial color={s.colorHex} roughness={0.86} />
-      </mesh>
-      {/* Traditional Maroon/Crimson Upper Frieze Band */}
-      <mesh position={[0, 5.05, -0.6]} castShadow>
-        <boxGeometry args={[11.1, 0.72, 7.9]} />
-        <meshStandardMaterial color={s.accentHex} roughness={0.78} />
-      </mesh>
-      {/* Gold Trim Belt Below Roof Eaves */}
-      <mesh position={[0, 5.46, -0.6]}>
-        <boxGeometry args={[11.2, 0.14, 8.0]} />
-        <meshStandardMaterial color="#f59e0b" metalness={0.62} roughness={0.34} />
-      </mesh>
-      {/* Recessed Timber-Framed Windows on Front & Sides */}
+      <mesh position={[0, 3.05, -0.6]} geometry={arch.box(10.8, 4.4, 7.6)} material={wallMat} castShadow receiveShadow />
+      <mesh position={[0, 5.05, -0.6]} geometry={arch.box(11.1, 0.72, 7.9)} material={friezeMat} castShadow />
+      <mesh position={[0, 5.46, -0.6]} geometry={arch.box(11.2, 0.14, 8.0)} material={goldMat} />
+
       {[-3.4, 3.4].map((wx, i) => (
         <group key={`mw-${i}`} position={[wx, 3.15, 3.22]}>
-          <mesh>
-            <boxGeometry args={[1.6, 1.75, 0.1]} />
-            <meshStandardMaterial color="#7f1d1d" roughness={0.8} />
-          </mesh>
-          <mesh position={[0, -0.05, 0.04]}>
-            <boxGeometry args={[1.1, 1.25, 0.06]} />
-            <meshStandardMaterial color="#0f172a" roughness={0.25} metalness={0.5} />
-          </mesh>
-          <mesh position={[0, 0.96, 0.06]}>
-            <boxGeometry args={[1.85, 0.2, 0.16]} />
-            <meshStandardMaterial color="#eab308" roughness={0.55} />
-          </mesh>
+          <mesh geometry={arch.box(1.6, 1.75, 0.1)} material={winFrameMat} />
+          <mesh position={[0, -0.05, 0.04]} geometry={arch.box(1.1, 1.25, 0.06)} material={arch.windowGlass} />
+          <mesh position={[0, 0.96, 0.06]} geometry={arch.box(1.85, 0.2, 0.16)} material={winLintelMat} />
         </group>
       ))}
-      {/* Red-Pillared Entrance Portico */}
-      <mesh position={[0, 1.9, 3.8]} castShadow>
-        <boxGeometry args={[4.4, 0.35, 1.9]} />
-        <meshStandardMaterial color="#7f1d1d" roughness={0.8} />
-      </mesh>
+
+      <mesh position={[0, 1.9, 3.8]} geometry={arch.box(4.4, 0.35, 1.9)} material={winFrameMat} castShadow />
       {[-1.7, 1.7].map((px, i) => (
-        <mesh key={`mp-${i}`} position={[px, 2.2, 4.35]} castShadow>
-          <cylinderGeometry args={[0.18, 0.22, 2.8, 10]} />
-          <meshStandardMaterial color="#b91c1c" roughness={0.72} />
-        </mesh>
+        <mesh key={`mp-${i}`} position={[px, 2.2, 4.35]} geometry={arch.cyl(0.18, 0.22, 2.8, 10)} material={pillarMat} castShadow />
       ))}
-      {/* Ornate Carved Double Doors */}
-      <mesh position={[0, 2.15, 3.22]}>
-        <boxGeometry args={[2.1, 2.6, 0.12]} />
-        <meshStandardMaterial color="#7c2d12" roughness={0.75} />
-      </mesh>
-      <mesh position={[0, 3.85, 4.42]} castShadow>
-        <boxGeometry args={[4.8, 0.45, 2.3]} />
-        <meshStandardMaterial color="#991b1b" roughness={0.72} />
-      </mesh>
-      <mesh position={[0, 4.28, 4.42]} castShadow>
-        <coneGeometry args={[3.4, 1.1, 4]} />
-        <meshStandardMaterial color="#d97706" metalness={0.55} roughness={0.35} />
-      </mesh>
-      {/* Upper Clerestory & Tiered Golden-Copper Pagoda Roof */}
-      <mesh position={[0, 6.2, -0.6]} castShadow>
-        <boxGeometry args={[7.2, 1.4, 5.2]} />
-        <meshStandardMaterial color={s.accentHex} roughness={0.76} />
-      </mesh>
-      <mesh position={[0, 5.8, -0.6]} rotation={[0, Math.PI * 0.25, 0]} castShadow>
-        <coneGeometry args={[8.4, 1.75, 4]} />
-        <meshStandardMaterial color="#b45309" metalness={0.45} roughness={0.42} />
-      </mesh>
-      <mesh position={[0, 7.45, -0.6]} rotation={[0, Math.PI * 0.25, 0]} castShadow>
-        <coneGeometry args={[5.4, 1.85, 4]} />
-        <meshStandardMaterial color="#d97706" metalness={0.62} roughness={0.32} />
-      </mesh>
-      {/* Golden Sertog Spire & Dharma Wheel Medallion */}
-      <mesh position={[0, 8.85, -0.6]} castShadow>
-        <cylinderGeometry args={[0.14, 0.36, 1.35, 10]} />
-        <meshStandardMaterial color="#facc15" metalness={0.84} roughness={0.22} />
-      </mesh>
-      <mesh position={[0, 9.75, -0.6]}>
-        <sphereGeometry args={[0.24, 10, 10]} />
-        <meshStandardMaterial color="#fde047" metalness={0.86} roughness={0.2} />
-      </mesh>
-      <mesh position={[0, 4.82, 4.55]} rotation={[Math.PI * 0.5, 0, 0]}>
-        <torusGeometry args={[0.38, 0.07, 8, 16]} />
-        <meshStandardMaterial color="#facc15" metalness={0.82} roughness={0.24} />
-      </mesh>
+      <mesh position={[0, 2.15, 3.22]} geometry={arch.box(2.1, 2.6, 0.12)} material={doorMat} />
+      <mesh position={[0, 3.85, 4.42]} geometry={arch.box(4.8, 0.45, 2.3)} material={pillarMat} castShadow />
+      <mesh position={[0, 4.28, 4.42]} geometry={arch.cone(3.4, 1.1, 4)} material={roofUpperMat} castShadow />
+
+      <mesh position={[0, 6.2, -0.6]} geometry={arch.box(7.2, 1.4, 5.2)} material={friezeMat} castShadow />
+      <mesh
+        position={[0, 5.8, -0.6]}
+        rotation={[0, Math.PI * 0.25, 0]}
+        geometry={arch.cone(8.4, 1.75, 4)}
+        material={roofLowerMat}
+        castShadow
+      />
+      <mesh
+        position={[0, 7.45, -0.6]}
+        rotation={[0, Math.PI * 0.25, 0]}
+        geometry={arch.cone(5.4, 1.85, 4)}
+        material={roofUpperMat}
+        castShadow
+      />
+      <mesh position={[0, 8.85, -0.6]} geometry={arch.cyl(0.14, 0.36, 1.35, 10)} material={spireMat} castShadow />
+      <mesh position={[0, 9.75, -0.6]} geometry={arch.sphere(0.24, 10, 10)} material={finialMat} />
+      <mesh position={[0, 4.82, 4.55]} rotation={[Math.PI * 0.5, 0, 0]} geometry={arch.torus(0.38, 0.07, 8, 16)} material={spireMat} />
     </group>
   );
-}
+});
 
-function BuddhistChorten({ s }: { s: StructurePlacement }) {
+const BuddhistChorten = memo(function BuddhistChorten({
+  s,
+  arch,
+}: {
+  s: StructurePlacement;
+  arch: ArchMaterials;
+}) {
+  const plinthMat = arch.stdMat('bc-plinth', { color: '#64748b', roughness: 0.94 });
+  const bodyMat = arch.stdMat(`bc-body:${s.colorHex}`, { color: s.colorHex, roughness: 0.86 });
+  const bandMat = arch.stdMat('bc-band', { color: '#991b1b', roughness: 0.78 });
+  const harmikaMat = arch.stdMat(`bc-harm:${s.accentHex}`, { color: s.accentHex, metalness: 0.62, roughness: 0.32 });
+  const spireMat = arch.stdMat('bc-spire', { color: '#f59e0b', metalness: 0.75, roughness: 0.26 });
+  const finialMat = arch.stdMat('bc-fin', { color: '#fde047', metalness: 0.85, roughness: 0.2 });
+  const domeGeo = arch.geoPool('bc-dome-hemi', () => new THREE.SphereGeometry(1.06, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.5));
+
   return (
     <group position={s.position} rotation={[0, s.rotationY, 0]} scale={s.scale}>
-      {/* Sub-ground Stone Plinth */}
-      <mesh position={[0, -0.25, 0]} receiveShadow>
-        <boxGeometry args={[4.6, 0.65, 4.6]} />
-        <meshStandardMaterial color="#64748b" roughness={0.94} />
-      </mesh>
-      {/* Stepped Whitewashed Tiers */}
-      <mesh position={[0, 0.38, 0]} castShadow receiveShadow>
-        <boxGeometry args={[4.2, 0.76, 4.2]} />
-        <meshStandardMaterial color={s.colorHex} roughness={0.86} />
-      </mesh>
-      <mesh position={[0, 1.02, 0]} castShadow receiveShadow>
-        <boxGeometry args={[3.35, 0.56, 3.35]} />
-        <meshStandardMaterial color={s.colorHex} roughness={0.86} />
-      </mesh>
-      <mesh position={[0, 1.48, 0]} castShadow>
-        <boxGeometry args={[2.75, 0.38, 2.75]} />
-        <meshStandardMaterial color="#991b1b" roughness={0.78} />
-      </mesh>
-      {/* Rounded Vase Dome (Bumpa) */}
-      <mesh position={[0, 2.28, 0]} castShadow receiveShadow>
-        <cylinderGeometry args={[1.05, 1.28, 1.28, 16]} />
-        <meshStandardMaterial color={s.colorHex} roughness={0.82} />
-      </mesh>
-      <mesh position={[0, 2.95, 0]} castShadow>
-        <sphereGeometry args={[1.06, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.5]} />
-        <meshStandardMaterial color={s.colorHex} roughness={0.82} />
-      </mesh>
-      {/* Golden Harmika Crown Box */}
-      <mesh position={[0, 3.56, 0]} castShadow>
-        <boxGeometry args={[1.08, 0.56, 1.08]} />
-        <meshStandardMaterial color={s.accentHex} metalness={0.62} roughness={0.32} />
-      </mesh>
-      {/* 13-Step Conical Golden Spire & Sun-Moon Finial */}
-      <mesh position={[0, 4.68, 0]} castShadow>
-        <coneGeometry args={[0.48, 1.72, 14]} />
-        <meshStandardMaterial color="#f59e0b" metalness={0.75} roughness={0.26} />
-      </mesh>
-      <mesh position={[0, 5.75, 0]}>
-        <sphereGeometry args={[0.16, 10, 10]} />
-        <meshStandardMaterial color="#fde047" metalness={0.85} roughness={0.2} />
-      </mesh>
+      <mesh position={[0, -0.25, 0]} geometry={arch.box(4.6, 0.65, 4.6)} material={plinthMat} receiveShadow />
+      <mesh position={[0, 0.38, 0]} geometry={arch.box(4.2, 0.76, 4.2)} material={bodyMat} castShadow receiveShadow />
+      <mesh position={[0, 1.02, 0]} geometry={arch.box(3.35, 0.56, 3.35)} material={bodyMat} castShadow receiveShadow />
+      <mesh position={[0, 1.48, 0]} geometry={arch.box(2.75, 0.38, 2.75)} material={bandMat} />
+      <mesh position={[0, 2.28, 0]} geometry={arch.cyl(1.05, 1.28, 1.28, 16)} material={bodyMat} castShadow receiveShadow />
+      <mesh position={[0, 2.95, 0]} geometry={domeGeo} material={bodyMat} castShadow />
+      <mesh position={[0, 3.56, 0]} geometry={arch.box(1.08, 0.56, 1.08)} material={harmikaMat} castShadow />
+      <mesh position={[0, 4.68, 0]} geometry={arch.cone(0.48, 1.72, 14)} material={spireMat} castShadow />
+      <mesh position={[0, 5.75, 0]} geometry={arch.sphere(0.16, 10, 10)} material={finialMat} />
     </group>
   );
-}
+});
 
-function PrayerWheelShrine({ s }: { s: StructurePlacement }) {
+const PrayerWheelShrine = memo(function PrayerWheelShrine({
+  s,
+  arch,
+}: {
+  s: StructurePlacement;
+  arch: ArchMaterials;
+}) {
+  const subMat = arch.stdMat('pw-sub', { color: '#57534e', roughness: 0.94 });
+  const baseMat = arch.stdMat('pw-base', { color: '#e7e5e4', roughness: 0.88 });
+  const postMat = arch.stdMat(`pw-post:${s.colorHex}`, { color: s.colorHex, roughness: 0.78 });
+  const wheelMat = arch.stdMat('pw-wheel', { color: '#f59e0b', metalness: 0.72, roughness: 0.28 });
+  const capMat = arch.stdMat('pw-cap', { color: '#991b1b', roughness: 0.6 });
+  const axleMat = arch.stdMat('pw-axle', { color: '#451a03', roughness: 0.7 });
+  const eaveMat = arch.stdMat('pw-eave', { color: '#7f1d1d', roughness: 0.74 });
+  const roofMat = arch.stdMat('pw-roof', { color: '#b45309', metalness: 0.35, roughness: 0.5 });
+
   return (
     <group position={s.position} rotation={[0, s.rotationY, 0]} scale={s.scale}>
-      {/* Sub-ground Masonry Base */}
-      <mesh position={[0, -0.2, 0]} receiveShadow>
-        <boxGeometry args={[4.6, 0.52, 2.2]} />
-        <meshStandardMaterial color="#57534e" roughness={0.94} />
-      </mesh>
-      <mesh position={[0, 0.35, 0]} castShadow receiveShadow>
-        <boxGeometry args={[4.4, 0.7, 1.9]} />
-        <meshStandardMaterial color="#e7e5e4" roughness={0.88} />
-      </mesh>
-      {/* Timber Canopy Posts */}
+      <mesh position={[0, -0.2, 0]} geometry={arch.box(4.6, 0.52, 2.2)} material={subMat} receiveShadow />
+      <mesh position={[0, 0.35, 0]} geometry={arch.box(4.4, 0.7, 1.9)} material={baseMat} castShadow receiveShadow />
       {[-1.85, 1.85].map((px, i) => (
-        <mesh key={`pw-p-${i}`} position={[px, 1.48, 0]} castShadow>
-          <cylinderGeometry args={[0.11, 0.13, 2.15, 8]} />
-          <meshStandardMaterial color={s.colorHex} roughness={0.78} />
-        </mesh>
+        <mesh key={`pw-p-${i}`} position={[px, 1.48, 0]} geometry={arch.cyl(0.11, 0.13, 2.15, 8)} material={postMat} castShadow />
       ))}
-      {/* Three Golden Cylindrical Mani Prayer Wheels */}
       {[-1.1, 0, 1.1].map((wx, i) => (
         <group key={`wheel-${i}`} position={[wx, 1.25, 0]}>
-          <mesh castShadow>
-            <cylinderGeometry args={[0.32, 0.32, 0.88, 14]} />
-            <meshStandardMaterial color="#f59e0b" metalness={0.72} roughness={0.28} />
-          </mesh>
-          <mesh position={[0, 0.45, 0]}>
-            <cylinderGeometry args={[0.35, 0.35, 0.08, 14]} />
-            <meshStandardMaterial color="#991b1b" roughness={0.6} />
-          </mesh>
-          <mesh position={[0, -0.45, 0]}>
-            <cylinderGeometry args={[0.35, 0.35, 0.08, 14]} />
-            <meshStandardMaterial color="#991b1b" roughness={0.6} />
-          </mesh>
-          <mesh>
-            <cylinderGeometry args={[0.04, 0.04, 1.38, 6]} />
-            <meshStandardMaterial color="#451a03" roughness={0.7} />
-          </mesh>
+          <mesh geometry={arch.cyl(0.32, 0.32, 0.88, 14)} material={wheelMat} castShadow />
+          <mesh position={[0, 0.45, 0]} geometry={arch.cyl(0.35, 0.35, 0.08, 14)} material={capMat} />
+          <mesh position={[0, -0.45, 0]} geometry={arch.cyl(0.35, 0.35, 0.08, 14)} material={capMat} />
+          <mesh geometry={arch.cyl(0.04, 0.04, 1.38, 6)} material={axleMat} />
         </group>
       ))}
-      {/* Overhanging Himalayan Timber Gable Roof */}
-      <mesh position={[0, 2.58, 0]} castShadow>
-        <boxGeometry args={[4.9, 0.2, 2.5]} />
-        <meshStandardMaterial color="#7f1d1d" roughness={0.74} />
-      </mesh>
-      <mesh position={[0, 2.95, 0]} rotation={[0, Math.PI * 0.25, 0]} castShadow>
-        <coneGeometry args={[2.55, 0.85, 4]} />
-        <meshStandardMaterial color="#b45309" metalness={0.35} roughness={0.5} />
-      </mesh>
+      <mesh position={[0, 2.58, 0]} geometry={arch.box(4.9, 0.2, 2.5)} material={eaveMat} castShadow />
+      <mesh
+        position={[0, 2.95, 0]}
+        rotation={[0, Math.PI * 0.25, 0]}
+        geometry={arch.cone(2.55, 0.85, 4)}
+        material={roofMat}
+        castShadow
+      />
     </group>
   );
-}
+});
 
-function HimalayanHouse({
+const HimalayanHouse = memo(function HimalayanHouse({
   s,
   roofTex,
   concreteTex,
@@ -1340,97 +1752,83 @@ function HimalayanHouse({
 }) {
   const twoStorey = s.variant === 1;
   const upperTopY = twoStorey ? 4.6 : 3.8;
+  const subMat = arch.stdMat('hh-sub', { color: '#4b5563', roughness: 0.95 });
+  const groundMat = arch.stdMat('hh-ground', {
+    map: concreteTex,
+    normalMap: concreteNormal,
+    normalScale: new THREE.Vector2(0.6, 0.6),
+    color: '#78716c',
+    roughness: 0.93,
+  });
+  const upperMat = arch.stdMat(`hh-upper:${s.colorHex}`, { color: s.colorHex, roughness: 0.86 });
+  const winBoxMat = arch.stdMat('hh-wbox', { color: '#7f1d1d', roughness: 0.82 });
+  const lintelMat = arch.stdMat('hh-lint', { color: '#d97706', roughness: 0.62 });
+  const roofMat = arch.stdMat(`hh-roof:${s.accentHex}`, {
+    map: roofTex,
+    color: s.accentHex,
+    roughness: 0.58,
+    metalness: 0.32,
+  });
+
+  const balRailGeo = getVerandaRailGeo(arch, 7.55);
+  const roofBaseY = twoStorey ? 5.05 : 4.25;
+  const ridgeY = twoStorey ? 5.72 : 4.92;
+  const roofSheetsGeo = getGableRoofSheetsGeo(arch, 8.2, 3.6, 3.6, 0.38, 0.38, roofBaseY, 1.55, roofBaseY, -1.55, 0.12);
+  const roofTrimGeo = getGableRoofTrimGeo(arch, 8.2, 3.6, 3.6, 0.38, 0.38, roofBaseY, 1.55, roofBaseY, -1.55, ridgeY, 0);
+
   return (
     <group position={s.position} rotation={[0, s.rotationY, 0]} scale={s.scale}>
-      {/* Deep Sub-ground Stone Foundation Anchor */}
-      <mesh position={[0, -0.55, 0]} receiveShadow>
-        <boxGeometry args={[7.9, 1.38, 6.3]} />
-        <meshStandardMaterial color="#4b5563" roughness={0.95} />
-      </mesh>
-      {/* Stone Masonry Ground Storey */}
-      <mesh position={[0, 1.05, 0]} castShadow receiveShadow>
-        <boxGeometry args={[7.2, 2.1, 5.4]} />
-        <meshStandardMaterial
-          map={concreteTex}
-          normalMap={concreteNormal}
-          normalScale={new THREE.Vector2(0.6, 0.6)}
-          color="#78716c"
-          roughness={0.93}
-        />
-      </mesh>
-      {/* Ground Storey Door & Window */}
+      <mesh position={[0, -0.55, 0]} geometry={arch.box(7.9, 1.38, 6.3)} material={subMat} receiveShadow />
+      <mesh position={[0, 1.05, 0]} geometry={arch.box(7.2, 2.1, 5.4)} material={groundMat} castShadow receiveShadow />
+      {/* Ground Corner Stone Quoins */}
+      {[
+        [-3.56, 2.66],
+        [3.56, 2.66],
+      ].map(([qx, qz], i) => (
+        <mesh key={`hq-${i}`} position={[qx, 1.05, qz]} geometry={arch.box(0.24, 2.08, 0.24)} material={subMat} />
+      ))}
       <DoorUnit pos={[-1.4, 0.96, 2.72]} w={1.0} h={1.82} arch={arch} />
       <WindowUnit pos={[1.55, 1.15, 2.72]} w={1.05} h={0.92} arch={arch} />
-      {/* Whitewashed & Timber-Framed Upper Storey + Gable Infill */}
-      <mesh position={[0, twoStorey ? 3.35 : 2.95, 0]} castShadow receiveShadow>
-        <boxGeometry args={[7.45, twoStorey ? 2.5 : 1.7, 5.65]} />
-        <meshStandardMaterial color={s.colorHex} roughness={0.86} />
-      </mesh>
+
+      <mesh
+        position={[0, twoStorey ? 3.35 : 2.95, 0]}
+        geometry={arch.box(7.45, twoStorey ? 2.5 : 1.7, 5.65)}
+        material={upperMat}
+        castShadow
+        receiveShadow
+      />
       <mesh
         position={[0, upperTopY - 0.02, 0]}
         rotation={[0, Math.PI * 0.5, 0]}
         scale={[5.62, 1.15, 7.4]}
         geometry={arch.gableGeo}
+        material={upperMat}
         castShadow
-      >
-        <meshStandardMaterial color={s.colorHex} roughness={0.86} />
-      </mesh>
-      {/* Traditional Maroon Timber Window Lintels & Frames */}
+      />
       {[-2.1, 2.1].map((wx, i) => (
         <group key={`hw-${i}`} position={[wx, twoStorey ? 3.35 : 2.95, 2.86]}>
-          <mesh>
-            <boxGeometry args={[1.28, 1.05, 0.08]} />
-            <meshStandardMaterial color="#7f1d1d" roughness={0.82} />
-          </mesh>
-          <mesh position={[0, 0, 0.04]} material={arch.windowGlass}>
-            <boxGeometry args={[0.88, 0.72, 0.04]} />
-          </mesh>
-          <mesh position={[0, 0, 0.065]} material={arch.timberMid}>
-            <boxGeometry args={[0.045, 0.72, 0.02]} />
-          </mesh>
-          <mesh position={[0, 0.62, 0.04]}>
-            <boxGeometry args={[1.44, 0.16, 0.12]} />
-            <meshStandardMaterial color="#d97706" roughness={0.62} />
-          </mesh>
+          <mesh geometry={arch.box(1.28, 1.05, 0.08)} material={winBoxMat} />
+          <mesh
+            position={[0, 0, 0.04]}
+            geometry={arch.box(0.88, 0.72, 0.04)}
+            material={s.variant % 2 === 0 ? arch.windowWarm : arch.windowGlass}
+          />
+          <mesh position={[0, 0, 0.065]} geometry={arch.box(0.045, 0.72, 0.02)} material={arch.timberMid} />
+          <mesh position={[0, 0.62, 0.04]} geometry={arch.box(1.44, 0.16, 0.12)} material={lintelMat} />
         </group>
       ))}
-      {/* Open Timber Front Balcony Deck & Railings */}
-      <mesh position={[0, 2.18, 3.05]} material={arch.timberDark} castShadow>
-        <boxGeometry args={[7.6, 0.14, 0.68]} />
-      </mesh>
-      <mesh position={[0, 2.86, 3.34]} material={arch.timberMid} castShadow>
-        <boxGeometry args={[7.55, 0.08, 0.08]} />
-      </mesh>
-      {[-3.6, -1.8, 0, 1.8, 3.6].map((bx, i) => (
-        <mesh key={`hbp-${i}`} position={[bx, 2.52, 3.34]} material={arch.timberDark}>
-          <boxGeometry args={[0.09, 0.68, 0.09]} />
-        </mesh>
-      ))}
-      {/* Sloped Mountain Corrugated Gable Roof + Ridge Cap */}
-      <mesh
-        position={[0, twoStorey ? 5.05 : 4.25, 1.55]}
-        rotation={[0.38, 0, 0]}
-        castShadow
-      >
-        <boxGeometry args={[8.2, 0.12, 3.6]} />
-        <meshStandardMaterial map={roofTex} color={s.accentHex} roughness={0.58} metalness={0.32} />
-      </mesh>
-      <mesh
-        position={[0, twoStorey ? 5.05 : 4.25, -1.55]}
-        rotation={[-0.38, 0, 0]}
-        castShadow
-      >
-        <boxGeometry args={[8.2, 0.12, 3.6]} />
-        <meshStandardMaterial map={roofTex} color={s.accentHex} roughness={0.58} metalness={0.32} />
-      </mesh>
-      <mesh position={[0, twoStorey ? 5.72 : 4.92, 0]} material={arch.timberDark} castShadow>
-        <boxGeometry args={[8.3, 0.14, 0.24]} />
-      </mesh>
+      {/* Open Timber Balcony Deck + Merged Rail & Balusters */}
+      <mesh position={[0, 2.18, 3.05]} geometry={arch.box(7.6, 0.14, 0.68)} material={arch.timberDark} castShadow />
+      <mesh position={[0, 2.52, 3.34]} geometry={balRailGeo} material={arch.timberMid} />
+
+      {/* Merged Mountain Pitched Roof + Bargeboards/Eaves/Ridge */}
+      <mesh geometry={roofSheetsGeo} material={roofMat} castShadow receiveShadow />
+      <mesh geometry={roofTrimGeo} material={arch.timberDark} />
     </group>
   );
-}
+});
 
-function MountainCabin({
+const MountainCabin = memo(function MountainCabin({
   s,
   woodTex,
   slateTex,
@@ -1446,81 +1844,62 @@ function MountainCabin({
   arch: ArchMaterials;
 }) {
   const hasPorchDeck = s.variant !== 2;
+  const plinthMat = arch.stdMat('mc-plinth', {
+    map: stoneMap,
+    normalMap: stoneNormal,
+    normalScale: new THREE.Vector2(0.55, 0.55),
+    color: '#948e85',
+    roughness: 0.94,
+  });
+  const deckMat = arch.stdMat('mc-deck', { map: woodTex, color: '#704a2d', roughness: 0.9 });
+  const stepMat = arch.stdMat('mc-step', { color: '#6b655e', roughness: 0.93 });
+  const bodyMat = arch.stdMat(`mc-body:${s.colorHex}`, { map: woodTex, color: s.colorHex, roughness: 0.86 });
+  const chimMat = arch.stdMat('mc-chim', {
+    map: stoneMap,
+    normalMap: stoneNormal,
+    normalScale: new THREE.Vector2(0.5, 0.5),
+    color: '#7d776f',
+    roughness: 0.95,
+  });
+  const chimCapMat = arch.stdMat('mc-ccap', { color: '#475569', roughness: 0.88 });
+  const roofMat = arch.stdMat(`mc-roof:${s.accentHex}`, { map: slateTex, color: s.accentHex, roughness: 0.82 });
+
+  const postGeo = getTimberPostGeo(arch, 2.16);
+  const railGeo = getVerandaRailGeo(arch, 2.55);
+  const roofSheetsGeo = getGableRoofSheetsGeo(arch, 6.9, 3.6, 2.85, 0.44, 0.44, 3.36, 1.15, 3.5, -1.52, 0.14);
+  const roofTrimGeo = getGableRoofTrimGeo(arch, 6.9, 3.6, 2.85, 0.44, 0.44, 3.36, 1.15, 3.5, -1.52, 4.02, -0.35);
+
   return (
     <group position={s.position} rotation={[0, s.rotationY, 0]} scale={s.scale}>
-      {/* Deep Stone Masonry Slope-Compensating Plinth */}
-      <mesh position={[0, -0.4, 0.15]} castShadow receiveShadow>
-        <boxGeometry args={[6.9, 1.52, 5.9]} />
-        <meshStandardMaterial
-          map={stoneMap}
-          normalMap={stoneNormal}
-          normalScale={new THREE.Vector2(0.55, 0.55)}
-          color="#948e85"
-          roughness={0.94}
-        />
-      </mesh>
-      {/* Timber Deck Floor & Entry Steps */}
-      <mesh position={[0, 0.42, 0.2]} castShadow receiveShadow>
-        <boxGeometry args={[6.6, 0.16, 5.6]} />
-        <meshStandardMaterial map={woodTex} color="#704a2d" roughness={0.9} />
-      </mesh>
-      <mesh position={[0, 0.18, 3.22]} receiveShadow>
-        <boxGeometry args={[2.0, 0.44, 0.7]} />
-        <meshStandardMaterial color="#6b655e" roughness={0.93} />
-      </mesh>
-      {/* Main Timber Plank Cabin Body + Gable End Infill */}
-      <mesh position={[0, 1.72, -0.35]} castShadow receiveShadow>
-        <boxGeometry args={[5.8, 2.5, 4.2]} />
-        <meshStandardMaterial map={woodTex} color={s.colorHex} roughness={0.86} />
-      </mesh>
+      <mesh position={[0, -0.4, 0.15]} geometry={arch.box(6.9, 1.52, 5.9)} material={plinthMat} castShadow receiveShadow />
+      <mesh position={[0, 0.42, 0.2]} geometry={arch.box(6.6, 0.16, 5.6)} material={deckMat} castShadow receiveShadow />
+      <mesh position={[0, 0.18, 3.22]} geometry={arch.box(2.0, 0.44, 0.7)} material={stepMat} receiveShadow />
+
+      <mesh position={[0, 1.72, -0.35]} geometry={arch.box(5.8, 2.5, 4.2)} material={bodyMat} castShadow receiveShadow />
       <mesh
         position={[0, 2.95, -0.35]}
         rotation={[0, Math.PI * 0.5, 0]}
         scale={[4.18, 1.04, 5.76]}
         geometry={arch.gableGeo}
+        material={bodyMat}
         castShadow
-      >
-        <meshStandardMaterial map={woodTex} color={s.colorHex} roughness={0.86} />
-      </mesh>
-      {/* Stone Fireplace Chimney Stack + Terracotta Chimney Pot */}
-      <mesh position={[-2.55, 2.35, -1.25]} castShadow receiveShadow>
-        <boxGeometry args={[0.92, 4.9, 0.96]} />
-        <meshStandardMaterial
-          map={stoneMap}
-          normalMap={stoneNormal}
-          normalScale={new THREE.Vector2(0.5, 0.5)}
-          color="#7d776f"
-          roughness={0.95}
-        />
-      </mesh>
-      <mesh position={[-2.55, 4.92, -1.25]} castShadow>
-        <boxGeometry args={[1.08, 0.16, 1.12]} />
-        <meshStandardMaterial color="#475569" roughness={0.88} />
-      </mesh>
-      <mesh position={[-2.55, 5.18, -1.25]} castShadow>
-        <cylinderGeometry args={[0.16, 0.2, 0.42, 8]} />
-        <meshStandardMaterial color="#9a3412" roughness={0.82} />
-      </mesh>
-      {/* Timber Porch Posts & Rail */}
+      />
+
+      <mesh position={[-2.55, 2.35, -1.25]} geometry={arch.box(0.92, 4.9, 0.96)} material={chimMat} castShadow receiveShadow />
+      <mesh position={[-2.55, 4.92, -1.25]} geometry={arch.box(1.08, 0.16, 1.12)} material={chimCapMat} />
+      <mesh position={[-2.55, 5.18, -1.25]} geometry={arch.cyl(0.16, 0.2, 0.42, 8)} material={arch.terracotta} />
+
       {hasPorchDeck &&
         [-2.75, 0, 2.75].map((px, i) => (
-          <mesh key={`mcp-${i}`} position={[px, 1.54, 2.68]} material={arch.timberDark} castShadow>
-            <boxGeometry args={[0.15, 2.16, 0.15]} />
-          </mesh>
+          <mesh key={`mcp-${i}`} position={[px, 1.54, 2.68]} geometry={postGeo} material={arch.timberDark} castShadow />
         ))}
       {hasPorchDeck &&
         [-1.38, 1.38].map((rx, i) => (
-          <group key={`mcr-${i}`}>
-            <mesh position={[rx, 1.06, 2.68]} material={arch.timberMid} castShadow>
-              <boxGeometry args={[2.55, 0.1, 0.09]} />
-            </mesh>
-            <mesh position={[rx, 0.76, 2.68]} material={arch.timberDark}>
-              <boxGeometry args={[2.55, 0.07, 0.07]} />
-            </mesh>
-          </group>
+          <mesh key={`mcr-${i}`} position={[rx, 0.76, 2.68]} geometry={railGeo} material={arch.timberMid} />
         ))}
-      {/* Paneled Cabin Door & Framed Warm-Lit Windows */}
+
       <DoorUnit pos={[0, 1.38, 1.77]} w={0.98} h={1.85} arch={arch} />
+      <mesh position={[0, 2.48, 1.88]} geometry={arch.sphere(0.085, 8, 8)} material={arch.lanternGlow} />
       {[-1.75, 1.75].map((wx, i) => (
         <WindowUnit
           key={`mcw-${i}`}
@@ -1529,6 +1908,7 @@ function MountainCabin({
           h={0.94}
           hasShutters
           shutterMat={arch.shutterGreen}
+          hasHood={false}
           arch={arch}
           emissiveWarm={s.variant === 0}
         />
@@ -1541,23 +1921,14 @@ function MountainCabin({
         arch={arch}
         emissiveWarm={s.variant === 0}
       />
-      {/* Steep True A-Frame Slate Shingle Gable Roof with Cat-Slide Porch Overhang */}
-      <mesh position={[0, 3.36, 1.15]} rotation={[0.44, 0, 0]} castShadow receiveShadow>
-        <boxGeometry args={[6.9, 0.14, 3.6]} />
-        <meshStandardMaterial map={slateTex} color={s.accentHex} roughness={0.82} />
-      </mesh>
-      <mesh position={[0, 3.5, -1.52]} rotation={[-0.44, 0, 0]} castShadow receiveShadow>
-        <boxGeometry args={[6.9, 0.14, 2.85]} />
-        <meshStandardMaterial map={slateTex} color={s.accentHex} roughness={0.82} />
-      </mesh>
-      <mesh position={[0, 4.02, -0.35]} material={arch.timberDark} castShadow>
-        <boxGeometry args={[7.0, 0.16, 0.24]} />
-      </mesh>
+
+      <mesh geometry={roofSheetsGeo} material={roofMat} castShadow receiveShadow />
+      <mesh geometry={roofTrimGeo} material={arch.timberDark} />
     </group>
   );
-}
+});
 
-function ModernRuralHouse({
+const ModernRuralHouse = memo(function ModernRuralHouse({
   s,
   brickPlasterTex,
   concreteTex,
@@ -1571,59 +1942,56 @@ function ModernRuralHouse({
   arch: ArchMaterials;
 }) {
   const hasMumty = s.variant % 2 === 0;
+  const subMat = arch.stdMat('mr-sub', { color: '#64605a', roughness: 0.95 });
+  const plinthMat = arch.stdMat('mr-plinth', {
+    map: concreteTex,
+    normalMap: concreteNormal,
+    normalScale: new THREE.Vector2(0.45, 0.45),
+    color: '#9b958c',
+    roughness: 0.9,
+  });
+  const step1Mat = arch.stdMat('mr-s1', { color: '#969089', roughness: 0.92 });
+  const step2Mat = arch.stdMat('mr-s2', { color: '#a8a29e', roughness: 0.9 });
+  const bodyMat = arch.stdMat(`mr-body:${s.colorHex}`, { map: brickPlasterTex, color: s.colorHex, roughness: 0.86 });
+  const solidMat = arch.stdMat(`mr-sol:${s.colorHex}`, { color: s.colorHex, roughness: 0.86 });
+  const accMat = arch.stdMat(`mr-acc:${s.accentHex}`, { color: s.accentHex, roughness: 0.84 });
+  const slabMat = arch.stdMat('mr-slab', { color: '#cbd5e1', roughness: 0.86 });
+  const tankMat = arch.stdMat('mr-tank', { color: '#18181b', roughness: 0.55 });
+  const pipeMat = arch.stdMat('mr-pipe', { color: '#cbd5e1', roughness: 0.65 });
+
+  const copingGeo = getParapetCopingGeo(arch, 7.56, 5.86);
+  const railGeo = getVerandaRailGeo(arch, 1.76);
+
   return (
     <group position={s.position} rotation={[0, s.rotationY, 0]} scale={s.scale}>
-      {/* Deep Foundation Skirt */}
-      <mesh position={[0, -0.5, 0]} receiveShadow>
-        <boxGeometry args={[7.8, 1.4, 6.4]} />
-        <meshStandardMaterial color="#64605a" roughness={0.95} />
-      </mesh>
-      {/* Plinth Terrace & Tiered Porch Steps */}
-      <mesh position={[0, 0.34, 0]} castShadow receiveShadow>
-        <boxGeometry args={[7.6, 0.68, 6.2]} />
-        <meshStandardMaterial
-          map={concreteTex}
-          normalMap={concreteNormal}
-          normalScale={new THREE.Vector2(0.45, 0.45)}
-          color="#9b958c"
-          roughness={0.9}
-        />
-      </mesh>
-      <mesh position={[0, 0.14, 3.42]} receiveShadow>
-        <boxGeometry args={[2.4, 0.28, 0.72]} />
-        <meshStandardMaterial color="#969089" roughness={0.92} />
-      </mesh>
-      <mesh position={[0, 0.36, 3.18]} receiveShadow>
-        <boxGeometry args={[2.2, 0.22, 0.5]} />
-        <meshStandardMaterial color="#a8a29e" roughness={0.9} />
-      </mesh>
-      {/* Main Brick-and-Plaster Rural Home */}
-      <mesh position={[0, 2.08, -0.25]} castShadow receiveShadow>
-        <boxGeometry args={[7.0, 2.86, 5.1]} />
-        <meshStandardMaterial map={brickPlasterTex} color={s.colorHex} roughness={0.86} />
-      </mesh>
-      {/* Veranda Columns, Parapet Rails & Chhajja Sunshade */}
+      <mesh position={[0, -0.5, 0]} geometry={arch.box(7.8, 1.4, 6.4)} material={subMat} receiveShadow />
+      <mesh position={[0, 0.34, 0]} geometry={arch.box(7.6, 0.68, 6.2)} material={plinthMat} castShadow receiveShadow />
+      <mesh position={[0, 0.65, 0]} geometry={arch.box(7.7, 0.08, 6.3)} material={arch.concreteTrim} />
+      <mesh position={[0, 0.14, 3.42]} geometry={arch.box(2.4, 0.28, 0.72)} material={step1Mat} receiveShadow />
+      <mesh position={[0, 0.36, 3.18]} geometry={arch.box(2.2, 0.22, 0.5)} material={step2Mat} receiveShadow />
+
+      <mesh position={[0, 2.08, -0.25]} geometry={arch.box(7.0, 2.86, 5.1)} material={bodyMat} castShadow receiveShadow />
+      {/* Corner Concrete Pilasters */}
+      {[
+        [-3.46, 2.26],
+        [3.46, 2.26],
+      ].map(([px, pz], i) => (
+        <mesh key={`mrq-${i}`} position={[px, 2.08, pz]} geometry={arch.box(0.22, 2.86, 0.22)} material={accMat} />
+      ))}
+
       {[-2.9, -0.95, 0.95, 2.9].map((px, i) => (
-        <mesh key={`mrp-${i}`} position={[px, 1.98, 2.75]} castShadow>
-          <boxGeometry args={[0.24, 2.66, 0.24]} />
-          <meshStandardMaterial color={s.accentHex} roughness={0.84} />
-        </mesh>
+        <group key={`mrp-${i}`} position={[px, 1.98, 2.75]}>
+          <mesh geometry={arch.box(0.24, 2.66, 0.24)} material={accMat} castShadow />
+          <mesh position={[0, -1.25, 0]} geometry={arch.box(0.32, 0.16, 0.32)} material={arch.concreteTrim} />
+        </group>
       ))}
       {[-1.92, 1.92].map((rx, i) => (
-        <mesh key={`mvr-${i}`} position={[rx, 1.18, 2.75]} material={arch.railingSteel}>
-          <boxGeometry args={[1.76, 0.08, 0.08]} />
-        </mesh>
+        <mesh key={`mvr-${i}`} position={[rx, 0.84, 2.75]} geometry={railGeo} material={arch.railingSteel} />
       ))}
-      <mesh position={[0, 3.36, 2.68]} castShadow>
-        <boxGeometry args={[7.35, 0.18, 1.25]} />
-        <meshStandardMaterial color={s.accentHex} roughness={0.82} />
-      </mesh>
-      {/* Paneled Door, Framed Windows with Chhajja Eyebrows & Porch Bulb */}
+      <mesh position={[0, 3.36, 2.68]} geometry={arch.box(7.35, 0.18, 1.25)} material={accMat} castShadow />
+
       <DoorUnit pos={[0, 1.66, 2.32]} w={1.08} h={1.95} arch={arch} />
-      <mesh position={[0, 2.8, 2.45]}>
-        <sphereGeometry args={[0.09, 8, 8]} />
-        <meshStandardMaterial color="#fef3c7" emissive="#f59e0b" emissiveIntensity={1.2} />
-      </mesh>
+      <mesh position={[0, 2.8, 2.45]} geometry={arch.sphere(0.09, 8, 8)} material={arch.lanternGlow} />
       {[-2.05, 2.05].map((wx, i) => (
         <WindowUnit
           key={`mrw-${i}`}
@@ -1631,49 +1999,38 @@ function ModernRuralHouse({
           w={1.12}
           h={1.02}
           hasShutters
-          shutterMat={arch.shutterBlue}
+          shutterMat={s.variant % 2 === 0 ? arch.shutterBlue : arch.shutterGreen}
+          hasHood={false}
           arch={arch}
         />
       ))}
       {[-3.51, 3.51].map((sx, i) => (
-        <group key={`mrsw-${i}`}>
-          <WindowUnit
-            pos={[sx, 2.04, -0.25]}
-            rotY={sx > 0 ? Math.PI * 0.5 : -Math.PI * 0.5}
-            w={1.0}
-            h={0.96}
-            arch={arch}
-          />
-          <mesh position={[sx + (sx > 0 ? 0.18 : -0.18), 2.64, -0.25]} castShadow>
-            <boxGeometry args={[0.42, 0.08, 1.28]} />
-            <meshStandardMaterial color={s.accentHex} roughness={0.82} />
-          </mesh>
-        </group>
+        <WindowUnit
+          key={`mrsw-${i}`}
+          pos={[sx, 2.04, -0.25]}
+          rotY={sx > 0 ? Math.PI * 0.5 : -Math.PI * 0.5}
+          w={1.0}
+          h={0.96}
+          hasHood
+          arch={arch}
+        />
       ))}
-      {/* Flat Concrete Roof + Parapet Rim + Stair Mumty + Overhead Water Tank */}
-      <mesh position={[0, 3.62, -0.15]} castShadow receiveShadow>
-        <boxGeometry args={[7.5, 0.24, 5.8]} />
-        <meshStandardMaterial color="#cbd5e1" roughness={0.86} />
-      </mesh>
-      <mesh position={[0, 3.96, -0.15]} castShadow>
-        <boxGeometry args={[7.56, 0.56, 5.86]} />
-        <meshStandardMaterial color={s.accentHex} roughness={0.85} />
-      </mesh>
+
+      {/* Rainwater Downspout Pipe */}
+      <mesh position={[3.58, 2.1, -2.55]} geometry={arch.cyl(0.055, 0.055, 3.1, 6)} material={pipeMat} />
+
+      <mesh position={[0, 3.62, -0.15]} geometry={arch.box(7.5, 0.24, 5.8)} material={slabMat} castShadow receiveShadow />
+      <mesh position={[0, 3.96, -0.15]} geometry={arch.box(7.56, 0.56, 5.86)} material={accMat} castShadow />
+      <mesh position={[0, 4.26, -0.15]} geometry={copingGeo} material={arch.concreteTrim} />
       {hasMumty && (
-        <mesh position={[-1.7, 4.66, -0.9]} castShadow>
-          <boxGeometry args={[2.3, 1.5, 2.1]} />
-          <meshStandardMaterial color={s.colorHex} roughness={0.86} />
-        </mesh>
+        <mesh position={[-1.7, 4.66, -0.9]} geometry={arch.box(2.3, 1.5, 2.1)} material={solidMat} castShadow />
       )}
-      <mesh position={[1.95, 4.68, -1.0]} castShadow>
-        <cylinderGeometry args={[0.56, 0.56, 1.12, 12]} />
-        <meshStandardMaterial color="#18181b" roughness={0.55} />
-      </mesh>
+      <mesh position={[1.95, 4.68, -1.0]} geometry={arch.cyl(0.56, 0.56, 1.12, 12)} material={tankMat} castShadow />
     </group>
   );
-}
+});
 
-function VillageHall({
+const VillageHall = memo(function VillageHall({
   s,
   brickPlasterTex,
   roofTex,
@@ -1690,50 +2047,53 @@ function VillageHall({
   hallBanner: THREE.CanvasTexture;
   arch: ArchMaterials;
 }) {
+  const hallVariant = s.variant % 2;
+  const subMat = arch.stdMat('vh-sub', {
+    map: stoneMap,
+    normalMap: stoneNormal,
+    normalScale: new THREE.Vector2(0.5, 0.5),
+    color: '#918a80',
+    roughness: 0.94,
+  });
+  const plinthMat = arch.stdMat('vh-plinth', { color: '#b5afa6', roughness: 0.9 });
+  const stepMat = arch.stdMat('vh-step', { color: '#a8a29e', roughness: 0.9 });
+  const wallMat = arch.stdMat(`vh-wall:${s.colorHex}`, { map: brickPlasterTex, color: s.colorHex, roughness: 0.86 });
+  const accMat = arch.stdMat(`vh-acc:${s.accentHex}`, { color: s.accentHex, roughness: 0.82 });
+  const roofMat = arch.stdMat(`vh-roof:${s.accentHex}`, {
+    map: roofTex,
+    color: s.accentHex,
+    roughness: 0.58,
+    metalness: 0.34,
+  });
+  const bannerMat = arch.stdMat(`vh-ban:${hallVariant}`, { map: hallBanner, roughness: 0.4 });
+  const flagMat = arch.stdMat('vh-flag', { color: '#cbd5e1', metalness: 0.7, roughness: 0.35 });
+
+  const roofSheetsGeo = getGableRoofSheetsGeo(arch, 12.8, 4.8, 3.9, 0.29, 0.29, 4.18, 1.75, 4.26, -1.9, 0.14);
+  const roofTrimGeo = getGableRoofTrimGeo(arch, 12.8, 4.8, 3.9, 0.29, 0.29, 4.18, 1.75, 4.26, -1.9, 4.78, -0.35);
+
   return (
     <group position={s.position} rotation={[0, s.rotationY, 0]} scale={s.scale}>
-      {/* Wide Masonry Terrace Foundation */}
-      <mesh position={[0, -0.45, 0]} receiveShadow>
-        <boxGeometry args={[13.4, 1.4, 8.2]} />
-        <meshStandardMaterial
-          map={stoneMap}
-          normalMap={stoneNormal}
-          normalScale={new THREE.Vector2(0.5, 0.5)}
-          color="#918a80"
-          roughness={0.94}
-        />
-      </mesh>
-      <mesh position={[0, 0.38, 0]} castShadow receiveShadow>
-        <boxGeometry args={[12.9, 0.42, 7.8]} />
-        <meshStandardMaterial color="#b5afa6" roughness={0.9} />
-      </mesh>
-      {/* Wide Front Steps */}
-      <mesh position={[0, 0.24, 4.25]} receiveShadow>
-        <boxGeometry args={[4.0, 0.52, 1.1]} />
-        <meshStandardMaterial color="#a8a29e" roughness={0.9} />
-      </mesh>
-      {/* Main Hall Block + Gable End Infill */}
-      <mesh position={[0, 2.15, -0.35]} castShadow receiveShadow>
-        <boxGeometry args={[11.8, 3.25, 6.2]} />
-        <meshStandardMaterial map={brickPlasterTex} color={s.colorHex} roughness={0.86} />
-      </mesh>
+      <mesh position={[0, -0.45, 0]} geometry={arch.box(13.4, 1.4, 8.2)} material={subMat} receiveShadow />
+      <mesh position={[0, 0.38, 0]} geometry={arch.box(12.9, 0.42, 7.8)} material={plinthMat} castShadow receiveShadow />
+      <mesh position={[0, 0.24, 4.25]} geometry={arch.box(4.0, 0.52, 1.1)} material={stepMat} receiveShadow />
+
+      <mesh position={[0, 2.15, -0.35]} geometry={arch.box(11.8, 3.25, 6.2)} material={wallMat} castShadow receiveShadow />
       <mesh
         position={[0, 3.76, -0.35]}
         rotation={[0, Math.PI * 0.5, 0]}
         scale={[6.18, 0.98, 11.74]}
         geometry={arch.gableGeo}
+        material={wallMat}
         castShadow
-      >
-        <meshStandardMaterial map={brickPlasterTex} color={s.colorHex} roughness={0.86} />
-      </mesh>
-      {/* Front Veranda Pillars */}
+      />
+
       {[-5.2, -2.6, 0, 2.6, 5.2].map((px, i) => (
-        <mesh key={`vhp-${i}`} position={[px, 2.05, 3.4]} castShadow>
-          <boxGeometry args={[0.28, 3.0, 0.28]} />
-          <meshStandardMaterial color={s.accentHex} roughness={0.82} />
-        </mesh>
+        <group key={`vhp-${i}`} position={[px, 2.05, 3.4]}>
+          <mesh geometry={arch.box(0.28, 3.0, 0.28)} material={accMat} castShadow />
+          <mesh position={[0, -1.42, 0]} geometry={arch.box(0.38, 0.18, 0.38)} material={arch.concreteTrim} />
+          <mesh position={[0, 1.42, 0]} geometry={arch.box(0.38, 0.16, 0.38)} material={arch.concreteTrim} />
+        </group>
       ))}
-      {/* Paneled Double Doors & Tall Framed Windows */}
       <DoorUnit pos={[0, 1.72, 2.77]} w={1.8} h={2.25} arch={arch} />
       {[-4.0, -2.0, 2.0, 4.0].map((wx, i) => (
         <WindowUnit
@@ -1743,79 +2103,71 @@ function VillageHall({
           h={1.28}
           hasShutters
           shutterMat={arch.shutterBlue}
+          hasHood={false}
           arch={arch}
         />
       ))}
-      {/* True A-Frame Corrugated Pitched Roof + Ridge Cap */}
-      <mesh position={[0, 4.26, -1.9]} rotation={[-0.29, 0, 0]} castShadow receiveShadow>
-        <boxGeometry args={[12.8, 0.14, 3.9]} />
-        <meshStandardMaterial map={roofTex} color={s.accentHex} roughness={0.58} metalness={0.34} />
-      </mesh>
-      <mesh position={[0, 4.18, 1.75]} rotation={[0.29, 0, 0]} castShadow receiveShadow>
-        <boxGeometry args={[12.8, 0.14, 4.8]} />
-        <meshStandardMaterial map={roofTex} color={s.accentHex} roughness={0.58} metalness={0.34} />
-      </mesh>
-      <mesh position={[0, 4.78, -0.35]} material={arch.timberDark} castShadow>
-        <boxGeometry args={[12.9, 0.15, 0.26]} />
-      </mesh>
-      {/* Community Hall Name Signboard */}
-      <mesh position={[0, 3.35, 3.55]}>
-        <boxGeometry args={[6.4, 0.92, 0.1]} />
-        <meshStandardMaterial map={hallBanner} roughness={0.4} />
-      </mesh>
+
+      <mesh geometry={roofSheetsGeo} material={roofMat} castShadow receiveShadow />
+      <mesh geometry={roofTrimGeo} material={arch.timberDark} />
+      <mesh position={[0, 3.35, 3.55]} geometry={arch.box(6.4, 0.92, 0.1)} material={bannerMat} />
+      {/* Civic Flagpole Mast */}
+      <mesh position={[5.6, 2.35, 3.6]} geometry={arch.cyl(0.045, 0.06, 3.6, 8)} material={flagMat} />
     </group>
   );
-}
+});
 
-function UtilityShed({
+const UtilityShed = memo(function UtilityShed({
   s,
   brickPlasterTex,
   woodTex,
   roofTex,
+  arch,
 }: {
   s: StructurePlacement;
   brickPlasterTex: THREE.CanvasTexture;
   woodTex: THREE.CanvasTexture;
   roofTex: THREE.CanvasTexture;
+  arch: ArchMaterials;
 }) {
   const isWood = s.variant % 2 === 0;
+  const plinthMat = arch.stdMat('us-plinth', { color: '#78716c', roughness: 0.95 });
+  const bodyMat = arch.stdMat(`us-body:${isWood ? 'w' : 'b'}:${s.colorHex}`, {
+    map: isWood ? woodTex : brickPlasterTex,
+    color: s.colorHex,
+    roughness: 0.88,
+  });
+  const roofMat = arch.stdMat(`us-roof:${s.accentHex}`, {
+    map: roofTex,
+    color: s.accentHex,
+    roughness: 0.6,
+    metalness: 0.32,
+  });
+  const doorMat = arch.stdMat('us-door', { color: '#334155', roughness: 0.55, metalness: 0.35 });
+  const louverMat = arch.stdMat('us-louv', { color: '#1e293b', roughness: 0.6 });
+  const boxMat = arch.stdMat('us-box', { color: '#475569', roughness: 0.5, metalness: 0.4 });
+
   return (
     <group position={s.position} rotation={[0, s.rotationY, 0]} scale={s.scale}>
-      <mesh position={[0, -0.25, 0]} receiveShadow>
-        <boxGeometry args={[4.4, 0.84, 3.8]} />
-        <meshStandardMaterial color="#78716c" roughness={0.95} />
-      </mesh>
-      <mesh position={[0, 1.25, 0]} castShadow receiveShadow>
-        <boxGeometry args={[3.6, 2.32, 3.0]} />
-        <meshStandardMaterial
-          map={isWood ? woodTex : brickPlasterTex}
-          color={s.colorHex}
-          roughness={0.88}
-        />
-      </mesh>
-      {/* Sloped Monopitch Corrugated Roof */}
-      <mesh position={[0, 2.52, 0]} rotation={[0.2, 0, 0]} castShadow>
-        <boxGeometry args={[4.2, 0.1, 3.6]} />
-        <meshStandardMaterial map={roofTex} color={s.accentHex} roughness={0.6} metalness={0.32} />
-      </mesh>
-      {/* Heavy Steel Door & Louver Vent */}
-      <mesh position={[-0.65, 1.08, 1.52]}>
-        <boxGeometry args={[0.96, 1.85, 0.08]} />
-        <meshStandardMaterial color="#334155" roughness={0.55} metalness={0.35} />
-      </mesh>
-      <mesh position={[0.9, 1.65, 1.52]}>
-        <boxGeometry args={[0.95, 0.55, 0.08]} />
-        <meshStandardMaterial color="#1e293b" roughness={0.6} />
-      </mesh>
-      <mesh position={[1.86, 1.3, 0.4]} castShadow>
-        <boxGeometry args={[0.18, 0.65, 0.45]} />
-        <meshStandardMaterial color="#475569" roughness={0.5} metalness={0.4} />
-      </mesh>
+      <mesh position={[0, -0.25, 0]} geometry={arch.box(4.4, 0.84, 3.8)} material={plinthMat} receiveShadow />
+      <mesh position={[0, 1.25, 0]} geometry={arch.box(3.6, 2.32, 3.0)} material={bodyMat} castShadow receiveShadow />
+      <mesh
+        position={[0, 2.52, 0]}
+        rotation={[0.2, 0, 0]}
+        geometry={arch.box(4.2, 0.1, 3.6)}
+        material={roofMat}
+        castShadow
+      />
+      <mesh position={[0, 2.16, 1.77]} geometry={arch.box(4.24, 0.1, 0.06)} material={arch.roofFascia} />
+      <mesh position={[-0.65, 1.08, 1.52]} geometry={arch.box(1.06, 1.94, 0.06)} material={arch.timberDark} />
+      <mesh position={[-0.65, 1.08, 1.54]} geometry={arch.box(0.94, 1.84, 0.08)} material={doorMat} />
+      <mesh position={[0.9, 1.65, 1.52]} geometry={arch.box(0.95, 0.55, 0.08)} material={louverMat} />
+      <mesh position={[1.86, 1.3, 0.4]} geometry={arch.box(0.18, 0.65, 0.45)} material={boxMat} />
     </group>
   );
-}
+});
 
-function BridgesideHut({
+const BridgesideHut = memo(function BridgesideHut({
   s,
   concreteTex,
   concreteNormal,
@@ -1832,230 +2184,200 @@ function BridgesideHut({
   stoneNormal: THREE.DataTexture;
   arch: ArchMaterials;
 }) {
+  const plinthMat = arch.stdMat('bhut-plinth', {
+    map: stoneMap,
+    normalMap: stoneNormal,
+    normalScale: new THREE.Vector2(0.5, 0.5),
+    color: '#8c857d',
+    roughness: 0.94,
+  });
+  const wallMat = arch.stdMat(`bhut-wall:${s.colorHex}`, {
+    map: concreteTex,
+    normalMap: concreteNormal,
+    normalScale: new THREE.Vector2(0.35, 0.35),
+    color: s.colorHex,
+    roughness: 0.86,
+  });
+  const gableMat = arch.stdMat(`bhut-gab:${s.colorHex}`, { color: s.colorHex, roughness: 0.86 });
+  const roofMat = arch.stdMat(`bhut-roof:${s.accentHex}`, { map: slateTex, color: s.accentHex, roughness: 0.8 });
+  const gaugeMat = arch.stdMat('bhut-gauge', { color: '#f8fafc', roughness: 0.6 });
+  const gaugeMarkMat = arch.stdMat('bhut-gmark', { color: '#dc2626', roughness: 0.55 });
+
+  const roofSheetsGeo = getGableRoofSheetsGeo(arch, 3.9, 2.05, 2.05, 0.36, 0.36, 2.86, 0.85, 2.86, -0.85, 0.12);
+  const roofTrimGeo = getGableRoofTrimGeo(arch, 3.9, 2.05, 2.05, 0.36, 0.36, 2.86, 0.85, 2.86, -0.85, 3.24, 0);
+
   return (
     <group position={s.position} rotation={[0, s.rotationY, 0]} scale={s.scale}>
-      <mesh position={[0, -0.34, 0]} receiveShadow>
-        <boxGeometry args={[4.3, 1.12, 3.9]} />
-        <meshStandardMaterial
-          map={stoneMap}
-          normalMap={stoneNormal}
-          normalScale={new THREE.Vector2(0.5, 0.5)}
-          color="#8c857d"
-          roughness={0.94}
-        />
-      </mesh>
-      <mesh position={[0, 1.34, 0]} castShadow receiveShadow>
-        <boxGeometry args={[3.3, 2.38, 2.9]} />
-        <meshStandardMaterial
-          map={concreteTex}
-          normalMap={concreteNormal}
-          normalScale={new THREE.Vector2(0.35, 0.35)}
-          color={s.colorHex}
-          roughness={0.86}
-        />
-      </mesh>
-      {/* Gable End Wall */}
+      <mesh position={[0, -0.34, 0]} geometry={arch.box(4.3, 1.12, 3.9)} material={plinthMat} receiveShadow />
+      <mesh position={[0, 1.34, 0]} geometry={arch.box(3.3, 2.38, 2.9)} material={wallMat} castShadow receiveShadow />
       <mesh
         position={[0, 2.52, 0]}
         rotation={[0, Math.PI * 0.5, 0]}
         scale={[2.88, 0.62, 3.28]}
         geometry={arch.gableGeo}
+        material={gableMat}
         castShadow
-      >
-        <meshStandardMaterial color={s.colorHex} roughness={0.86} />
-      </mesh>
-      {/* Front Observation Window & Watchman Door */}
+      />
       <WindowUnit pos={[0, 1.56, 1.47]} w={1.45} h={0.95} arch={arch} />
       <DoorUnit pos={[1.67, 1.15, 0]} rotY={Math.PI * 0.5} w={0.9} h={1.88} arch={arch} />
-      {/* True A-Frame Pitched Slate Roof + Ridge Cap */}
-      <mesh position={[0, 2.86, 0.85]} rotation={[0.36, 0, 0]} castShadow>
-        <boxGeometry args={[3.9, 0.12, 2.05]} />
-        <meshStandardMaterial map={slateTex} color={s.accentHex} roughness={0.8} />
-      </mesh>
-      <mesh position={[0, 2.86, -0.85]} rotation={[-0.36, 0, 0]} castShadow>
-        <boxGeometry args={[3.9, 0.12, 2.05]} />
-        <meshStandardMaterial map={slateTex} color={s.accentHex} roughness={0.8} />
-      </mesh>
-      <mesh position={[0, 3.24, 0]} material={arch.timberDark} castShadow>
-        <boxGeometry args={[3.96, 0.11, 0.2]} />
-      </mesh>
-      {/* Roadside River-Level Gauge Post */}
-      <mesh position={[-1.95, 1.15, 1.45]} castShadow>
-        <boxGeometry args={[0.16, 2.2, 0.16]} />
-        <meshStandardMaterial color="#f8fafc" roughness={0.6} />
-      </mesh>
-      <mesh position={[-1.95, 1.75, 1.54]}>
-        <boxGeometry args={[0.18, 0.45, 0.04]} />
-        <meshStandardMaterial color="#dc2626" roughness={0.55} />
-      </mesh>
+
+      <mesh geometry={roofSheetsGeo} material={roofMat} castShadow />
+      <mesh geometry={roofTrimGeo} material={arch.timberDark} />
+
+      <mesh position={[-1.95, 1.15, 1.45]} geometry={arch.box(0.16, 2.2, 0.16)} material={gaugeMat} castShadow />
+      <mesh position={[-1.95, 1.75, 1.54]} geometry={arch.box(0.18, 0.45, 0.04)} material={gaugeMarkMat} />
     </group>
   );
-}
+});
 
-function WaterTower({ s }: { s: StructurePlacement }) {
+const WaterTower = memo(function WaterTower({
+  s,
+  arch,
+}: {
+  s: StructurePlacement;
+  arch: ArchMaterials;
+}) {
+  const padMat = arch.stdMat('wt-pad', { color: '#78716c', roughness: 0.94 });
+  const legMat = arch.stdMat('wt-leg', { color: '#cbd5e1', roughness: 0.86 });
+  const braceMat = arch.stdMat('wt-brace', { color: '#94a3b8', roughness: 0.85 });
+  const tankMat = arch.stdMat(`wt-tank:${s.colorHex}`, { color: s.colorHex, roughness: 0.78 });
+  const bandMat = arch.stdMat(`wt-band:${s.accentHex}`, { color: s.accentHex, roughness: 0.62 });
+  const pipeMat = arch.stdMat('wt-pipe', { color: '#334155', metalness: 0.45, roughness: 0.55 });
+
+  const xBraceGeo = getCrossBraceBayGeo(arch, 2.7, 2.25);
+
   return (
     <group position={s.position} rotation={[0, s.rotationY, 0]} scale={s.scale}>
-      {/* Reinforced Concrete Footing Pad */}
-      <mesh position={[0, -0.28, 0]} receiveShadow>
-        <boxGeometry args={[4.5, 0.92, 4.5]} />
-        <meshStandardMaterial color="#78716c" roughness={0.94} />
-      </mesh>
-      {/* 4 Support Legs */}
+      <mesh position={[0, -0.28, 0]} geometry={arch.box(4.5, 0.92, 4.5)} material={padMat} receiveShadow />
       {[
         [-1.35, -1.35],
         [1.35, -1.35],
         [-1.35, 1.35],
         [1.35, 1.35],
       ].map(([lx, lz], i) => (
-        <mesh key={`wtl-${i}`} position={[lx, 3.1, lz]} castShadow receiveShadow>
-          <cylinderGeometry args={[0.19, 0.24, 6.2, 8]} />
-          <meshStandardMaterial color="#cbd5e1" roughness={0.86} />
-        </mesh>
+        <mesh
+          key={`wtl-${i}`}
+          position={[lx, 3.1, lz]}
+          geometry={arch.cyl(0.19, 0.24, 6.2, 8)}
+          material={legMat}
+          castShadow
+          receiveShadow
+        />
       ))}
-      {/* Horizontal Collar Bracing Ring */}
       {[2.4, 4.8].map((by, idx) => (
-        <mesh key={`wtb-${idx}`} position={[0, by, 0]} castShadow>
-          <boxGeometry args={[2.95, 0.22, 2.95]} />
-          <meshStandardMaterial color="#94a3b8" roughness={0.85} />
-        </mesh>
+        <mesh key={`wtb-${idx}`} position={[0, by, 0]} geometry={arch.box(2.95, 0.22, 2.95)} material={braceMat} castShadow />
       ))}
-      {/* Elevated Ring Deck */}
-      <mesh position={[0, 6.22, 0]} castShadow receiveShadow>
-        <cylinderGeometry args={[2.25, 2.15, 0.28, 16]} />
-        <meshStandardMaterial color="#94a3b8" roughness={0.85} />
-      </mesh>
-      {/* Cylindrical Overhead Water Reservoir */}
-      <mesh position={[0, 7.65, 0]} castShadow receiveShadow>
-        <cylinderGeometry args={[1.95, 1.95, 2.6, 18]} />
-        <meshStandardMaterial color={s.colorHex} roughness={0.78} />
-      </mesh>
-      <mesh position={[0, 7.65, 0]}>
-        <cylinderGeometry args={[1.98, 1.98, 0.48, 18]} />
-        <meshStandardMaterial color={s.accentHex} roughness={0.62} />
-      </mesh>
-      {/* Conical Cap & Central Riser Pipe */}
-      <mesh position={[0, 9.28, 0]} castShadow>
-        <coneGeometry args={[2.1, 0.72, 18]} />
-        <meshStandardMaterial color={s.accentHex} roughness={0.72} />
-      </mesh>
-      <mesh position={[0, 3.1, 0]} castShadow>
-        <cylinderGeometry args={[0.14, 0.14, 6.2, 8]} />
-        <meshStandardMaterial color="#334155" metalness={0.45} roughness={0.55} />
-      </mesh>
+      {/* Diagonal Structural Cross Bracing */}
+      <mesh position={[0, 1.25, 1.35]} geometry={xBraceGeo} material={braceMat} />
+      <mesh position={[0, 3.6, 1.35]} geometry={xBraceGeo} material={braceMat} />
+      <mesh position={[0, 6.22, 0]} geometry={arch.cyl(2.25, 2.15, 0.28, 16)} material={braceMat} castShadow receiveShadow />
+      <mesh position={[0, 7.65, 0]} geometry={arch.cyl(1.95, 1.95, 2.6, 18)} material={tankMat} castShadow receiveShadow />
+      <mesh position={[0, 7.65, 0]} geometry={arch.cyl(1.98, 1.98, 0.48, 18)} material={bandMat} />
+      <mesh position={[0, 9.28, 0]} geometry={arch.cone(2.1, 0.72, 18)} material={bandMat} castShadow />
+      <mesh position={[0, 3.1, 0]} geometry={arch.cyl(0.14, 0.14, 6.2, 8)} material={pipeMat} castShadow />
     </group>
   );
-}
+});
 
-function RestStop({
+const RestStop = memo(function RestStop({
   s,
   slateTex,
   restStopBanner,
+  arch,
 }: {
   s: StructurePlacement;
   slateTex: THREE.CanvasTexture;
   restStopBanner: THREE.CanvasTexture;
+  arch: ArchMaterials;
 }) {
+  const padMat = arch.stdMat('rst-pad', { color: '#78716c', roughness: 0.94 });
+  const topMat = arch.stdMat('rst-top', { color: '#9e9589', roughness: 0.92 });
+  const postMat = arch.stdMat('rst-post', { color: '#5c3a21', roughness: 0.9 });
+  const tblMat = arch.stdMat(`rst-tbl:${s.colorHex}`, { color: s.colorHex, roughness: 0.86 });
+  const benchMat = arch.stdMat('rst-bn', { color: '#854d0e', roughness: 0.88 });
+  const roofMat = arch.stdMat(`rst-roof:${s.accentHex}`, { map: slateTex, color: s.accentHex, roughness: 0.82 });
+  const bannerMat = arch.stdMat('rst-ban', { map: restStopBanner, roughness: 0.45 });
+
+  const roofSheetsGeo = getGableRoofSheetsGeo(arch, 5.4, 2.1, 2.1, 0.3, 0.3, 2.9, 0.92, 2.9, -0.92, 0.1);
+  const roofTrimGeo = getGableRoofTrimGeo(arch, 5.4, 2.1, 2.1, 0.3, 0.3, 2.9, 0.92, 2.9, -0.92, 3.24, 0);
+
   return (
     <group position={s.position} rotation={[0, s.rotationY, 0]} scale={s.scale}>
-      {/* Gravel/Stone Hardstand Pad */}
-      <mesh position={[0, -0.22, 0]} receiveShadow>
-        <boxGeometry args={[6.2, 0.68, 4.6]} />
-        <meshStandardMaterial color="#78716c" roughness={0.94} />
-      </mesh>
-      <mesh position={[0, 0.15, 0]} receiveShadow>
-        <boxGeometry args={[5.9, 0.14, 4.3]} />
-        <meshStandardMaterial color="#9e9589" roughness={0.92} />
-      </mesh>
-      {/* 4 Timber Pavilion Posts */}
+      <mesh position={[0, -0.22, 0]} geometry={arch.box(6.2, 0.68, 4.6)} material={padMat} receiveShadow />
+      <mesh position={[0, 0.15, 0]} geometry={arch.box(5.9, 0.14, 4.3)} material={topMat} receiveShadow />
       {[
         [-2.2, -1.3],
         [2.2, -1.3],
         [-2.2, 1.3],
         [2.2, 1.3],
       ].map(([px, pz], i) => (
-        <mesh key={`rsp-${i}`} position={[px, 1.45, pz]} castShadow>
-          <cylinderGeometry args={[0.11, 0.13, 2.65, 8]} />
-          <meshStandardMaterial color="#5c3a21" roughness={0.9} />
-        </mesh>
+        <group key={`rsp-${i}`} position={[px, 0, pz]}>
+          <mesh position={[0, 0.28, 0]} geometry={arch.box(0.32, 0.24, 0.32)} material={padMat} />
+          <mesh position={[0, 1.45, 0]} geometry={arch.cyl(0.11, 0.13, 2.65, 8)} material={postMat} castShadow />
+        </group>
       ))}
-      {/* Timber Table & Benches */}
-      <mesh position={[0, 0.84, 0]} castShadow>
-        <boxGeometry args={[2.3, 0.1, 0.92]} />
-        <meshStandardMaterial color={s.colorHex} roughness={0.86} />
-      </mesh>
+      <mesh position={[0, 0.84, 0]} geometry={arch.box(2.3, 0.1, 0.92)} material={tblMat} />
+      {[-0.75, 0.75].map((lx, i) => (
+        <mesh key={`rstl-${i}`} position={[lx, 0.5, 0]} geometry={arch.box(0.12, 0.62, 1.85)} material={postMat} />
+      ))}
       {[-0.86, 0.86].map((bz, i) => (
-        <mesh key={`rsb-${i}`} position={[0, 0.52, bz]} castShadow>
-          <boxGeometry args={[2.2, 0.1, 0.36]} />
-          <meshStandardMaterial color="#854d0e" roughness={0.88} />
-        </mesh>
+        <mesh key={`rsb-${i}`} position={[0, 0.52, bz]} geometry={arch.box(2.2, 0.1, 0.36)} material={benchMat} />
       ))}
-      {/* Shaded Pitched Roof + Ridge Cap */}
-      <mesh position={[0, 2.9, 0.92]} rotation={[0.3, 0, 0]} castShadow>
-        <boxGeometry args={[5.4, 0.1, 2.1]} />
-        <meshStandardMaterial map={slateTex} color={s.accentHex} roughness={0.82} />
-      </mesh>
-      <mesh position={[0, 2.9, -0.92]} rotation={[-0.3, 0, 0]} castShadow>
-        <boxGeometry args={[5.4, 0.1, 2.1]} />
-        <meshStandardMaterial map={slateTex} color={s.accentHex} roughness={0.82} />
-      </mesh>
-      <mesh position={[0, 3.24, 0]} castShadow>
-        <boxGeometry args={[5.48, 0.1, 0.18]} />
-        <meshStandardMaterial color="#3b2618" roughness={0.85} />
-      </mesh>
-      {/* Header Banner */}
-      <mesh position={[0, 2.38, 1.42]}>
-        <boxGeometry args={[3.8, 0.52, 0.08]} />
-        <meshStandardMaterial map={restStopBanner} roughness={0.45} />
-      </mesh>
+      <mesh geometry={roofSheetsGeo} material={roofMat} castShadow />
+      <mesh geometry={roofTrimGeo} material={arch.timberDark} />
+      <mesh position={[0, 2.38, 1.42]} geometry={arch.box(3.8, 0.52, 0.08)} material={bannerMat} />
     </group>
   );
-}
+});
 
-function InfoBoard({
+const InfoBoard = memo(function InfoBoard({
   s,
   slateTex,
   boardTex,
+  boardIdx,
+  arch,
 }: {
   s: StructurePlacement;
   slateTex: THREE.CanvasTexture;
   boardTex: THREE.CanvasTexture;
+  boardIdx: number;
+  arch: ArchMaterials;
 }) {
+  const padMat = arch.stdMat('ib-pad', { color: '#64605a', roughness: 0.94 });
+  const postMat = arch.stdMat(`ib-post:${s.colorHex}`, { color: s.colorHex, roughness: 0.88 });
+  const frameMat = arch.stdMat('ib-frame', { color: '#3f2818', roughness: 0.86 });
+  const boardMat = arch.stdMat(`ib-board:${boardIdx}`, { map: boardTex, roughness: 0.42 });
+  const roofMat = arch.stdMat(`ib-roof:${s.accentHex}`, { map: slateTex, color: s.accentHex, roughness: 0.8 });
+
   return (
     <group position={s.position} rotation={[0, s.rotationY, 0]} scale={s.scale}>
-      <mesh position={[0, -0.18, 0]} receiveShadow>
-        <boxGeometry args={[2.75, 0.65, 0.9]} />
-        <meshStandardMaterial color="#64605a" roughness={0.94} />
-      </mesh>
+      <mesh position={[0, -0.18, 0]} geometry={arch.box(2.75, 0.65, 0.9)} material={padMat} receiveShadow />
       {[-1.08, 1.08].map((px, i) => (
-        <mesh key={`ibp-${i}`} position={[px, 1.25, 0]} castShadow>
-          <boxGeometry args={[0.14, 2.45, 0.14]} />
-          <meshStandardMaterial color={s.colorHex} roughness={0.88} />
-        </mesh>
+        <mesh key={`ibp-${i}`} position={[px, 1.25, 0]} geometry={arch.box(0.14, 2.45, 0.14)} material={postMat} castShadow />
       ))}
-      <mesh position={[0, 1.56, 0]} castShadow>
-        <boxGeometry args={[2.38, 1.24, 0.14]} />
-        <meshStandardMaterial color="#3f2818" roughness={0.86} />
-      </mesh>
-      <mesh position={[0, 1.56, 0.08]}>
-        <planeGeometry args={[2.18, 1.08]} />
-        <meshStandardMaterial map={boardTex} roughness={0.42} />
-      </mesh>
-      <mesh position={[0, 1.56, -0.08]} rotation={[0, Math.PI, 0]}>
-        <planeGeometry args={[2.18, 1.08]} />
-        <meshStandardMaterial map={boardTex} roughness={0.42} />
-      </mesh>
-      {/* Protective Pitched Canopy */}
-      <mesh position={[0, 2.42, 0.22]} rotation={[0.32, 0, 0]} castShadow>
-        <boxGeometry args={[2.8, 0.08, 0.52]} />
-        <meshStandardMaterial map={slateTex} color={s.accentHex} roughness={0.8} />
-      </mesh>
-      <mesh position={[0, 2.42, -0.22]} rotation={[-0.32, 0, 0]} castShadow>
-        <boxGeometry args={[2.8, 0.08, 0.52]} />
-        <meshStandardMaterial map={slateTex} color={s.accentHex} roughness={0.8} />
-      </mesh>
+      <mesh position={[0, 1.56, 0]} geometry={arch.box(2.38, 1.24, 0.14)} material={frameMat} castShadow />
+      <mesh position={[0, 1.56, 0.08]} geometry={arch.plane(2.18, 1.08)} material={boardMat} />
+      <mesh
+        position={[0, 1.56, -0.08]}
+        rotation={[0, Math.PI, 0]}
+        geometry={arch.plane(2.18, 1.08)}
+        material={boardMat}
+      />
+      <mesh
+        position={[0, 2.42, 0.22]}
+        rotation={[0.32, 0, 0]}
+        geometry={arch.box(2.8, 0.08, 0.52)}
+        material={roofMat}
+      />
+      <mesh
+        position={[0, 2.42, -0.22]}
+        rotation={[-0.32, 0, 0]}
+        geometry={arch.box(2.8, 0.08, 0.52)}
+        material={roofMat}
+      />
     </group>
   );
-}
+});
 
 interface IndianStructuresProps {
   telemetryRef?: React.MutableRefObject<VehicleTelemetry | null>;
@@ -2123,6 +2445,7 @@ export default function IndianStructures({
     const roofTex = createCorrugatedRoofTexture(maxAniso);
     const facadeTex = createBuildingFacadeTexture(maxAniso);
     const ikraTex = createIkraWallTexture(maxAniso);
+    const awningTex = createAwningStripeTexture(maxAniso);
     const concreteHandle = acquireConcreteTexture(maxAniso);
     const concreteNormalHandle = acquireConcreteNormalTexture(maxAniso);
     const concreteTex = concreteHandle.texture;
@@ -2252,7 +2575,34 @@ export default function IndianStructures({
       '#eab308',
     );
     const infoBoards = [0, 1, 2, 3, 4].map((v) => createInfoBoardTexture(v));
+    const busRouteBoard = createBusRouteBoardTexture(maxAniso);
+    const busStopTotem = createBannerTexture(
+      'BUS STOP',
+      'ASTC · ASSAM STATE TRANSPORT',
+      '#1d4ed8',
+      '#ffffff',
+      '#facc15',
+    );
     const matPool = new Map<string, THREE.Material>();
+    const geoPoolMap = new Map<string, THREE.BufferGeometry>();
+
+    const pool = (key: string, factory: () => THREE.Material) => {
+      let m = matPool.get(key);
+      if (!m) {
+        m = factory();
+        matPool.set(key, m);
+      }
+      return m;
+    };
+    const geoPool = (key: string, factory: () => THREE.BufferGeometry) => {
+      let g = geoPoolMap.get(key);
+      if (!g) {
+        g = factory();
+        geoPoolMap.set(key, g);
+      }
+      return g;
+    };
+
     const arch: ArchMaterials = {
       gableGeo: createGablePrismGeo(),
       timberDark: new THREE.MeshStandardMaterial({ color: '#4a2e1a', roughness: 0.88 }),
@@ -2280,25 +2630,42 @@ export default function IndianStructures({
       stoneSill: new THREE.MeshStandardMaterial({ color: '#a8a29e', roughness: 0.9 }),
       shutterGreen: new THREE.MeshStandardMaterial({ color: '#1e5638', roughness: 0.82 }),
       shutterBlue: new THREE.MeshStandardMaterial({ color: '#274c77', roughness: 0.82 }),
+      shutterTeak: new THREE.MeshStandardMaterial({ color: '#784421', roughness: 0.8 }),
+      shutterMaroon: new THREE.MeshStandardMaterial({ color: '#7f1d1d', roughness: 0.82 }),
       railingSteel: new THREE.MeshStandardMaterial({
         color: '#374151',
         roughness: 0.45,
         metalness: 0.6,
       }),
-      pool: (key: string, factory: () => THREE.Material) => {
-        let m = matPool.get(key);
-        if (!m) {
-          m = factory();
-          matPool.set(key, m);
-        }
-        return m;
-      },
+      roofFascia: new THREE.MeshStandardMaterial({ color: '#334155', roughness: 0.65, metalness: 0.2 }),
+      concreteTrim: new THREE.MeshStandardMaterial({ color: '#b8b2a8', roughness: 0.88 }),
+      terracotta: new THREE.MeshStandardMaterial({ color: '#9a3412', roughness: 0.84 }),
+      pool,
+      stdMat: (key, params) =>
+        pool(key, () => new THREE.MeshStandardMaterial(params)) as THREE.MeshStandardMaterial,
+      geoPool,
+      box: (w, h, d) =>
+        geoPool(`b:${w.toFixed(3)},${h.toFixed(3)},${d.toFixed(3)}`, () => new THREE.BoxGeometry(w, h, d)),
+      cyl: (rt, rb, h, seg = 8) =>
+        geoPool(
+          `c:${rt.toFixed(3)},${rb.toFixed(3)},${h.toFixed(3)},${seg}`,
+          () => new THREE.CylinderGeometry(rt, rb, h, seg),
+        ),
+      cone: (r, h, seg = 8) =>
+        geoPool(`cn:${r.toFixed(3)},${h.toFixed(3)},${seg}`, () => new THREE.ConeGeometry(r, h, seg)),
+      sphere: (r, ws = 8, hs = 8) =>
+        geoPool(`sp:${r.toFixed(3)},${ws},${hs}`, () => new THREE.SphereGeometry(r, ws, hs)),
+      plane: (w, h) => geoPool(`pl:${w.toFixed(3)},${h.toFixed(3)}`, () => new THREE.PlaneGeometry(w, h)),
+      dodeca: (r) => geoPool(`dd:${r.toFixed(3)}`, () => new THREE.DodecahedronGeometry(r, 0)),
+      torus: (r, tube, rs = 8, ts = 16) =>
+        geoPool(`tr:${r.toFixed(3)},${tube.toFixed(3)},${rs},${ts}`, () => new THREE.TorusGeometry(r, tube, rs, ts)),
     };
 
     return {
       roofTex,
       facadeTex,
       ikraTex,
+      awningTex,
       concreteTex,
       concreteNormal,
       concreteHandle,
@@ -2322,8 +2689,11 @@ export default function IndianStructures({
       hallBanners,
       restStopBanner,
       infoBoards,
+      busRouteBoard,
+      busStopTotem,
       arch,
       matPool,
+      geoPoolMap,
     };
   }, [gl, isMobile]);
 
@@ -2332,6 +2702,7 @@ export default function IndianStructures({
       textures.roofTex.dispose();
       textures.facadeTex.dispose();
       textures.ikraTex.dispose();
+      textures.awningTex.dispose();
       textures.concreteHandle.release();
       textures.concreteNormalHandle.release();
       textures.woodTex.dispose();
@@ -2351,6 +2722,8 @@ export default function IndianStructures({
       textures.hallBanners.forEach((h) => h.dispose());
       textures.restStopBanner.dispose();
       textures.infoBoards.forEach((b) => b.dispose());
+      textures.busRouteBoard.dispose();
+      textures.busStopTotem.dispose();
       textures.arch.gableGeo.dispose();
       textures.arch.timberDark.dispose();
       textures.arch.timberMid.dispose();
@@ -2364,13 +2737,55 @@ export default function IndianStructures({
       textures.arch.stoneSill.dispose();
       textures.arch.shutterGreen.dispose();
       textures.arch.shutterBlue.dispose();
+      textures.arch.shutterTeak.dispose();
+      textures.arch.shutterMaroon.dispose();
       textures.arch.railingSteel.dispose();
+      textures.arch.roofFascia.dispose();
+      textures.arch.concreteTrim.dispose();
+      textures.arch.terracotta.dispose();
       textures.matPool.forEach((m) => m.dispose());
       textures.matPool.clear();
+      textures.geoPoolMap.forEach((g) => g.dispose());
+      textures.geoPoolMap.clear();
     };
   }, [textures]);
 
   const { tollPlaza, petrolPump, highwayDhaba } = worldProps;
+  const { arch } = textures;
+
+  const tollIslandMat = arch.stdMat('hero:toll-island', {
+    map: textures.concreteTex,
+    normalMap: textures.concreteNormal,
+    normalScale: new THREE.Vector2(0.45, 0.45),
+    color: '#adb5bd',
+    roughness: 0.85,
+  });
+  const tollBoothMat = arch.stdMat('hero:toll-booth', { color: '#f8fafc', roughness: 0.55 });
+  const tollGlassMat = arch.stdMat('hero:toll-glass', { color: '#0f172a', roughness: 0.18, metalness: 0.5 });
+  const tollColMat = arch.stdMat('hero:toll-col', { color: '#1e3a8a', roughness: 0.45, metalness: 0.4 });
+  const tollArmMat = arch.stdMat('hero:toll-arm', { color: '#facc15', roughness: 0.5 });
+  const tollCanopyMat = arch.stdMat('hero:toll-canopy', { color: '#1e3a8a', roughness: 0.42, metalness: 0.3 });
+  const tollBannerMat = arch.stdMat('hero:toll-banner', { map: textures.tollBanner, roughness: 0.35 });
+
+  const pumpPadMat = arch.stdMat('hero:pump-pad', { color: '#64748b', roughness: 0.88 });
+  const pumpColMat = arch.stdMat('hero:pump-col', { color: '#e2e8f0', roughness: 0.4, metalness: 0.35 });
+  const pumpIslandMat = arch.stdMat('hero:pump-isl', { color: '#cbd5e1', roughness: 0.8 });
+  const pumpDispenserMat = arch.stdMat('hero:pump-disp', { color: '#ea580c', roughness: 0.42 });
+  const pumpCanopyMat = arch.stdMat('hero:pump-canopy', { color: '#0f172a', roughness: 0.4, metalness: 0.3 });
+  const pumpBannerMat = arch.stdMat('hero:pump-banner', { map: textures.pumpBanner, roughness: 0.35 });
+  const pumpShopMat = arch.stdMat('hero:pump-shop', { color: '#f1f5f9', roughness: 0.75 });
+
+  const dhabaPadMat = arch.stdMat('hero:dhaba-pad', { color: '#a8a29e', roughness: 0.92 });
+  const dhabaPostMat = arch.stdMat('hero:dhaba-post', { color: '#78350f', roughness: 0.88 });
+  const dhabaWallMat = arch.stdMat('hero:dhaba-wall', { color: '#fef3c7', roughness: 0.86 });
+  const dhabaRoofMat = arch.stdMat('hero:dhaba-roof', {
+    map: textures.roofTex,
+    color: '#9a3412',
+    roughness: 0.55,
+    metalness: 0.35,
+  });
+  const dhabaBannerMat = arch.stdMat('hero:dhaba-banner', { map: textures.dhabaBanner, roughness: 0.4 });
+  const dhabaTableMat = arch.stdMat('hero:dhaba-table', { color: '#92400e', roughness: 0.85 });
 
   return (
     <group>
@@ -2378,134 +2793,91 @@ export default function IndianStructures({
       <group position={tollPlaza.position} rotation={[0, tollPlaza.rotationY, 0]}>
         {[-9.6, -4.8, 0, 4.8, 9.6].map((ix, i) => (
           <group key={`toll-island-${i}`} position={[ix, 0, 0]}>
-            <mesh position={[0, 0.25, 0]} castShadow receiveShadow>
-              <boxGeometry args={[1.05, 0.5, 11.5]} />
-              <meshStandardMaterial
-                map={textures.concreteTex}
-                normalMap={textures.concreteNormal}
-                normalScale={new THREE.Vector2(0.45, 0.45)}
-                color="#adb5bd"
-                roughness={0.85}
-              />
-            </mesh>
-            <mesh position={[0, 1.55, 0]} castShadow>
-              <boxGeometry args={[0.92, 2.2, 3.2]} />
-              <meshStandardMaterial color="#f8fafc" roughness={0.55} />
-            </mesh>
-            <mesh position={[0, 1.85, 0]}>
-              <boxGeometry args={[0.96, 0.95, 2.2]} />
-              <meshStandardMaterial color="#0f172a" roughness={0.18} metalness={0.5} />
-            </mesh>
-            <mesh position={[0, 3.1, 0]} castShadow>
-              <cylinderGeometry args={[0.2, 0.22, 6.2, 8]} />
-              <meshStandardMaterial color="#1e3a8a" roughness={0.45} metalness={0.4} />
-            </mesh>
+            <mesh
+              position={[0, 0.25, 0]}
+              geometry={arch.box(1.05, 0.5, 11.5)}
+              material={tollIslandMat}
+              castShadow
+              receiveShadow
+            />
+            <mesh position={[0, 1.55, 0]} geometry={arch.box(0.92, 2.2, 3.2)} material={tollBoothMat} castShadow />
+            <mesh position={[0, 1.85, 0]} geometry={arch.box(0.96, 0.95, 2.2)} material={tollGlassMat} />
+            <mesh position={[0, 3.1, 0]} geometry={arch.cyl(0.2, 0.22, 6.2, 8)} material={tollColMat} castShadow />
             {i < 4 && (
-              <mesh position={[2.35, 1.95, -2.5]} rotation={[0, 0, 0.62]}>
-                <boxGeometry args={[3.4, 0.09, 0.09]} />
-                <meshStandardMaterial color="#facc15" roughness={0.5} />
-              </mesh>
+              <mesh
+                position={[2.35, 1.95, -2.5]}
+                rotation={[0, 0, 0.62]}
+                geometry={arch.box(3.4, 0.09, 0.09)}
+                material={tollArmMat}
+              />
             )}
           </group>
         ))}
 
-        <mesh position={[0, 6.05, 0]} castShadow receiveShadow>
-          <boxGeometry args={[24.4, 0.95, 6.4]} />
-          <meshStandardMaterial color="#1e3a8a" roughness={0.42} metalness={0.3} />
-        </mesh>
-        <mesh position={[0, 6.05, 3.25]}>
-          <planeGeometry args={[18.5, 1.65]} />
-          <meshStandardMaterial map={textures.tollBanner} roughness={0.35} />
-        </mesh>
-        <mesh position={[0, 6.05, -3.25]} rotation={[0, Math.PI, 0]}>
-          <planeGeometry args={[18.5, 1.65]} />
-          <meshStandardMaterial map={textures.tollBanner} roughness={0.35} />
-        </mesh>
+        <mesh
+          position={[0, 6.05, 0]}
+          geometry={arch.box(24.4, 0.95, 6.4)}
+          material={tollCanopyMat}
+          castShadow
+          receiveShadow
+        />
+        <mesh position={[0, 6.05, 3.25]} geometry={arch.plane(18.5, 1.65)} material={tollBannerMat} />
+        <mesh
+          position={[0, 6.05, -3.25]}
+          rotation={[0, Math.PI, 0]}
+          geometry={arch.plane(18.5, 1.65)}
+          material={tollBannerMat}
+        />
       </group>
 
       {/* 2. Bharat Fuel Petrol Pump */}
       <group position={petrolPump.position} rotation={[0, petrolPump.rotationY, 0]}>
-        <mesh position={[0, 0.06, 0]} receiveShadow>
-          <boxGeometry args={[15.5, 0.12, 13.0]} />
-          <meshStandardMaterial color="#64748b" roughness={0.88} />
-        </mesh>
+        <mesh position={[0, 0.06, 0]} geometry={arch.box(15.5, 0.12, 13.0)} material={pumpPadMat} receiveShadow />
         {[
           [-5.2, -2.4],
           [5.2, -2.4],
           [-5.2, 2.4],
           [5.2, 2.4],
         ].map(([px, pz], i) => (
-          <mesh key={i} position={[px, 2.6, pz]} castShadow>
-            <boxGeometry args={[0.4, 5.2, 0.4]} />
-            <meshStandardMaterial color="#e2e8f0" roughness={0.4} metalness={0.35} />
-          </mesh>
+          <mesh key={i} position={[px, 2.6, pz]} geometry={arch.box(0.4, 5.2, 0.4)} material={pumpColMat} castShadow />
         ))}
         {[-3.2, 3.2].map((dx, i) => (
           <group key={i} position={[dx, 0.12, 0]}>
-            <mesh position={[0, 0.12, 0]} receiveShadow>
-              <boxGeometry args={[1.4, 0.24, 4.2]} />
-              <meshStandardMaterial color="#cbd5e1" roughness={0.8} />
-            </mesh>
+            <mesh position={[0, 0.12, 0]} geometry={arch.box(1.4, 0.24, 4.2)} material={pumpIslandMat} receiveShadow />
             {[-1.1, 1.1].map((pz, j) => (
-              <mesh key={j} position={[0, 1.05, pz]} castShadow>
-                <boxGeometry args={[0.72, 1.7, 0.55]} />
-                <meshStandardMaterial color="#ea580c" roughness={0.42} />
-              </mesh>
+              <mesh
+                key={j}
+                position={[0, 1.05, pz]}
+                geometry={arch.box(0.72, 1.7, 0.55)}
+                material={pumpDispenserMat}
+                castShadow
+              />
             ))}
           </group>
         ))}
-        <mesh position={[0, 5.35, 0]} castShadow>
-          <boxGeometry args={[14.2, 0.85, 8.6]} />
-          <meshStandardMaterial color="#0f172a" roughness={0.4} metalness={0.3} />
-        </mesh>
-        <mesh position={[0, 5.35, 4.35]}>
-          <planeGeometry args={[13.2, 1.1]} />
-          <meshStandardMaterial map={textures.pumpBanner} roughness={0.35} />
-        </mesh>
-        <mesh position={[0, 1.8, -5.2]} castShadow receiveShadow>
-          <boxGeometry args={[9.4, 3.4, 3.4]} />
-          <meshStandardMaterial color="#f1f5f9" roughness={0.75} />
-        </mesh>
-        <mesh position={[7.4, 3.4, 4.8]} castShadow>
-          <boxGeometry args={[1.35, 6.8, 0.45]} />
-          <meshStandardMaterial color="#ea580c" roughness={0.4} />
-        </mesh>
+        <mesh position={[0, 5.35, 0]} geometry={arch.box(14.2, 0.85, 8.6)} material={pumpCanopyMat} castShadow />
+        <mesh position={[0, 5.35, 4.35]} geometry={arch.plane(13.2, 1.1)} material={pumpBannerMat} />
+        <mesh position={[0, 1.8, -5.2]} geometry={arch.box(9.4, 3.4, 3.4)} material={pumpShopMat} castShadow receiveShadow />
+        <mesh position={[7.4, 3.4, 4.8]} geometry={arch.box(1.35, 6.8, 0.45)} material={pumpDispenserMat} castShadow />
       </group>
 
       {/* 3. Assam Highway Dhaba */}
       <group position={highwayDhaba.position} rotation={[0, highwayDhaba.rotationY, 0]}>
-        <mesh position={[0, 0.12, 0]} receiveShadow>
-          <boxGeometry args={[13.0, 0.24, 9.0]} />
-          <meshStandardMaterial color="#a8a29e" roughness={0.92} />
-        </mesh>
+        <mesh position={[0, 0.12, 0]} geometry={arch.box(13.0, 0.24, 9.0)} material={dhabaPadMat} receiveShadow />
         {[-5.2, -1.8, 1.8, 5.2].map((px, i) => (
-          <mesh key={i} position={[px, 1.75, 2.8]} castShadow>
-            <cylinderGeometry args={[0.1, 0.12, 3.3, 7]} />
-            <meshStandardMaterial color="#78350f" roughness={0.88} />
-          </mesh>
+          <mesh key={i} position={[px, 1.75, 2.8]} geometry={arch.cyl(0.1, 0.12, 3.3, 7)} material={dhabaPostMat} castShadow />
         ))}
-        <mesh position={[0, 1.75, -2.5]} castShadow receiveShadow>
-          <boxGeometry args={[11.2, 3.3, 2.2]} />
-          <meshStandardMaterial color="#fef3c7" roughness={0.86} />
-        </mesh>
-        <mesh position={[0, 3.65, 0.2]} rotation={[0.14, 0, 0]} castShadow>
-          <boxGeometry args={[12.8, 0.12, 8.2]} />
-          <meshStandardMaterial
-            map={textures.roofTex}
-            color="#9a3412"
-            roughness={0.55}
-            metalness={0.35}
-          />
-        </mesh>
-        <mesh position={[0, 3.25, 4.15]}>
-          <planeGeometry args={[10.5, 1.25]} />
-          <meshStandardMaterial map={textures.dhabaBanner} roughness={0.4} />
-        </mesh>
+        <mesh position={[0, 1.75, -2.5]} geometry={arch.box(11.2, 3.3, 2.2)} material={dhabaWallMat} castShadow receiveShadow />
+        <mesh
+          position={[0, 3.65, 0.2]}
+          rotation={[0.14, 0, 0]}
+          geometry={arch.box(12.8, 0.12, 8.2)}
+          material={dhabaRoofMat}
+          castShadow
+        />
+        <mesh position={[0, 3.25, 4.15]} geometry={arch.plane(10.5, 1.25)} material={dhabaBannerMat} />
         {[-3.2, 0, 3.2].map((tx, i) => (
-          <mesh key={i} position={[tx, 0.58, 1.2]} castShadow>
-            <boxGeometry args={[1.9, 0.55, 1.2]} />
-            <meshStandardMaterial color="#92400e" roughness={0.85} />
-          </mesh>
+          <mesh key={i} position={[tx, 0.58, 1.2]} geometry={arch.box(1.9, 0.55, 1.2)} material={dhabaTableMat} />
         ))}
       </group>
 
@@ -2522,7 +2894,7 @@ export default function IndianStructures({
                   ikraTex={textures.ikraTex}
                   concreteTex={textures.concreteTex}
                   concreteNormal={textures.concreteNormal}
-                  arch={textures.arch}
+                  arch={arch}
                 />
               );
             }
@@ -2536,6 +2908,7 @@ export default function IndianStructures({
                   concreteTex={textures.concreteTex}
                   concreteNormal={textures.concreteNormal}
                   factoryBanner={textures.teaFactoryBanner}
+                  arch={arch}
                 />
               );
             }
@@ -2548,21 +2921,15 @@ export default function IndianStructures({
                   ikraTex={textures.ikraTex}
                   concreteTex={textures.concreteTex}
                   concreteNormal={textures.concreteNormal}
-                  arch={textures.arch}
+                  arch={arch}
                 />
               );
             }
             if (s.kind === 'bhoral') {
-              return <BhoralGranary key={`str-${idx}`} s={s} />;
+              return <BhoralGranary key={`str-${idx}`} s={s} arch={arch} />;
             }
             if (s.kind === 'tea-gate') {
-              return (
-                <TeaEstateGate
-                  key={`str-${idx}`}
-                  s={s}
-                  gateBanner={textures.teaGateBanner}
-                />
-              );
+              return <TeaEstateGate key={`str-${idx}`} s={s} gateBanner={textures.teaGateBanner} arch={arch} />;
             }
             if (
               s.kind === 'tea-stall' ||
@@ -2581,23 +2948,28 @@ export default function IndianStructures({
                   key={`str-${idx}`}
                   s={s}
                   roofTex={textures.roofTex}
+                  awningTex={textures.awningTex}
                   signMap={signMap}
+                  arch={arch}
                 />
               );
             }
             if (s.kind === 'town-building') {
+              const signIdx = idx % textures.shopSigns.length;
               return (
                 <TownBuilding
                   key={`str-${idx}`}
                   s={s}
                   facadeTex={textures.facadeTex}
-                  shopBanner={textures.shopSigns[idx % textures.shopSigns.length]}
-                  arch={textures.arch}
+                  awningTex={textures.awningTex}
+                  shopBanner={textures.shopSigns[signIdx]}
+                  signIdx={signIdx}
+                  arch={arch}
                 />
               );
             }
             if (s.kind === 'temple') {
-              return <SmallTemple key={`str-${idx}`} s={s} />;
+              return <SmallTemple key={`str-${idx}`} s={s} arch={arch} />;
             }
             if (s.kind === 'monastery') {
               return (
@@ -2606,14 +2978,15 @@ export default function IndianStructures({
                   s={s}
                   concreteTex={textures.concreteTex}
                   concreteNormal={textures.concreteNormal}
+                  arch={arch}
                 />
               );
             }
             if (s.kind === 'chorten') {
-              return <BuddhistChorten key={`str-${idx}`} s={s} />;
+              return <BuddhistChorten key={`str-${idx}`} s={s} arch={arch} />;
             }
             if (s.kind === 'prayer-wheel-shrine') {
-              return <PrayerWheelShrine key={`str-${idx}`} s={s} />;
+              return <PrayerWheelShrine key={`str-${idx}`} s={s} arch={arch} />;
             }
             if (s.kind === 'himalayan-house') {
               return (
@@ -2623,15 +2996,29 @@ export default function IndianStructures({
                   roofTex={textures.roofTex}
                   concreteTex={textures.concreteTex}
                   concreteNormal={textures.concreteNormal}
-                  arch={textures.arch}
+                  arch={arch}
                 />
               );
             }
             if (s.kind === 'bus-stop') {
-              return <BusStopShelter key={`str-${idx}`} s={s} />;
+              return (
+                <BusStopShelter
+                  key={`str-${idx}`}
+                  s={s}
+                  roofTex={textures.roofTex}
+                  woodTex={textures.woodTex}
+                  concreteTex={textures.concreteTex}
+                  concreteNormal={textures.concreteNormal}
+                  stoneMap={textures.stoneMap}
+                  stoneNormal={textures.stoneNormal}
+                  busRouteBoard={textures.busRouteBoard}
+                  busStopTotem={textures.busStopTotem}
+                  arch={arch}
+                />
+              );
             }
             if (s.kind === 'viewpoint') {
-              return <MountainViewpoint key={`str-${idx}`} s={s} />;
+              return <MountainViewpoint key={`str-${idx}`} s={s} arch={arch} />;
             }
             if (s.kind === 'mountain-cabin') {
               return (
@@ -2642,7 +3029,7 @@ export default function IndianStructures({
                   slateTex={textures.slateTex}
                   stoneMap={textures.stoneMap}
                   stoneNormal={textures.stoneNormal}
-                  arch={textures.arch}
+                  arch={arch}
                 />
               );
             }
@@ -2654,7 +3041,7 @@ export default function IndianStructures({
                   brickPlasterTex={textures.brickPlasterTex}
                   concreteTex={textures.concreteTex}
                   concreteNormal={textures.concreteNormal}
-                  arch={textures.arch}
+                  arch={arch}
                 />
               );
             }
@@ -2668,7 +3055,7 @@ export default function IndianStructures({
                   stoneMap={textures.stoneMap}
                   stoneNormal={textures.stoneNormal}
                   hallBanner={textures.hallBanners[s.variant % textures.hallBanners.length]}
-                  arch={textures.arch}
+                  arch={arch}
                 />
               );
             }
@@ -2680,6 +3067,7 @@ export default function IndianStructures({
                   brickPlasterTex={textures.brickPlasterTex}
                   woodTex={textures.woodTex}
                   roofTex={textures.roofTex}
+                  arch={arch}
                 />
               );
             }
@@ -2693,12 +3081,12 @@ export default function IndianStructures({
                   slateTex={textures.slateTex}
                   stoneMap={textures.stoneMap}
                   stoneNormal={textures.stoneNormal}
-                  arch={textures.arch}
+                  arch={arch}
                 />
               );
             }
             if (s.kind === 'water-tower') {
-              return <WaterTower key={`str-${idx}`} s={s} />;
+              return <WaterTower key={`str-${idx}`} s={s} arch={arch} />;
             }
             if (s.kind === 'rest-stop') {
               return (
@@ -2707,38 +3095,42 @@ export default function IndianStructures({
                   s={s}
                   slateTex={textures.slateTex}
                   restStopBanner={textures.restStopBanner}
+                  arch={arch}
                 />
               );
             }
             if (s.kind === 'info-board') {
+              const boardIdx = s.variant % textures.infoBoards.length;
               return (
                 <InfoBoard
                   key={`str-${idx}`}
                   s={s}
                   slateTex={textures.slateTex}
-                  boardTex={textures.infoBoards[s.variant % textures.infoBoards.length]}
+                  boardTex={textures.infoBoards[boardIdx]}
+                  boardIdx={boardIdx}
+                  arch={arch}
                 />
               );
             }
             if (s.kind === 'billboard') {
               const bbIdx = s.variant % textures.billboards.length;
               const banner = textures.billboards[bbIdx];
-              const bbPoleMat = textures.arch.pool('bb-pole', () => new THREE.MeshStandardMaterial({ color: '#475569', metalness: 0.7, roughness: 0.4 }));
-              const bbFrameMat = textures.arch.pool('bb-frame', () => new THREE.MeshStandardMaterial({ color: '#1e293b', roughness: 0.6 }));
-              const bbFaceMat = textures.arch.pool(`bb-face:${bbIdx}`, () => new THREE.MeshStandardMaterial({ map: banner, roughness: 0.35 }));
+              const bbPoleMat = arch.stdMat('bb-pole', { color: '#475569', metalness: 0.7, roughness: 0.4 });
+              const bbFrameMat = arch.stdMat('bb-frame', { color: '#1e293b', roughness: 0.6 });
+              const bbFaceMat = arch.stdMat(`bb-face:${bbIdx}`, { map: banner, roughness: 0.35 });
               return (
                 <group key={`str-${idx}`} position={s.position} rotation={[0, s.rotationY, 0]}>
                   {[-2.4, 2.4].map((px, i) => (
-                    <mesh key={i} position={[px, 2.8, 0]} material={bbPoleMat} castShadow>
-                      <cylinderGeometry args={[0.14, 0.16, 5.6, 8]} />
-                    </mesh>
+                    <mesh
+                      key={i}
+                      position={[px, 2.8, 0]}
+                      geometry={arch.cyl(0.14, 0.16, 5.6, 8)}
+                      material={bbPoleMat}
+                      castShadow
+                    />
                   ))}
-                  <mesh position={[0, 4.7, 0.1]} material={bbFrameMat} castShadow>
-                    <boxGeometry args={[7.4, 2.4, 0.18]} />
-                  </mesh>
-                  <mesh position={[0, 4.7, 0.21]} material={bbFaceMat}>
-                    <planeGeometry args={[7.1, 2.15]} />
-                  </mesh>
+                  <mesh position={[0, 4.7, 0.1]} geometry={arch.box(7.4, 2.4, 0.18)} material={bbFrameMat} castShadow />
+                  <mesh position={[0, 4.7, 0.21]} geometry={arch.plane(7.1, 2.15)} material={bbFaceMat} />
                 </group>
               );
             }
