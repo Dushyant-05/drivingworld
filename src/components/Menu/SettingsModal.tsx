@@ -213,7 +213,7 @@ function RangeSlider({
         disabled={disabled}
         value={value}
         onChange={(e) => onChange(parseFloat(e.target.value))}
-        className="flex-1 h-2 bg-white/15 appearance-none cursor-pointer accent-amber-500 rounded-full touch-none disabled:opacity-40 disabled:cursor-not-allowed"
+        className="flex-1 h-2 bg-white/15 appearance-none cursor-pointer accent-amber-500 rounded-full touch-pan-y disabled:opacity-40 disabled:cursor-not-allowed"
       />
       <span className="w-14 text-right font-mono text-xs sm:text-sm text-slate-200 tabular-nums shrink-0">
         {displayValue}
@@ -289,17 +289,26 @@ export default function SettingsModal({
   }, [syncViewportState]);
 
   useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+
     const previousFocus =
       typeof document !== 'undefined' && document.activeElement instanceof HTMLElement
         ? document.activeElement
         : null;
     backButtonRef.current?.focus({ preventScroll: true });
     return () => {
+      window.removeEventListener('keydown', handleKeyDown);
       if (previousFocus && previousFocus.isConnected) {
         previousFocus.focus({ preventScroll: true });
       }
     };
-  }, []);
+  }, [onClose]);
 
   const handleToggleFullscreen = async () => {
     const doc = document as Document & {

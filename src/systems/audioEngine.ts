@@ -255,6 +255,10 @@ export class EngineAudioSystem {
       ];
       this.nextBirdTime = ctx.currentTime + 2.0;
       this.initialized = true;
+
+      if (ctx.state === 'suspended') {
+        void ctx.resume().catch(() => {});
+      }
     } catch {
       // Audio unavailable
     }

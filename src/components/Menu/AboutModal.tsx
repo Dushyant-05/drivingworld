@@ -45,17 +45,26 @@ export default function AboutModal({ isTouchDevice, onClose }: AboutModalProps) 
   const backButtonRef = useRef<HTMLButtonElement | null>(null);
 
   useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+
     const previousFocus =
       typeof document !== 'undefined' && document.activeElement instanceof HTMLElement
         ? document.activeElement
         : null;
     backButtonRef.current?.focus({ preventScroll: true });
     return () => {
+      window.removeEventListener('keydown', handleKeyDown);
       if (previousFocus && previousFocus.isConnected) {
         previousFocus.focus({ preventScroll: true });
       }
     };
-  }, []);
+  }, [onClose]);
 
   return (
     <motion.section

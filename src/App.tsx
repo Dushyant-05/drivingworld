@@ -136,6 +136,7 @@ export default function App() {
 
   const { isTouchDevice, isPortrait } = useDeviceEnvironment();
   const showPortraitOverlay = gameMode === 'playing' && isTouchDevice && isPortrait;
+  const isMobilePortraitMenu = gameMode === 'menu' && isTouchDevice && isPortrait;
 
   const [settings, setSettings] = useState<GameSettings>(DEFAULT_SETTINGS);
   const [committedSettings, setCommittedSettings] = useState<GameSettings>(DEFAULT_SETTINGS);
@@ -364,7 +365,7 @@ export default function App() {
       id="simulator-viewport"
       aria-label="DrivingWorld 3D Simulator"
       className={
-        gameMode === 'playing'
+        gameMode === 'playing' || isMobilePortraitMenu
           ? 'fixed inset-0 z-40 w-full h-full overflow-hidden bg-[#090C12] select-none touch-none'
           : 'relative w-full h-dvh min-h-dvh overflow-hidden bg-[#090C12] select-none touch-pan-y'
       }
@@ -374,31 +375,49 @@ export default function App() {
         inert={isModalOpen}
         aria-hidden={isModalOpen}
       >
-        <GameCanvas
-          gameMode={gameMode}
-          cameraMode={cameraMode}
-          settings={committedSettings}
-          paused={isModalOpen}
-          getControlInputs={getControlInputs}
-          liveTelemetryRef={liveTelemetryRef}
-          onHudTick={setTelemetry}
-          resetSignal={resetSignal}
-          audioSystem={audioSystem}
-          onReady={handlePhysicsReady}
-          onStageChange={setLoadingStage}
-        />
-
-        {gameMode === 'menu' && (
-          <MainMenu
-            physicsReady={physicsReady}
-            loadingStage={loadingStage}
-            isTouchDevice={isTouchDevice}
-            isPortrait={isPortrait}
-            onStartDriving={handleStartDriving}
-            onOpenSettings={handleOpenSettings}
-            onOpenAbout={handleOpenAbout}
+        {/* Unified 3D Stage & Menu: Rotates 3D canvas & UI together into landscape on mobile portrait */}
+        <div
+          id="canvas-stage-wrapper"
+          className={
+            isMobilePortraitMenu
+              ? 'fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 origin-center rotate-90 overflow-hidden bg-[#090C12]'
+              : 'absolute inset-0 w-full h-full overflow-hidden'
+          }
+          style={
+            isMobilePortraitMenu
+              ? {
+                  width: '100dvh',
+                  height: '100dvw',
+                }
+              : undefined
+          }
+        >
+          <GameCanvas
+            gameMode={gameMode}
+            cameraMode={cameraMode}
+            settings={committedSettings}
+            paused={isModalOpen}
+            getControlInputs={getControlInputs}
+            liveTelemetryRef={liveTelemetryRef}
+            onHudTick={setTelemetry}
+            resetSignal={resetSignal}
+            audioSystem={audioSystem}
+            onReady={handlePhysicsReady}
+            onStageChange={setLoadingStage}
           />
-        )}
+
+          {gameMode === 'menu' && (
+            <MainMenu
+              physicsReady={physicsReady}
+              loadingStage={loadingStage}
+              isTouchDevice={isTouchDevice}
+              isPortrait={isPortrait}
+              onStartDriving={handleStartDriving}
+              onOpenSettings={handleOpenSettings}
+              onOpenAbout={handleOpenAbout}
+            />
+          )}
+        </div>
 
         {gameMode === 'playing' && (
           <DrivingHUD

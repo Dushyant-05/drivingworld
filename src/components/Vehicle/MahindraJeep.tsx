@@ -56,6 +56,8 @@ const _shadowLocalUp = new THREE.Vector3();
 const _planeNormalZ = new THREE.Vector3(0, 0, 1);
 const _shadowRotQuat = new THREE.Quaternion();
 const _shadowSteerQuat = new THREE.Quaternion();
+const _targetPos = new THREE.Vector3();
+const _targetQuat = new THREE.Quaternion();
 
 function drawGearLcd(
   ctx: CanvasRenderingContext2D,
@@ -100,6 +102,15 @@ export default function MahindraJeep({
   const rpmNeedleRef = useRef<THREE.Group>(null);
   const headlightSpotRef = useRef<THREE.SpotLight>(null);
   const headlightTargetRef = useRef<THREE.Object3D>(null);
+  const visualPosRef = useRef(new THREE.Vector3());
+  const visualQuatRef = useRef(new THREE.Quaternion());
+  const visualWheelOffsetsRef = useRef<[number, number, number, number]>([
+    JEEP_EQ_SUSP_OFFSET,
+    JEEP_EQ_SUSP_OFFSET,
+    JEEP_EQ_SUSP_OFFSET,
+    JEEP_EQ_SUSP_OFFSET,
+  ]);
+  const visualInitializedRef = useRef(false);
   const lastGearLabelRef = useRef<string>('');
   const liveTargetsRef = useRef<{
     brakeLampMat: THREE.MeshStandardMaterial;
@@ -487,18 +498,49 @@ export default function MahindraJeep({
     };
   }, [assets]);
 
-  useFrame((state) => {
+  useFrame((state, rawDelta) => {
     const tel = telemetryRef.current;
     const root = rootRef.current;
     if (!tel || !root) return;
 
-    root.position.set(tel.position[0], tel.position[1], tel.position[2]);
-    root.quaternion.set(
+    const dt = Math.min(rawDelta, 0.05);
+    if (dt <= 0) return;
+
+    _targetPos.set(tel.position[0], tel.position[1], tel.position[2]);
+    _targetQuat.set(
       tel.quaternion[0],
       tel.quaternion[1],
       tel.quaternion[2],
       tel.quaternion[3],
     );
+
+    if (!visualInitializedRef.current) {
+      visualPosRef.current.copy(_targetPos);
+      visualQuatRef.current.copy(_targetQuat);
+      for (let i = 0; i < 4; i++) {
+        visualWheelOffsetsRef.current[i] = tel.wheels[i].suspensionOffset;
+      }
+      visualInitializedRef.current = true;
+    } else {
+      const posLambda = 48.0;
+      const rotLambda = 52.0;
+      visualPosRef.current.x = THREE.MathUtils.damp(visualPosRef.current.x, _targetPos.x, posLambda, dt);
+      visualPosRef.current.y = THREE.MathUtils.damp(visualPosRef.current.y, _targetPos.y, posLambda, dt);
+      visualPosRef.current.z = THREE.MathUtils.damp(visualPosRef.current.z, _targetPos.z, posLambda, dt);
+      visualQuatRef.current.slerp(_targetQuat, 1 - Math.exp(-rotLambda * dt));
+
+      for (let i = 0; i < 4; i++) {
+        visualWheelOffsetsRef.current[i] = THREE.MathUtils.damp(
+          visualWheelOffsetsRef.current[i],
+          tel.wheels[i].suspensionOffset,
+          45.0,
+          dt,
+        );
+      }
+    }
+
+    root.position.copy(visualPosRef.current);
+    root.quaternion.copy(visualQuatRef.current);
 
     if (engineVibrRef.current) {
       const idleFactor = Math.max(0, 1 - tel.speedKmh / 18) * 0.00038;
@@ -528,12 +570,13 @@ export default function MahindraJeep({
 
     for (let i = 0; i < 4; i++) {
       const w = tel.wheels[i];
+      const smoothSusp = visualWheelOffsetsRef.current[i];
       const mount = wheelMountRefs.current[i];
       const steer = wheelSteerRefs.current[i];
       const spin = wheelSpinRefs.current[i];
       const wShadow = wheelShadowRefs.current[i];
       const wShadowMat = wheelShadowMatRefs.current[i];
-      const hubY = JEEP_WHEEL_MOUNTS[i][1] + w.suspensionOffset;
+      const hubY = JEEP_WHEEL_MOUNTS[i][1] + smoothSusp;
 
       if (i === 0) flY = hubY;
       else if (i === 1) frY = hubY;
@@ -552,7 +595,7 @@ export default function MahindraJeep({
           wShadow.quaternion.premultiply(_shadowSteerQuat);
         }
         wShadow.position.y = hubY - JEEP_TIRE_RADIUS + 0.025;
-        const suspCompression = w.suspensionOffset - JEEP_EQ_SUSP_OFFSET;
+        const suspCompression = smoothSusp - JEEP_EQ_SUSP_OFFSET;
         wShadowMat.opacity = w.grounded
           ? THREE.MathUtils.clamp(0.46 + suspCompression * 0.65, 0.26, 0.58)
           : 0.04;

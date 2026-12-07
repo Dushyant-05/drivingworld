@@ -44,28 +44,26 @@ export default function MainMenu({
     return () => ctx.revert();
   }, []);
 
-  const rotatePortraitMobile = isTouchDevice && isPortrait;
+  const isMobilePortrait = isTouchDevice && isPortrait;
 
   return (
     <div
       ref={containerRef}
-      className="absolute inset-0 z-35 w-full h-dvh overflow-hidden pointer-events-none select-none bg-transparent"
+      className="absolute inset-0 z-30 w-full h-full overflow-hidden pointer-events-none select-none bg-transparent"
     >
       {/* Subtle cinematic gradient overlay for text legibility over live 3D driving background */}
       <div className="absolute inset-0 bg-gradient-to-tr from-[#090C12]/80 via-[#090C12]/30 to-transparent pointer-events-none" />
 
       {/* Full-Screen Landscape Flex Container */}
       <div
-        className={`absolute inset-0 w-full h-full pointer-events-auto flex flex-col justify-between p-6 sm:p-10 lg:p-16 ${
-          rotatePortraitMobile
-            ? 'origin-center rotate-90 w-[100dvh] h-[100dvw] max-w-none max-h-none left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2'
-            : ''
-        }`}
+        className="pointer-events-auto flex flex-col justify-between absolute inset-0 w-full h-full p-6 sm:p-10 lg:p-16"
         style={
-          rotatePortraitMobile
+          isMobilePortrait
             ? {
-                width: '100dvh',
-                height: '100dvw',
+                paddingLeft: 'max(1.75rem, env(safe-area-inset-bottom))',
+                paddingRight: 'max(2rem, env(safe-area-inset-top))',
+                paddingTop: 'max(1.5rem, env(safe-area-inset-left))',
+                paddingBottom: 'max(1.5rem, env(safe-area-inset-right))',
               }
             : {
                 paddingLeft: 'max(1.5rem, env(safe-area-inset-left))',

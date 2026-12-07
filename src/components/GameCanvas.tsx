@@ -268,10 +268,28 @@ function ViewportResizeSync({ paused }: { paused: boolean }) {
     let timer2 = 0;
 
     const syncSize = () => {
-      const parent = gl.domElement.parentElement;
-      const rect = parent ? parent.getBoundingClientRect() : null;
-      const w = Math.round(rect && rect.width > 0 ? rect.width : window.innerWidth);
-      const h = Math.round(rect && rect.height > 0 ? rect.height : window.innerHeight);
+      const canvasEl = gl.domElement;
+      const r3fParent = canvasEl.parentElement;
+      const stageWrapper = r3fParent?.parentElement;
+
+      // In rotated mobile landscape viewports, getBoundingClientRect() returns the transformed AABB
+      // (swapped width/height in screen coordinates). clientWidth and clientHeight accurately provide
+      // the untransformed layout box in CSS pixels (e.g. 844x390), ensuring the canvas buffer and
+      // camera aspect ratio match the true landscape dimensions.
+      let w = 0;
+      let h = 0;
+
+      if (stageWrapper && stageWrapper.clientWidth > 0 && stageWrapper.clientHeight > 0) {
+        w = stageWrapper.clientWidth;
+        h = stageWrapper.clientHeight;
+      } else if (r3fParent && r3fParent.clientWidth > 0 && r3fParent.clientHeight > 0) {
+        w = r3fParent.clientWidth;
+        h = r3fParent.clientHeight;
+      } else if (typeof window !== 'undefined') {
+        w = window.innerWidth;
+        h = window.innerHeight;
+      }
+
       if (w <= 0 || h <= 0) return;
 
       const cur = sizeRef.current;
@@ -292,6 +310,20 @@ function ViewportResizeSync({ paused }: { paused: boolean }) {
     };
 
     syncSize();
+
+    const canvasEl = gl.domElement;
+    const targetElement = canvasEl.parentElement?.parentElement || canvasEl.parentElement;
+    const resizeObserver =
+      typeof ResizeObserver !== 'undefined' && targetElement
+        ? new ResizeObserver(() => {
+            syncSize();
+          })
+        : null;
+
+    if (resizeObserver && targetElement) {
+      resizeObserver.observe(targetElement);
+    }
+
     window.addEventListener('resize', handleDelayedSync);
     window.addEventListener('orientationchange', handleDelayedSync);
     document.addEventListener('fullscreenchange', handleDelayedSync);
@@ -301,6 +333,9 @@ function ViewportResizeSync({ paused }: { paused: boolean }) {
     return () => {
       window.clearTimeout(timer1);
       window.clearTimeout(timer2);
+      if (resizeObserver) {
+        resizeObserver.disconnect();
+      }
       window.removeEventListener('resize', handleDelayedSync);
       window.removeEventListener('orientationchange', handleDelayedSync);
       document.removeEventListener('fullscreenchange', handleDelayedSync);
