@@ -19,6 +19,7 @@ interface SkyAndLightingProps {
   graphicsQuality: GraphicsQuality;
   isMobile?: boolean;
   isSoftwareGl?: boolean;
+  adaptiveDetailRef?: React.MutableRefObject<0 | 1 | 2>;
 }
 
 const _sunRight = new THREE.Vector3().crossVectors(new THREE.Vector3(0, 1, 0), SUN_DIR).normalize();
@@ -164,6 +165,7 @@ export default function SkyAndLighting({
   graphicsQuality,
   isMobile = false,
   isSoftwareGl = false,
+  adaptiveDetailRef,
 }: SkyAndLightingProps) {
   const shadowFrustumHalf = isMobile
     ? SHADOW_FRUSTUM_HALF_MOBILE
@@ -213,11 +215,23 @@ export default function SkyAndLighting({
     }
   }, []);
 
+  const lastSnapRef = useRef<{ x: number; y: number; z: number } | null>(null);
+
   useFrame((_, delta) => {
     const dt = Math.min(delta, 0.05);
     const mat = skyMatRef.current;
     if (mat) {
       mat.uniforms.uTime.value += dt;
+      const adaptiveLevel = adaptiveDetailRef ? adaptiveDetailRef.current : 0;
+      const wantDetail =
+        graphicsQuality === 'low' ||
+        (isMobile && graphicsQuality !== 'ultra') ||
+        adaptiveLevel >= 1
+          ? 0
+          : 1;
+      if (mat.uniforms.uCloudDetail.value !== wantDetail) {
+        mat.uniforms.uCloudDetail.value = wantDetail;
+      }
     }
 
     const tel = telemetryRef.current;
@@ -246,14 +260,23 @@ export default function SkyAndLighting({
       const snappedZ =
         _sunRight.z * projR + _sunUp.z * projU + SUN_DIR.z * projD;
 
-      targetObj.position.set(snappedX, snappedY, snappedZ);
-      targetObj.updateMatrixWorld();
-      sun.position.set(
-        snappedX + SUN_OFFSET.x,
-        snappedY + SUN_OFFSET.y,
-        snappedZ + SUN_OFFSET.z,
-      );
-      sun.updateMatrixWorld();
+      const prev = lastSnapRef.current;
+      if (
+        !prev ||
+        Math.abs(prev.x - snappedX) > 1e-4 ||
+        Math.abs(prev.y - snappedY) > 1e-4 ||
+        Math.abs(prev.z - snappedZ) > 1e-4
+      ) {
+        lastSnapRef.current = { x: snappedX, y: snappedY, z: snappedZ };
+        targetObj.position.set(snappedX, snappedY, snappedZ);
+        targetObj.updateMatrixWorld();
+        sun.position.set(
+          snappedX + SUN_OFFSET.x,
+          snappedY + SUN_OFFSET.y,
+          snappedZ + SUN_OFFSET.z,
+        );
+        sun.updateMatrixWorld();
+      }
     }
   }, 0);
 

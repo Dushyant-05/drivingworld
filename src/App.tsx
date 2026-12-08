@@ -370,27 +370,27 @@ export default function App() {
           : 'relative w-full h-dvh min-h-dvh overflow-hidden bg-[#090C12] select-none touch-pan-y'
       }
     >
+      {/* Unified 3D Stage, Menu & Modals: Rotates 3D canvas, MainMenu, Settings & About together into landscape on mobile portrait */}
       <div
-        className="contents"
-        inert={isModalOpen}
-        aria-hidden={isModalOpen}
+        id="canvas-stage-wrapper"
+        className={
+          isMobilePortraitMenu
+            ? 'fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 origin-center rotate-90 overflow-hidden bg-[#090C12]'
+            : 'absolute inset-0 w-full h-full overflow-hidden'
+        }
+        style={
+          isMobilePortraitMenu
+            ? {
+                width: '100dvh',
+                height: '100dvw',
+              }
+            : undefined
+        }
       >
-        {/* Unified 3D Stage & Menu: Rotates 3D canvas & UI together into landscape on mobile portrait */}
         <div
-          id="canvas-stage-wrapper"
-          className={
-            isMobilePortraitMenu
-              ? 'fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 origin-center rotate-90 overflow-hidden bg-[#090C12]'
-              : 'absolute inset-0 w-full h-full overflow-hidden'
-          }
-          style={
-            isMobilePortraitMenu
-              ? {
-                  width: '100dvh',
-                  height: '100dvw',
-                }
-              : undefined
-          }
+          className="contents"
+          inert={isModalOpen}
+          aria-hidden={isModalOpen}
         >
           <GameCanvas
             gameMode={gameMode}
@@ -419,6 +419,35 @@ export default function App() {
           )}
         </div>
 
+        {activeModal === 'settings' && (
+          <SettingsModal
+            key="settings-screen"
+            settings={settings}
+            cameraMode={cameraMode}
+            isTouchDevice={isTouchDevice}
+            isSimulatedLandscape={isMobilePortraitMenu}
+            onChange={setSettings}
+            onCameraModeChange={setCameraMode}
+            onResetDefaults={handleResetDefaults}
+            onClose={handleCloseModal}
+          />
+        )}
+
+        {activeModal === 'about' && (
+          <AboutModal
+            key="about-screen"
+            isTouchDevice={isTouchDevice}
+            isSimulatedLandscape={isMobilePortraitMenu}
+            onClose={handleCloseModal}
+          />
+        )}
+      </div>
+
+      <div
+        className="contents"
+        inert={isModalOpen}
+        aria-hidden={isModalOpen}
+      >
         {gameMode === 'playing' && (
           <DrivingHUD
             telemetry={telemetry}
@@ -466,27 +495,6 @@ export default function App() {
             Back to Menu
           </button>
         </div>
-      )}
-
-      {activeModal === 'settings' && (
-        <SettingsModal
-          key="settings-screen"
-          settings={settings}
-          cameraMode={cameraMode}
-          isTouchDevice={isTouchDevice}
-          onChange={setSettings}
-          onCameraModeChange={setCameraMode}
-          onResetDefaults={handleResetDefaults}
-          onClose={handleCloseModal}
-        />
-      )}
-
-      {activeModal === 'about' && (
-        <AboutModal
-          key="about-screen"
-          isTouchDevice={isTouchDevice}
-          onClose={handleCloseModal}
-        />
       )}
     </section>
   );

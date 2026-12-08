@@ -1,4 +1,5 @@
 'use client';
+/* eslint-disable react-hooks/immutability */
 
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
@@ -8,7 +9,8 @@ import { RapierSportsCarController } from '@/src/physics/vehiclePhysics';
 import { roadSpline } from '@/src/world/roadSpline';
 import { queryRiver } from '@/src/world/riverMath';
 import { ASSAM_PONDS } from '@/src/world/terrainMath';
-import { getRenderProfile } from '@/src/systems/webglDetect';
+import { getRenderProfile, type HardwareTier } from '@/src/systems/webglDetect';
+import type { GraphicsQuality } from '@/src/types/game';
 import type { EngineAudioSystem } from '@/src/systems/audioEngine';
 import type {
   CameraMode,
@@ -85,6 +87,9 @@ function PhysicsSimulation({
   const lastResetRef = useRef(resetSignal);
   const lastHudSnapshotRef = useRef<HudSnapshot | null>(null);
   const backgroundCollidersDoneRef = useRef(false);
+  const menuSettleFramesRef = useRef(0);
+  const wasPlayingRef = useRef(false);
+  const audioSilencedRef = useRef(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -165,19 +170,27 @@ function PhysicsSimulation({
   }, [resetSignal, onHudTick, telemetryRef, liveTelemetryRef, physicsEnvRef]);
 
   useEffect(() => {
-    if (!paused) return;
-    const tel = telemetryRef.current;
-    audioSystem.update(
-      tel?.rpm ?? 800,
-      0,
-      0,
-      0,
-      false,
-      false,
-      tel?.regionName ?? 'Assam Countryside',
-      999,
-    );
-  }, [paused, audioSystem, telemetryRef]);
+    if (gameMode === 'playing' && !paused) {
+      wasPlayingRef.current = true;
+      audioSilencedRef.current = false;
+      return;
+    }
+
+    if (!audioSilencedRef.current) {
+      audioSilencedRef.current = true;
+      const tel = telemetryRef.current;
+      audioSystem.update(
+        tel?.rpm ?? 800,
+        0,
+        0,
+        0,
+        false,
+        false,
+        tel?.regionName ?? 'Assam Countryside',
+        999,
+      );
+    }
+  }, [gameMode, paused, audioSystem, telemetryRef]);
 
   useFrame((_, rawDelta) => {
     if (paused) return;
@@ -192,11 +205,18 @@ function PhysicsSimulation({
       }
     }
 
-    const inputs =
-      gameMode === 'playing'
-        ? getControlInputs()
-        : MENU_CONTROL_INPUTS;
+    if (gameMode !== 'playing') {
+      // Allow initial boot suspension settling & background collider streaming, then hold idle pose cleanly
+      if (wasPlayingRef.current) return;
+      if (backgroundCollidersDoneRef.current && menuSettleFramesRef.current >= 12) return;
+      menuSettleFramesRef.current += 1;
+      ctrl.stepFrame(Math.min(rawDelta, 1 / 60), MENU_CONTROL_INPUTS);
+      telemetryRef.current = ctrl.telemetry;
+      if (liveTelemetryRef) liveTelemetryRef.current = ctrl.telemetry;
+      return;
+    }
 
+    const inputs = getControlInputs();
     ctrl.stepFrame(rawDelta, inputs);
     telemetryRef.current = ctrl.telemetry;
     if (liveTelemetryRef) liveTelemetryRef.current = ctrl.telemetry;
@@ -217,12 +237,10 @@ function PhysicsSimulation({
       ctrl.telemetry.driftFactor,
       ctrl.telemetry.speedKmh,
       ctrl.telemetry.isBraking,
-      gameMode === 'playing',
+      true,
       ctrl.telemetry.regionName,
       distToWater,
     );
-
-    if (gameMode !== 'playing') return;
 
     hudTimerRef.current += rawDelta;
     const t = ctrl.telemetry;
@@ -347,23 +365,91 @@ function ViewportResizeSync({ paused }: { paused: boolean }) {
   return null;
 }
 
-function RenderConfigSync({
-  targetDpr,
+function AdaptivePerformanceController({
+  baseMaxDpr,
   frameRateLimit,
   paused,
+  gameMode,
+  shadowsEnabled,
+  graphicsQuality,
+  hardwareTier,
+  isMobile,
+  isSoftwareGl,
+  sceneStage,
+  resetSignal,
+  adaptiveDetailRef,
+  telemetryRef,
 }: {
-  targetDpr: number;
+  baseMaxDpr: number;
   frameRateLimit: FrameRateLimit;
   paused: boolean;
+  gameMode: GameMode;
+  shadowsEnabled: boolean;
+  graphicsQuality: GraphicsQuality;
+  hardwareTier: HardwareTier;
+  isMobile: boolean;
+  isSoftwareGl: boolean;
+  sceneStage: number;
+  resetSignal: number;
+  adaptiveDetailRef: React.MutableRefObject<0 | 1 | 2>;
+  telemetryRef: React.MutableRefObject<VehicleTelemetry | null>;
 }) {
-  const { setDpr, invalidate } = useThree();
+  const { gl, scene, camera, setDpr, invalidate } = useThree();
+  const emaMsRef = useRef(16.67);
+  const badElapsedRef = useRef(0);
+  const goodElapsedRef = useRef(0);
+  const lastSwitchTimeRef = useRef(0);
+  const appliedDprRef = useRef(0);
+  const frameCountRef = useRef(0);
+  const shadowFrameCounterRef = useRef(0);
+  const forceShadowFramesRef = useRef(20);
+  const lastShadowPosRef = useRef<{ x: number; z: number } | null>(null);
+  const prewarmedRef = useRef(false);
 
+  // Force shadow refresh whenever world staging, mode, settings, or reset changes
   useEffect(() => {
-    setDpr(targetDpr);
-    if (!paused) {
-      invalidate();
+    forceShadowFramesRef.current = Math.max(forceShadowFramesRef.current, 6);
+    if (shadowsEnabled) {
+      gl.shadowMap.autoUpdate = false;
+      gl.shadowMap.needsUpdate = true;
     }
-  }, [setDpr, invalidate, targetDpr, paused]);
+  }, [gl, shadowsEnabled, sceneStage, gameMode, resetSignal, graphicsQuality]);
+
+  // Pre-compile WebGL shaders once all 5 stages have mounted on hardware WebGL to prevent mid-drive hitches
+  useEffect(() => {
+    if (sceneStage < 5 || prewarmedRef.current || isSoftwareGl) return;
+    prewarmedRef.current = true;
+    const raf = window.requestAnimationFrame(() => {
+      try {
+        const renderer = gl as THREE.WebGLRenderer & {
+          compileAsync?: (s: THREE.Object3D, c: THREE.Camera) => Promise<void>;
+        };
+        if (typeof renderer.compileAsync === 'function') {
+          void renderer.compileAsync(scene, camera).catch(() => {});
+        } else {
+          gl.compile(scene, camera);
+        }
+      } catch {
+        // Ignore non-fatal compile prewarm errors on restricted drivers
+      }
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [gl, scene, camera, sceneStage, isSoftwareGl]);
+
+  // Reset adaptive pressure if base DPR setting explicitly changes
+  useEffect(() => {
+    const mult =
+      adaptiveDetailRef.current === 2 ? 0.75 : adaptiveDetailRef.current === 1 ? 0.86 : 1;
+    const minFloor = isSoftwareGl ? 0.5 : isMobile ? 0.72 : 0.85;
+    const nextDpr = Number(
+      Math.max(minFloor, Math.min(2.5, baseMaxDpr * mult)).toFixed(2),
+    );
+    if (appliedDprRef.current !== nextDpr) {
+      appliedDprRef.current = nextDpr;
+      setDpr(nextDpr);
+      if (!paused) invalidate();
+    }
+  }, [baseMaxDpr, isMobile, isSoftwareGl, setDpr, invalidate, paused, adaptiveDetailRef]);
 
   useEffect(() => {
     if (paused) return;
@@ -388,6 +474,127 @@ function RenderConfigSync({
     rafId = window.requestAnimationFrame(tick);
     return () => window.cancelAnimationFrame(rafId);
   }, [frameRateLimit, invalidate, paused]);
+
+  useFrame((_, rawDelta) => {
+    if (paused) return;
+
+    const dtMs = rawDelta * 1000;
+    frameCountRef.current += 1;
+
+    // 1. Controlled Shadow Map Cadence (drastically reduces redundant shadow passes)
+    if (shadowsEnabled) {
+      gl.shadowMap.autoUpdate = false;
+      shadowFrameCounterRef.current += 1;
+
+      let triggerShadow = false;
+      if (forceShadowFramesRef.current > 0) {
+        forceShadowFramesRef.current -= 1;
+        triggerShadow = true;
+      } else {
+        const tel = telemetryRef.current;
+        const px = tel ? tel.position[0] : 0;
+        const pz = tel ? tel.position[2] : 0;
+        const prevPos = lastShadowPosRef.current;
+        const movedFar =
+          prevPos !== null && Math.hypot(px - prevPos.x, pz - prevPos.z) > 12;
+
+        if (movedFar) {
+          triggerShadow = true;
+        } else if (gameMode !== 'playing') {
+          // Idle menu: static hero Jeep; occasional refresh keeps passing traffic shadows accurate
+          if (shadowFrameCounterRef.current % 45 === 0) {
+            triggerShadow = true;
+          }
+        } else {
+          const level = adaptiveDetailRef.current;
+          const cadence =
+            level >= 2
+              ? 3
+              : level === 1 || isMobile || hardwareTier === 'low' || graphicsQuality === 'medium'
+                ? 2
+                : 1;
+          if (shadowFrameCounterRef.current % cadence === 0) {
+            triggerShadow = true;
+          }
+        }
+
+        if (triggerShadow || !prevPos) {
+          lastShadowPosRef.current = { x: px, z: pz };
+        }
+      }
+
+      if (triggerShadow) {
+        gl.shadowMap.needsUpdate = true;
+      }
+    }
+
+    // 2. Hysteresis-protected Rolling EMA Adaptive Regulator (hardware WebGL active gameplay)
+    if (
+      isSoftwareGl ||
+      sceneStage < 5 ||
+      frameCountRef.current < 30 ||
+      dtMs <= 0 ||
+      dtMs > 220
+    ) {
+      return;
+    }
+
+    emaMsRef.current = emaMsRef.current * 0.9 + dtMs * 0.1;
+    const ema = emaMsRef.current;
+    const nowSec = performance.now() * 0.001;
+    const targetFrameBudget =
+      typeof frameRateLimit === 'number' && frameRateLimit <= 30 ? 37 : 27;
+
+    if (ema > targetFrameBudget) {
+      badElapsedRef.current += rawDelta;
+      goodElapsedRef.current = 0;
+    } else if (ema < 17.5) {
+      goodElapsedRef.current += rawDelta;
+      badElapsedRef.current = Math.max(0, badElapsedRef.current - rawDelta * 0.5);
+    } else {
+      badElapsedRef.current = Math.max(0, badElapsedRef.current - rawDelta * 0.35);
+      goodElapsedRef.current = Math.max(0, goodElapsedRef.current - rawDelta * 0.35);
+    }
+
+    const level = adaptiveDetailRef.current;
+    if (
+      badElapsedRef.current >= 1.8 &&
+      level < 2 &&
+      nowSec - lastSwitchTimeRef.current >= 2.8
+    ) {
+      const nextLevel = (level + 1) as 0 | 1 | 2;
+      adaptiveDetailRef.current = nextLevel;
+      badElapsedRef.current = 0;
+      lastSwitchTimeRef.current = nowSec;
+      const mult = nextLevel === 2 ? 0.75 : 0.86;
+      const minFloor = isMobile ? 0.72 : 0.85;
+      const nextDpr = Number(
+        Math.max(minFloor, Math.min(2.5, baseMaxDpr * mult)).toFixed(2),
+      );
+      if (appliedDprRef.current !== nextDpr) {
+        appliedDprRef.current = nextDpr;
+        setDpr(nextDpr);
+      }
+    } else if (
+      goodElapsedRef.current >= 4.2 &&
+      level > 0 &&
+      nowSec - lastSwitchTimeRef.current >= 4.0
+    ) {
+      const nextLevel = (level - 1) as 0 | 1 | 2;
+      adaptiveDetailRef.current = nextLevel;
+      goodElapsedRef.current = 0;
+      lastSwitchTimeRef.current = nowSec;
+      const mult = nextLevel === 1 ? 0.86 : 1;
+      const minFloor = isMobile ? 0.72 : 0.85;
+      const nextDpr = Number(
+        Math.max(minFloor, Math.min(2.5, baseMaxDpr * mult)).toFixed(2),
+      );
+      if (appliedDprRef.current !== nextDpr) {
+        appliedDprRef.current = nextDpr;
+        setDpr(nextDpr);
+      }
+    }
+  });
 
   return null;
 }
@@ -424,6 +631,7 @@ const GameCanvas = memo(function GameCanvas({
   const [canvasReady, setCanvasReady] = useState(false);
   const [sceneStage, setSceneStage] = useState<1 | 2 | 3 | 4 | 5>(1);
   const physicsEnvRef = useRef<PhysicsEnvironment | null>(null);
+  const adaptiveDetailRef = useRef<0 | 1 | 2>(0);
 
   useEffect(() => {
     if (!canvasReady) return;
@@ -491,14 +699,16 @@ const GameCanvas = memo(function GameCanvas({
     ? 512
     : isMobile
       ? settings.graphicsQuality === 'ultra'
-        ? 2048
+        ? 1536
         : settings.graphicsQuality === 'high'
-          ? 1024
+          ? renderProfile.hardwareTier === 'low'
+            ? 512
+            : 1024
           : 512
       : settings.graphicsQuality === 'ultra'
-        ? 4096
+        ? 2048
         : settings.graphicsQuality === 'high'
-          ? Math.max(2048, renderProfile.shadowMapSize)
+          ? Math.min(2048, Math.max(1024, renderProfile.shadowMapSize))
           : settings.graphicsQuality === 'medium'
             ? 1024
             : 512;
@@ -562,6 +772,8 @@ const GameCanvas = memo(function GameCanvas({
           }
           gl.outputColorSpace = THREE.SRGBColorSpace;
           gl.shadowMap.type = isMobile ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
+          gl.shadowMap.autoUpdate = false;
+          gl.shadowMap.needsUpdate = true;
           const canvas = gl.domElement;
           canvas.addEventListener('webglcontextlost', (e) => {
             e.preventDefault();
@@ -569,6 +781,7 @@ const GameCanvas = memo(function GameCanvas({
           });
           canvas.addEventListener('webglcontextrestored', () => {
             setContextLost(false);
+            gl.shadowMap.needsUpdate = true;
           });
           setCanvasReady(true);
         }}
@@ -581,12 +794,14 @@ const GameCanvas = memo(function GameCanvas({
           graphicsQuality={settings.graphicsQuality}
           isMobile={isMobile}
           isSoftwareGl={renderProfile.isSoftwareGl}
+          adaptiveDetailRef={adaptiveDetailRef}
         />
 
         <TerrainMesh
           telemetryRef={telemetryRef}
           graphicsQuality={settings.graphicsQuality}
           isMobile={isMobile}
+          adaptiveDetailRef={adaptiveDetailRef}
         />
         <MountainRoad isMobile={isMobile} />
 
@@ -607,6 +822,7 @@ const GameCanvas = memo(function GameCanvas({
         {/* Priority 4: AI Highway Traffic */}
         {sceneStage >= 4 && (
           <IndianTraffic
+            gameMode={gameMode}
             telemetryRef={telemetryRef}
             physicsEnvRef={physicsEnvRef}
             physicsReady={physicsReady}
@@ -646,10 +862,20 @@ const GameCanvas = memo(function GameCanvas({
         />
 
         <ViewportResizeSync paused={paused} />
-        <RenderConfigSync
-          targetDpr={effectiveMaxDpr}
+        <AdaptivePerformanceController
+          baseMaxDpr={effectiveMaxDpr}
           frameRateLimit={settings.frameRateLimit}
           paused={paused}
+          gameMode={gameMode}
+          shadowsEnabled={shadowsEnabled}
+          graphicsQuality={settings.graphicsQuality}
+          hardwareTier={renderProfile.hardwareTier}
+          isMobile={isMobile}
+          isSoftwareGl={renderProfile.isSoftwareGl}
+          sceneStage={sceneStage}
+          resetSignal={resetSignal}
+          adaptiveDetailRef={adaptiveDetailRef}
+          telemetryRef={telemetryRef}
         />
 
         <PhysicsSimulation

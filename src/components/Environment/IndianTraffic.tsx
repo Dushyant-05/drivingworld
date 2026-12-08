@@ -5,7 +5,7 @@ import * as THREE from 'three';
 import { useFrame } from '@react-three/fiber';
 import type RAPIER from '@dimforge/rapier3d-compat';
 import type { PhysicsEnvironment } from '@/src/physics/rapierWorld';
-import type { VehicleTelemetry } from '@/src/types/game';
+import type { GameMode, VehicleTelemetry } from '@/src/types/game';
 import {
   IndianTrafficManager,
   TRAFFIC_UNIT_COUNT,
@@ -13,7 +13,6 @@ import {
   type TrafficUnitSpec,
   type TrafficVehicleKind,
 } from '@/src/world/trafficSystem';
-import { roadSpline } from '@/src/world/roadSpline';
 import {
   acquireSharedVehicleResources,
   DetailedVehicleMesh,
@@ -21,6 +20,7 @@ import {
 } from './vehicleModels';
 
 interface IndianTrafficProps {
+  gameMode: GameMode;
   telemetryRef: React.MutableRefObject<VehicleTelemetry | null>;
   physicsEnvRef: React.MutableRefObject<PhysicsEnvironment | null>;
   physicsReady: boolean;
@@ -116,6 +116,7 @@ function TrafficVehicleModel({
 }
 
 export default function IndianTraffic({
+  gameMode,
   telemetryRef,
   physicsEnvRef,
   physicsReady,
@@ -219,7 +220,46 @@ export default function IndianTraffic({
     };
   }, [physicsReady, physicsEnvRef, trafficManager]);
 
+  // Sync static visibility culling and disable active colliders whenever returning to or booting into menu
+  useEffect(() => {
+    if (gameMode === 'playing') return;
+
+    const tel = telemetryRef.current;
+    const px = tel ? tel.position[0] : 0;
+    const pz = tel ? tel.position[2] : 0;
+    const visRadiusSq = isMobile ? 300 * 300 : 420 * 420;
+    const units = trafficManager.units;
+    const handles = rapierHandlesRef.current;
+
+    for (let i = 0; i < units.length; i++) {
+      const u = units[i];
+      const dx = u.position.x - px;
+      const dz = u.position.z - pz;
+      const isVisible = dx * dx + dz * dz < visRadiusSq;
+      const grp = groupRefs.current[i];
+      if (grp) {
+        grp.visible = isVisible;
+        if (isVisible) {
+          grp.position.copy(u.position);
+          grp.quaternion.copy(u.quaternion);
+        }
+      }
+      const cShadow = contactShadowRefs.current[i];
+      if (cShadow) {
+        cShadow.visible = false;
+      }
+      const handle = handles[i];
+      if (handle && handle.enabled) {
+        handle.collider.setEnabled(false);
+        handle.enabled = false;
+      }
+    }
+  }, [gameMode, physicsReady, isMobile, telemetryRef, trafficManager]);
+
   useFrame((_, rawDelta) => {
+    if (gameMode !== 'playing') return;
+
+    const dt = Math.min(rawDelta, 0.05);
     const tel = telemetryRef.current;
     if (tel) {
       _playerInput.position = tel.position;
@@ -233,7 +273,7 @@ export default function IndianTraffic({
       _playerInput.speedKmh = undefined;
     }
 
-    trafficManager.step(rawDelta, _playerInput);
+    trafficManager.step(dt, _playerInput);
 
     const px = _playerInput.position[0];
     const pz = _playerInput.position[2];

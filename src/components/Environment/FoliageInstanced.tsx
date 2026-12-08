@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
 import { useFrame, useThree } from '@react-three/fiber';
 import { createFoliageTextureSet } from '@/src/systems/proceduralTextures';
@@ -22,7 +22,6 @@ interface FoliageInstancedProps {
 const CELL_SIZE = 200;
 const GRID_COLS = Math.ceil(WORLD_BOUNDS.size / CELL_SIZE);
 const GRID_ROWS = Math.ceil(WORLD_BOUNDS.size / CELL_SIZE);
-const UPDATE_STEP_METERS = 64;
 
 interface SpatialFloraIndex {
   count: number;
@@ -2715,8 +2714,49 @@ export default function FoliageInstanced({
     [runLodTask],
   );
 
+  const zeroDeferredFoliageCounts = useMemo(
+    () => () => {
+      const deferredRefs = [
+        pineTrunkRef.current,
+        pineCanopyRef.current,
+        spruceTrunkRef.current,
+        spruceCanopyRef.current,
+        firTrunkRef.current,
+        firCanopyRef.current,
+        rhodoTrunkRef.current,
+        rhodoCanopyRef.current,
+        fallenLogRef.current,
+        reedRef.current,
+        bambooStalkRef.current,
+        bambooLeafRef.current,
+        betelTrunkRef.current,
+        betelCrownRef.current,
+        coconutTrunkRef.current,
+        coconutCrownRef.current,
+        bananaStemRef.current,
+        bananaLeafRef.current,
+        teaBushRef.current,
+        broadleafFarRef.current,
+        broadleafSpreadFarRef.current,
+        jungleFarRef.current,
+        albiziaFarRef.current,
+        hillFarRef.current,
+        pineFarRef.current,
+        spruceFarRef.current,
+        firFarRef.current,
+        rhodoFarRef.current,
+      ];
+      for (let i = 0; i < deferredRefs.length; i++) {
+        const m = deferredRefs[i];
+        if (m) m.count = 0;
+      }
+    },
+    [],
+  );
+
   const syncCoreMountLOD = useMemo(
     () => (px: number, pz: number, quality: GraphicsQuality, mobile: boolean) => {
+      zeroDeferredFoliageCounts();
       const coreTasks = [0, 25, 1, 2, 3, 15, 22, 28, 17];
       for (let i = 0; i < coreTasks.length; i++) {
         runLodTask(coreTasks[i], px, pz, quality, mobile);
@@ -2729,23 +2769,23 @@ export default function FoliageInstanced({
         mobile,
       };
     },
-    [runLodTask],
+    [runLodTask, zeroDeferredFoliageCounts],
   );
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     populateStaticRocks(worldProps.rocks, rockRef.current);
     populateStaticRocks(worldProps.rockOutcrops, rockOutcropRef.current);
     populateStaticRocks(worldProps.smallStones, smallStoneRef.current);
-  }, [worldProps]);
+  }, [worldProps, geos, mats]);
 
-  // Initial sync on mount or graphics quality change
-  useEffect(() => {
+  // Initial sync synchronously before first WebGL frame (prevents uninitialized (0,0,0) road trees)
+  useLayoutEffect(() => {
     const tel = telemetryRef.current;
     const px = tel ? tel.position[0] : 0;
     const pz = tel ? tel.position[2] : 0;
     lastSyncPosRef.current = { x: px, z: pz, quality: graphicsQuality, isMobile };
     syncCoreMountLOD(px, pz, graphicsQuality, isMobile);
-  }, [graphicsQuality, isMobile, syncCoreMountLOD, telemetryRef]);
+  }, [graphicsQuality, isMobile, syncCoreMountLOD, telemetryRef, geos, mats, worldProps]);
 
   useFrame((_, delta) => {
     if (windUniformRef.current) {

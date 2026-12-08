@@ -32,6 +32,7 @@ interface TerrainMeshProps {
   telemetryRef: React.MutableRefObject<VehicleTelemetry | null>;
   graphicsQuality?: GraphicsQuality;
   isMobile?: boolean;
+  adaptiveDetailRef?: React.MutableRefObject<0 | 1 | 2>;
 }
 
 const MAX_CACHED_CHUNKS = 30;
@@ -362,7 +363,7 @@ function applyWaterShader(
   waterTimeUniform: { value: number },
   isPond: boolean,
 ) {
-  mat.customProgramCacheKey = () => (isPond ? 'openroad_pond_v6' : 'openroad_river_v6');
+  mat.customProgramCacheKey = () => (isPond ? 'drivingworld_pond_v6' : 'drivingworld_river_v6');
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uWaterTime = waterTimeUniform;
     shader.vertexShader = shader.vertexShader
@@ -567,6 +568,7 @@ export default function TerrainMesh({
   telemetryRef,
   graphicsQuality = 'high',
   isMobile = false,
+  adaptiveDetailRef,
 }: TerrainMeshProps) {
   const { gl } = useThree();
   const distantMatRef = useRef<THREE.MeshStandardMaterial>(null);
@@ -614,7 +616,7 @@ export default function TerrainMesh({
       polygonOffsetFactor: 3,
       polygonOffsetUnits: 3,
     });
-    tMat.customProgramCacheKey = () => 'openroad_terrain_v6';
+    tMat.customProgramCacheKey = () => 'drivingworld_terrain_v6';
     tMat.onBeforeCompile = (shader) => {
       shader.uniforms.uTerrainTime = tTimeUniform;
       shader.vertexShader = shader.vertexShader
@@ -1004,7 +1006,7 @@ export default function TerrainMesh({
     const dMat = distantMatRef.current;
     if (dMat) {
       dMat.customProgramCacheKey = () =>
-        isMobile ? 'openroad_distant_m_v2' : 'openroad_distant_v2';
+        isMobile ? 'drivingworld_distant_m_v2' : 'drivingworld_distant_v2';
       dMat.onBeforeCompile = (shader) => {
         shader.vertexShader = shader.vertexShader
           .replace(

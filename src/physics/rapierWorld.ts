@@ -584,10 +584,6 @@ export async function createPhysicsWorld(
     }
   }
 
-  // Hero landmarks, bridge piers, and perimeter walls should always be built synchronously cleanly
-  const addSyncBox = addBoxColliderNow;
-  void addSyncBox;
-
   // 7. Outer Valley Basin Perimeter Containment Walls (prevents falling off 3.2km terrain edge)
   const edgeInset = 24;
   const halfWorld = WORLD_BOUNDS.size * 0.5;

@@ -104,6 +104,113 @@ function buildPart(
   return geo;
 }
 
+interface BatchedMeshSlot {
+  slot: string;
+  geo: THREE.BufferGeometry;
+  castShadow: boolean;
+  receiveShadow: boolean;
+}
+
+const _sbPos = new THREE.Vector3();
+const _sbEuler = new THREE.Euler(0, 0, 0, 'XYZ');
+const _sbQuat = new THREE.Quaternion();
+const _sbScale = new THREE.Vector3();
+const _sbMat4 = new THREE.Matrix4();
+
+class SlotBatcher {
+  private buckets = new Map<
+    string,
+    { slot: string; parts: THREE.BufferGeometry[]; castShadow: boolean; receiveShadow: boolean }
+  >();
+
+  add(
+    slot: string,
+    geo: THREE.BufferGeometry,
+    pos: readonly [number, number, number] = [0, 0, 0],
+    rot: readonly [number, number, number] = [0, 0, 0],
+    scale: readonly [number, number, number] = [1, 1, 1],
+    castShadow = false,
+    receiveShadow = false,
+    parentMatrix?: THREE.Matrix4,
+  ) {
+    const g = geo.index ? geo.toNonIndexed() : geo.clone();
+    if (!g.getAttribute('normal')) g.computeVertexNormals();
+    if (!g.getAttribute('uv')) {
+      const cnt = g.getAttribute('position').count;
+      g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(cnt * 2), 2));
+    }
+    for (const attr of Object.keys(g.attributes)) {
+      if (attr !== 'position' && attr !== 'normal' && attr !== 'uv') {
+        g.deleteAttribute(attr);
+      }
+    }
+    _sbPos.set(pos[0], pos[1], pos[2]);
+    _sbEuler.set(rot[0], rot[1], rot[2], 'XYZ');
+    _sbQuat.setFromEuler(_sbEuler);
+    _sbScale.set(scale[0], scale[1], scale[2]);
+    _sbMat4.compose(_sbPos, _sbQuat, _sbScale);
+    if (parentMatrix) {
+      _sbMat4.premultiply(parentMatrix);
+    }
+    g.applyMatrix4(_sbMat4);
+
+    let b = this.buckets.get(slot);
+    if (!b) {
+      b = { slot, parts: [], castShadow, receiveShadow };
+      this.buckets.set(slot, b);
+    } else {
+      if (castShadow) b.castShadow = true;
+      if (receiveShadow) b.receiveShadow = true;
+    }
+    b.parts.push(g);
+  }
+
+  build(): BatchedMeshSlot[] {
+    const out: BatchedMeshSlot[] = [];
+    for (const b of this.buckets.values()) {
+      out.push({
+        slot: b.slot,
+        geo: mergeNormGeos(b.parts),
+        castShadow: b.castShadow,
+        receiveShadow: b.receiveShadow,
+      });
+    }
+    return out;
+  }
+}
+
+const BatchedStructure = memo(function BatchedStructure({
+  s,
+  slots,
+  mats,
+  disableSmallShadows = false,
+  applyScale = true,
+}: {
+  s: StructurePlacement;
+  slots: BatchedMeshSlot[];
+  mats: Record<string, THREE.Material>;
+  disableSmallShadows?: boolean;
+  applyScale?: boolean;
+}) {
+  return (
+    <group position={s.position} rotation={[0, s.rotationY, 0]} scale={applyScale ? s.scale : 1}>
+      {slots.map((sl) => {
+        const mat = mats[sl.slot];
+        if (!mat) return null;
+        return (
+          <mesh
+            key={sl.slot}
+            geometry={sl.geo}
+            material={mat}
+            castShadow={sl.castShadow && !(disableSmallShadows && sl.slot === 'minor')}
+            receiveShadow={sl.receiveShadow}
+          />
+        );
+      })}
+    </group>
+  );
+});
+
 interface ArchMaterials {
   gableGeo: THREE.BufferGeometry;
   timberDark: THREE.MeshStandardMaterial;
@@ -130,6 +237,7 @@ interface ArchMaterials {
     params: THREE.MeshStandardMaterialParameters,
   ) => THREE.MeshStandardMaterial;
   geoPool: (key: string, factory: () => THREE.BufferGeometry) => THREE.BufferGeometry;
+  batchPool: (key: string, builder: (b: SlotBatcher) => void) => BatchedMeshSlot[];
   box: (w: number, h: number, d: number) => THREE.BufferGeometry;
   cyl: (rt: number, rb: number, h: number, seg?: number) => THREE.BufferGeometry;
   cone: (r: number, h: number, seg?: number) => THREE.BufferGeometry;
@@ -353,32 +461,45 @@ function getCrossBraceBayGeo(arch: ArchMaterials, span: number, height: number):
   });
 }
 
-const WindowUnit = memo(function WindowUnit({
-  pos,
+function makeParentMat4(
+  pos: readonly [number, number, number],
   rotY = 0,
-  w = 1.0,
-  h = 1.0,
-  hasShutters = false,
-  shutterOpen = true,
-  shutterMat,
-  hasHood = true,
-  hasGrille = true,
-  arch,
-  emissiveWarm = false,
-}: {
-  pos: readonly [number, number, number];
-  rotY?: number;
-  w?: number;
-  h?: number;
-  hasShutters?: boolean;
-  shutterOpen?: boolean;
-  shutterMat?: THREE.MeshStandardMaterial;
-  hasHood?: boolean;
-  hasGrille?: boolean;
-  arch: ArchMaterials;
-  emissiveWarm?: boolean;
-}) {
-  const sMat = shutterMat ?? arch.shutterGreen;
+): THREE.Matrix4 {
+  return new THREE.Matrix4().compose(
+    new THREE.Vector3(pos[0], pos[1], pos[2]),
+    new THREE.Quaternion().setFromEuler(new THREE.Euler(0, rotY, 0)),
+    new THREE.Vector3(1, 1, 1),
+  );
+}
+
+function addWindowUnitToBatch(
+  b: SlotBatcher,
+  arch: ArchMaterials,
+  {
+    pos,
+    rotY = 0,
+    w = 1.0,
+    h = 1.0,
+    hasShutters = false,
+    shutterOpen = true,
+    shutterSlot = 'shutter',
+    hasHood = true,
+    hasGrille = true,
+    emissiveWarm = false,
+  }: {
+    pos: readonly [number, number, number];
+    rotY?: number;
+    w?: number;
+    h?: number;
+    hasShutters?: boolean;
+    shutterOpen?: boolean;
+    shutterSlot?: string;
+    hasHood?: boolean;
+    hasGrille?: boolean;
+    emissiveWarm?: boolean;
+  },
+) {
+  const pm = makeParentMat4(pos, rotY);
   const frameGeo = arch.geoPool(`win-frame:${w.toFixed(2)}:${h.toFixed(2)}:${hasHood ? 1 : 0}`, () => {
     const parts: THREE.BufferGeometry[] = [
       buildPart(new THREE.BoxGeometry(w, h, 0.08)),
@@ -407,50 +528,60 @@ const WindowUnit = memo(function WindowUnit({
     return mergeNormGeos(parts);
   });
 
-  return (
-    <group position={pos} rotation={[0, rotY, 0]}>
-      <mesh geometry={frameGeo} material={arch.timberDark} castShadow={false} />
-      <mesh
-        position={[0, 0, 0.025]}
-        geometry={arch.box(w * 0.78, h * 0.78, 0.05)}
-        material={emissiveWarm ? arch.windowWarm : arch.windowGlass}
-      />
-      <mesh geometry={mullionGeo} material={arch.timberMid} />
-      <mesh
-        position={[0, -h * 0.5 - 0.035, 0.05]}
-        geometry={arch.box(w + 0.22, 0.07, 0.18)}
-        material={arch.stoneSill}
-      />
-      {hasShutters &&
-        [-1, 1].map((side, i) => (
-          <mesh
-            key={i}
-            position={[
-              shutterOpen ? side * (w * 0.68) : side * (w * 0.21),
-              0,
-              shutterOpen ? 0.04 : 0.06,
-            ]}
-            geometry={arch.box(w * 0.36, h * 0.84, 0.04)}
-            material={sMat}
-          />
-        ))}
-    </group>
+  b.add('timberDark', frameGeo, [0, 0, 0], [0, 0, 0], [1, 1, 1], false, false, pm);
+  b.add(
+    emissiveWarm ? 'windowWarm' : 'windowGlass',
+    arch.box(w * 0.78, h * 0.78, 0.05),
+    [0, 0, 0.025],
+    [0, 0, 0],
+    [1, 1, 1],
+    false,
+    false,
+    pm,
   );
-});
+  b.add('timberMid', mullionGeo, [0, 0, 0], [0, 0, 0], [1, 1, 1], false, false, pm);
+  b.add(
+    'stoneSill',
+    arch.box(w + 0.22, 0.07, 0.18),
+    [0, -h * 0.5 - 0.035, 0.05],
+    [0, 0, 0],
+    [1, 1, 1],
+    false,
+    false,
+    pm,
+  );
+  if (hasShutters) {
+    for (const side of [-1, 1] as const) {
+      b.add(
+        shutterSlot,
+        arch.box(w * 0.36, h * 0.84, 0.04),
+        [shutterOpen ? side * (w * 0.68) : side * (w * 0.21), 0, shutterOpen ? 0.04 : 0.06],
+        [0, 0, 0],
+        [1, 1, 1],
+        false,
+        false,
+        pm,
+      );
+    }
+  }
+}
 
-const DoorUnit = memo(function DoorUnit({
-  pos,
-  rotY = 0,
-  w = 1.05,
-  h = 1.9,
-  arch,
-}: {
-  pos: readonly [number, number, number];
-  rotY?: number;
-  w?: number;
-  h?: number;
-  arch: ArchMaterials;
-}) {
+function addDoorUnitToBatch(
+  b: SlotBatcher,
+  arch: ArchMaterials,
+  {
+    pos,
+    rotY = 0,
+    w = 1.05,
+    h = 1.9,
+  }: {
+    pos: readonly [number, number, number];
+    rotY?: number;
+    w?: number;
+    h?: number;
+  },
+) {
+  const pm = makeParentMat4(pos, rotY);
   const frameGeo = arch.geoPool(`door-frame:${w.toFixed(2)}:${h.toFixed(2)}`, () =>
     mergeNormGeos([
       buildPart(new THREE.BoxGeometry(w + 0.14, h + 0.09, 0.095)),
@@ -465,23 +596,29 @@ const DoorUnit = memo(function DoorUnit({
       buildPart(new THREE.BoxGeometry(w * 0.7, 0.07, 0.02), 0, -h * 0.3, 0.052),
     ]),
   );
-  return (
-    <group position={pos} rotation={[0, rotY, 0]}>
-      <mesh geometry={frameGeo} material={arch.timberDark} />
-      <mesh geometry={leafGeo} material={arch.timberMid} />
-      <mesh
-        position={[w * 0.3, -0.05, 0.068]}
-        geometry={arch.box(0.04, 0.14, 0.03)}
-        material={arch.brassHandle}
-      />
-      <mesh
-        position={[0, -h * 0.5 - 0.04, 0.12]}
-        geometry={arch.box(w + 0.3, 0.08, 0.28)}
-        material={arch.stoneSill}
-      />
-    </group>
+  b.add('timberDark', frameGeo, [0, 0, 0], [0, 0, 0], [1, 1, 1], false, false, pm);
+  b.add('timberMid', leafGeo, [0, 0, 0], [0, 0, 0], [1, 1, 1], false, false, pm);
+  b.add(
+    'brassHandle',
+    arch.box(0.04, 0.14, 0.03),
+    [w * 0.3, -0.05, 0.068],
+    [0, 0, 0],
+    [1, 1, 1],
+    false,
+    false,
+    pm,
   );
-});
+  b.add(
+    'stoneSill',
+    arch.box(w + 0.3, 0.08, 0.28),
+    [0, -h * 0.5 - 0.04, 0.12],
+    [0, 0, 0],
+    [1, 1, 1],
+    false,
+    false,
+    pm,
+  );
+}
 
 const AssamHouse = memo(function AssamHouse({
   s,
@@ -504,6 +641,10 @@ const AssamHouse = memo(function AssamHouse({
   const isWideBay = layout === 3;
   const baseY = isStilt ? 1.18 : 0.72;
   const bodyW = isWideBay ? 8.0 : 6.8;
+  const shutterOpen = s.variant % 3 !== 2;
+  const emissiveWarm = s.variant % 4 === 2;
+  const showMatka = s.variant % 2 === 0 && !isLWing;
+
   const shutterMat =
     s.variant % 3 === 0
       ? arch.shutterGreen
@@ -527,208 +668,151 @@ const AssamHouse = memo(function AssamHouse({
   const subMat = arch.stdMat('ah-sub', { color: '#5f5852', roughness: 0.95 });
   const stepMat = arch.stdMat('ah-step1', { color: '#8c847a', roughness: 0.92 });
 
-  const postGeo = getTimberPostGeo(arch, 2.48);
-  const railGeo = getVerandaRailGeo(arch, 1.82);
-  const roofWidth = bodyW + 1.28;
-  const roofSheetsGeo = getGableRoofSheetsGeo(
-    arch,
-    roofWidth,
-    2.85,
-    2.85,
-    0.37,
-    0.37,
-    baseY + 3.02,
-    1.02,
-    baseY + 3.02,
-    -1.62,
-    0.1,
-  );
-  const roofTrimGeo = getGableRoofTrimGeo(
-    arch,
-    roofWidth,
-    2.85,
-    2.85,
-    0.37,
-    0.37,
-    baseY + 3.02,
-    1.02,
-    baseY + 3.02,
-    -1.62,
-    baseY + 3.55,
-    -0.3,
-  );
-  const showMatka = s.variant % 2 === 0 && !isLWing;
+  const slots = arch.batchPool(
+    `str:assam:${layout}:${shutterOpen ? 1 : 0}:${emissiveWarm ? 1 : 0}:${showMatka ? 1 : 0}`,
+    (b) => {
+      const postGeo = getTimberPostGeo(arch, 2.48);
+      const railGeo = getVerandaRailGeo(arch, 1.82);
+      const roofWidth = bodyW + 1.28;
+      const roofSheetsGeo = getGableRoofSheetsGeo(
+        arch,
+        roofWidth,
+        2.85,
+        2.85,
+        0.37,
+        0.37,
+        baseY + 3.02,
+        1.02,
+        baseY + 3.02,
+        -1.62,
+        0.1,
+      );
+      const roofTrimGeo = getGableRoofTrimGeo(
+        arch,
+        roofWidth,
+        2.85,
+        2.85,
+        0.37,
+        0.37,
+        baseY + 3.02,
+        1.02,
+        baseY + 3.02,
+        -1.62,
+        baseY + 3.55,
+        -0.3,
+      );
 
-  return (
-    <group position={s.position} rotation={[0, s.rotationY, 0]} scale={s.scale}>
-      <mesh
-        position={[0, -0.25, 0]}
-        rotation={[-Math.PI * 0.5, 0, 0]}
-        geometry={arch.plane(bodyW + 2.2, 7.2)}
-        material={arch.groundShadow70}
-        receiveShadow
-      />
-      {isStilt ? (
-        <>
-          <mesh position={[0, -0.14, 0]} geometry={arch.box(7.4, 0.34, 5.8)} material={dirtPadMat} receiveShadow />
-          {[-3.1, 0, 3.1].map((sx) =>
-            [-2.2, 0.2, 2.3].map((sz) => (
-              <mesh
-                key={`stilt-${sx}-${sz}`}
-                position={[sx, 0.36, sz]}
-                geometry={arch.cyl(0.1, 0.13, 1.82, 7)}
-                material={postMat}
-                castShadow
-              />
-            )),
-          )}
-          <mesh
-            position={[0, 1.16, 0]}
-            geometry={arch.box(7.4, 0.16, 5.8)}
-            material={deckMat}
-            castShadow
-            receiveShadow
-          />
-          <mesh
-            position={[0, 0.58, 3.25]}
-            rotation={[-0.45, 0, 0]}
-            geometry={getBambooLadderGeo(arch)}
-            material={ladderMat}
-            castShadow
-          />
-        </>
-      ) : (
-        <>
-          <mesh position={[0, -0.52, 0]} geometry={arch.box(bodyW + 1.0, 1.24, 6.3)} material={subMat} receiveShadow />
-          <mesh
-            position={[0, 0.36, 0]}
-            geometry={arch.box(bodyW + 0.8, 0.72, 6.0)}
-            material={plinthMat}
-            castShadow
-            receiveShadow
-          />
-          <mesh position={[0, 0.69, 0]} geometry={arch.box(bodyW + 0.88, 0.08, 6.08)} material={plinthTrimMat} />
-          <mesh position={[0, 0.14, 3.32]} geometry={arch.box(2.3, 0.28, 0.72)} material={stepMat} receiveShadow />
-          <mesh position={[0, 0.36, 3.12]} geometry={arch.box(2.1, 0.22, 0.48)} material={plinthMat} receiveShadow />
-        </>
-      )}
+      b.add('groundShadow', arch.plane(bodyW + 2.2, 7.2), [0, -0.25, 0], [-Math.PI * 0.5, 0, 0], [1, 1, 1], false, true);
+      if (isStilt) {
+        b.add('dirtPad', arch.box(7.4, 0.34, 5.8), [0, -0.14, 0], [0, 0, 0], [1, 1, 1], false, true);
+        for (const sx of [-3.1, 0, 3.1]) {
+          for (const sz of [-2.2, 0.2, 2.3]) {
+            b.add('post', arch.cyl(0.1, 0.13, 1.82, 7), [sx, 0.36, sz], [0, 0, 0], [1, 1, 1], true, false);
+          }
+        }
+        b.add('deck', arch.box(7.4, 0.16, 5.8), [0, 1.16, 0], [0, 0, 0], [1, 1, 1], true, true);
+        b.add('ladder', getBambooLadderGeo(arch), [0, 0.58, 3.25], [-0.45, 0, 0], [1, 1, 1], true, false);
+      } else {
+        b.add('sub', arch.box(bodyW + 1.0, 1.24, 6.3), [0, -0.52, 0], [0, 0, 0], [1, 1, 1], false, true);
+        b.add('plinth', arch.box(bodyW + 0.8, 0.72, 6.0), [0, 0.36, 0], [0, 0, 0], [1, 1, 1], true, true);
+        b.add('plinthTrim', arch.box(bodyW + 0.88, 0.08, 6.08), [0, 0.69, 0]);
+        b.add('step', arch.box(2.3, 0.28, 0.72), [0, 0.14, 3.32], [0, 0, 0], [1, 1, 1], false, true);
+        b.add('plinth', arch.box(2.1, 0.22, 0.48), [0, 0.36, 3.12], [0, 0, 0], [1, 1, 1], false, true);
+      }
 
-      {/* Ikra Walls + Corner Timber Battens + Gable Infill */}
-      <mesh
-        position={[0, baseY + 1.28, -0.3]}
-        geometry={arch.box(bodyW, 2.58, 4.6)}
-        material={ikraWallMat}
-        castShadow
-        receiveShadow
-      />
-      {[
+      b.add('ikraWall', arch.box(bodyW, 2.58, 4.6), [0, baseY + 1.28, -0.3], [0, 0, 0], [1, 1, 1], true, true);
+      for (const [cx, cz] of [
         [-bodyW * 0.5 + 0.04, 1.96],
         [bodyW * 0.5 - 0.04, 1.96],
         [-bodyW * 0.5 + 0.04, -2.56],
         [bodyW * 0.5 - 0.04, -2.56],
-      ].map(([cx, cz], i) => (
-        <mesh
-          key={`cb-${i}`}
-          position={[cx, baseY + 1.28, cz]}
-          geometry={arch.box(0.14, 2.58, 0.14)}
-          material={arch.timberDark}
-        />
-      ))}
-      <mesh
-        position={[0, baseY + 2.56, -0.3]}
-        rotation={[0, Math.PI * 0.5, 0]}
-        scale={[4.58, 0.94, bodyW - 0.04]}
-        geometry={arch.gableGeo}
-        material={ikraWallMat}
-        castShadow
-      />
+      ] as const) {
+        b.add('timberDark', arch.box(0.14, 2.58, 0.14), [cx, baseY + 1.28, cz]);
+      }
+      b.add(
+        'ikraWall',
+        arch.gableGeo,
+        [0, baseY + 2.56, -0.3],
+        [0, Math.PI * 0.5, 0],
+        [4.58, 0.94, bodyW - 0.04],
+        true,
+        false,
+      );
 
-      {isLWing && (
-        <group position={[-2.1, 0, 1.85]}>
-          <mesh
-            position={[0, baseY + 1.18, 0]}
-            geometry={arch.box(2.8, 2.38, 2.5)}
-            material={ikraWallMat}
-            castShadow
-            receiveShadow
-          />
-          <mesh
-            position={[0, baseY + 2.66, 0]}
-            rotation={[0.28, 0, 0]}
-            geometry={arch.box(3.2, 0.1, 2.95)}
-            material={roofMat}
-            castShadow
-          />
-        </group>
-      )}
+      if (isLWing) {
+        b.add('ikraWall', arch.box(2.8, 2.38, 2.5), [-2.1, baseY + 1.18, 1.85], [0, 0, 0], [1, 1, 1], true, true);
+        b.add('roof', arch.box(3.2, 0.1, 2.95), [-2.1, baseY + 2.66, 1.85], [0.28, 0, 0], [1, 1, 1], true, false);
+      }
 
-      {(isWideBay ? [-3.3, -1.1, 1.1, 3.3] : [-2.8, -0.95, 0.95, 2.8]).map((px, i) => (
-        <mesh key={i} position={[px, baseY + 1.24, 2.62]} geometry={postGeo} material={postMat} castShadow />
-      ))}
-      {[-1.88, 1.88].map((rx, i) => (
-        <mesh key={`rail-${i}`} position={[rx, baseY + 0.38, 2.62]} geometry={railGeo} material={arch.timberMid} />
-      ))}
+      for (const px of isWideBay ? [-3.3, -1.1, 1.1, 3.3] : [-2.8, -0.95, 0.95, 2.8]) {
+        b.add('post', postGeo, [px, baseY + 1.24, 2.62], [0, 0, 0], [1, 1, 1], true, false);
+      }
+      for (const rx of [-1.88, 1.88]) {
+        b.add('timberMid', railGeo, [rx, baseY + 0.38, 2.62]);
+      }
 
-      <DoorUnit pos={[isLWing ? 1.1 : 0, baseY + 0.96, 2.02]} arch={arch} />
-      <mesh
-        position={[isLWing ? 1.1 : 0, baseY + 2.05, 2.15]}
-        geometry={arch.sphere(0.1, 8, 8)}
-        material={arch.lanternGlow}
-      />
-      {showMatka && (
-        <mesh
-          position={[-0.95, baseY + 0.16, 2.32]}
-          geometry={arch.sphere(0.17, 8, 6)}
-          material={arch.terracotta}
-        />
-      )}
-      {(isWideBay ? [-2.75, -1.35, 1.45, 2.75] : [-1.95, 1.95]).map((wx, i) => (
-        <WindowUnit
-          key={i}
-          pos={[wx, baseY + 1.34, 2.02]}
-          w={0.96}
-          h={0.98}
-          hasShutters
-          shutterOpen={s.variant % 3 !== 2}
-          shutterMat={shutterMat}
-          hasHood={false}
-          arch={arch}
-          emissiveWarm={s.variant % 4 === 2}
-        />
-      ))}
-      {[-bodyW * 0.5 - 0.01, bodyW * 0.5 + 0.01].map((sx, i) => (
-        <WindowUnit
-          key={`sw-${i}`}
-          pos={[sx, baseY + 1.34, -0.35]}
-          rotY={sx > 0 ? Math.PI * 0.5 : -Math.PI * 0.5}
-          w={0.95}
-          h={0.92}
-          hasShutters
-          shutterMat={shutterMat}
-          arch={arch}
-        />
-      ))}
+      addDoorUnitToBatch(b, arch, { pos: [isLWing ? 1.1 : 0, baseY + 0.96, 2.02] });
+      b.add('lanternGlow', arch.sphere(0.1, 8, 8), [isLWing ? 1.1 : 0, baseY + 2.05, 2.15]);
+      if (showMatka) {
+        b.add('terracotta', arch.sphere(0.17, 8, 6), [-0.95, baseY + 0.16, 2.32]);
+      }
+      for (const wx of isWideBay ? [-2.75, -1.35, 1.45, 2.75] : [-1.95, 1.95]) {
+        addWindowUnitToBatch(b, arch, {
+          pos: [wx, baseY + 1.34, 2.02],
+          w: 0.96,
+          h: 0.98,
+          hasShutters: true,
+          shutterOpen,
+          hasHood: false,
+          emissiveWarm,
+        });
+      }
+      for (const sx of [-bodyW * 0.5 - 0.01, bodyW * 0.5 + 0.01]) {
+        addWindowUnitToBatch(b, arch, {
+          pos: [sx, baseY + 1.34, -0.35],
+          rotY: sx > 0 ? Math.PI * 0.5 : -Math.PI * 0.5,
+          w: 0.95,
+          h: 0.92,
+          hasShutters: true,
+        });
+      }
 
-      {/* Merged Pitched Roof + Verandah Canopy + Merged Bargeboards/Eaves/Ridge */}
-      <mesh geometry={roofSheetsGeo} material={roofMat} castShadow receiveShadow />
-      <mesh
-        position={[0, baseY + 2.46, 2.52]}
-        rotation={[0.18, 0, 0]}
-        geometry={arch.box(bodyW + 1.2, 0.09, 1.45)}
-        material={roofMat}
-        castShadow
-        receiveShadow
-      />
-      <mesh geometry={roofTrimGeo} material={arch.timberDark} />
-      {isWideBay && (
-        <mesh
-          position={[0, baseY + 3.68, 0.2]}
-          geometry={arch.box(2.2, 0.42, 1.1)}
-          material={roofMat}
-          castShadow
-        />
-      )}
-    </group>
+      b.add('roof', roofSheetsGeo, [0, 0, 0], [0, 0, 0], [1, 1, 1], true, true);
+      b.add('roof', arch.box(bodyW + 1.2, 0.09, 1.45), [0, baseY + 2.46, 2.52], [0.18, 0, 0], [1, 1, 1], true, true);
+      b.add('timberDark', roofTrimGeo);
+      if (isWideBay) {
+        b.add('roof', arch.box(2.2, 0.42, 1.1), [0, baseY + 3.68, 0.2], [0, 0, 0], [1, 1, 1], true, false);
+      }
+    },
+  );
+
+  return (
+    <BatchedStructure
+      s={s}
+      slots={slots}
+      mats={{
+        groundShadow: arch.groundShadow70,
+        dirtPad: dirtPadMat,
+        post: postMat,
+        deck: deckMat,
+        ladder: ladderMat,
+        sub: subMat,
+        plinth: plinthMat,
+        plinthTrim: plinthTrimMat,
+        step: stepMat,
+        ikraWall: ikraWallMat,
+        roof: roofMat,
+        timberDark: arch.timberDark,
+        timberMid: arch.timberMid,
+        windowGlass: arch.windowGlass,
+        windowWarm: arch.windowWarm,
+        stoneSill: arch.stoneSill,
+        brassHandle: arch.brassHandle,
+        shutter: shutterMat,
+        lanternGlow: arch.lanternGlow,
+        terracotta: arch.terracotta,
+      }}
+    />
   );
 });
 
@@ -781,96 +865,72 @@ const RoadsideStall = memo(function RoadsideStall({
   const valanceMat = arch.stdMat(`rs-val:${s.accentHex}`, { color: s.accentHex, roughness: 0.7 });
   const signMat = arch.stdMat(`rs-sign:${s.kind}`, { map: signMap, roughness: 0.45 });
 
+  const slots = arch.batchPool(`str:stall:${s.kind}`, (b) => {
+    b.add('groundShadow', arch.plane(4.4, 3.4), [0, -0.1, 0.28], [-Math.PI * 0.5, 0, 0], [1, 1, 1], false, true);
+    b.add('plinth', arch.box(3.65, 0.32, 2.75), [0, -0.06, 0.28], [0, 0, 0], [1, 1, 1], false, true);
+    for (const [px, pz] of [
+      [-1.65, -1.1],
+      [1.65, -1.1],
+      [-1.65, 1.1],
+      [1.65, 1.1],
+    ] as const) {
+      b.add('pole', arch.cyl(0.065, 0.07, 3.1, 6), [px, 1.0, pz], [0, 0, 0], [1, 1, 1], true, false);
+    }
+    for (const px of [-1.65, 1.65]) {
+      b.add('timberDark', arch.box(0.06, 0.68, 0.06), [px, 2.15, 0.76], [0.72, 0, 0]);
+    }
+    if (isKirana || isTea) {
+      b.add('backWall', arch.box(3.4, 2.44, 0.14), [0, 1.22, -1.08], [0, 0, 0], [1, 1, 1], true, true);
+      b.add('counterTop', arch.box(2.9, 0.07, 0.28), [0, 1.38, -0.88]);
+    }
+    b.add('counter', arch.box(3.2, 0.9, 0.76), [0, 0.54, 0.72], [0, 0, 0], [1, 1, 1], true, true);
+    b.add('counterTop', arch.box(3.32, 0.06, 0.86), [0, 1.01, 0.72]);
+    if (isTea) {
+      b.add('bench', arch.box(2.1, 0.1, 0.45), [0, 0.34, 1.75]);
+      for (const lx of [-0.8, 0.8]) {
+        b.add('benchLeg', arch.box(0.1, 0.34, 0.4), [lx, 0.16, 1.75]);
+      }
+    }
+    if (isFruit) {
+      for (const bx of [-1.15, -0.55, 0.65]) {
+        b.add('banana', arch.cyl(0.14, 0.09, 0.48, 7), [bx, 2.02, 1.18]);
+      }
+    }
+    ([-0.88, 0, 0.88] as const).forEach((cx, i) => {
+      b.add(
+        isTea ? (i === 0 ? 'item0' : 'item1') : isMarket || isFruit ? `item${i}` : 'item0',
+        isTea && i === 0 ? arch.cyl(0.2, 0.24, 0.38, 10) : arch.box(0.52, 0.3, 0.44),
+        [cx, 1.18, 0.72],
+      );
+    });
+    b.add('awning', arch.box(3.95, 0.08, 3.05), [0, 2.58, 0.08], [0.18, 0, 0], [1, 1, 1], true, false);
+    b.add('valance', arch.box(3.9, 0.22, 0.06), [0, 2.28, 1.56]);
+    b.add('sign', arch.box(3.0, 0.56, 0.06), [0, 2.46, 1.62]);
+  });
+
   return (
-    <group position={s.position} rotation={[0, s.rotationY, 0]} scale={s.scale}>
-      <mesh
-        position={[0, -0.1, 0.28]}
-        rotation={[-Math.PI * 0.5, 0, 0]}
-        geometry={arch.plane(4.4, 3.4)}
-        material={arch.groundShadow65}
-        receiveShadow
-      />
-      <mesh position={[0, -0.06, 0.28]} geometry={arch.box(3.65, 0.32, 2.75)} material={plinthMat} receiveShadow />
-      {[
-        [-1.65, -1.1],
-        [1.65, -1.1],
-        [-1.65, 1.1],
-        [1.65, 1.1],
-      ].map(([px, pz], i) => (
-        <mesh key={i} position={[px, 1.0, pz]} geometry={arch.cyl(0.065, 0.07, 3.1, 6)} material={poleMat} castShadow />
-      ))}
-
-      {/* Knee braces on front corners */}
-      {[-1.65, 1.65].map((px, i) => (
-        <mesh
-          key={`kb-${i}`}
-          position={[px, 2.15, 0.76]}
-          rotation={[0.72, 0, 0]}
-          geometry={arch.box(0.06, 0.68, 0.06)}
-          material={arch.timberDark}
-        />
-      ))}
-
-      {(isKirana || isTea) && (
-        <>
-          <mesh
-            position={[0, 1.22, -1.08]}
-            geometry={arch.box(3.4, 2.44, 0.14)}
-            material={backWallMat}
-            castShadow
-            receiveShadow
-          />
-          {/* Rear merchandise shelf */}
-          <mesh position={[0, 1.38, -0.88]} geometry={arch.box(2.9, 0.07, 0.28)} material={counterTopMat} />
-        </>
-      )}
-
-      {/* Counter Table + Overhanging Countertop Lip */}
-      <mesh position={[0, 0.54, 0.72]} geometry={arch.box(3.2, 0.9, 0.76)} material={counterMat} castShadow receiveShadow />
-      <mesh position={[0, 1.01, 0.72]} geometry={arch.box(3.32, 0.06, 0.86)} material={counterTopMat} />
-
-      {isTea && (
-        <group>
-          <mesh position={[0, 0.34, 1.75]} geometry={arch.box(2.1, 0.1, 0.45)} material={benchMat} />
-          {[-0.8, 0.8].map((lx, i) => (
-            <mesh key={`bl-${i}`} position={[lx, 0.16, 1.75]} geometry={arch.box(0.1, 0.34, 0.4)} material={benchLegMat} />
-          ))}
-        </group>
-      )}
-
-      {isFruit &&
-        [-1.15, -0.55, 0.65].map((bx, i) => (
-          <mesh key={`ban-${i}`} position={[bx, 2.02, 1.18]} geometry={arch.cyl(0.14, 0.09, 0.48, 7)} material={bananaMat} />
-        ))}
-
-      {[-0.88, 0, 0.88].map((cx, i) => (
-        <mesh
-          key={i}
-          position={[cx, 1.18, 0.72]}
-          geometry={isTea && i === 0 ? arch.cyl(0.2, 0.24, 0.38, 10) : arch.box(0.52, 0.3, 0.44)}
-          material={
-            isTea
-              ? i === 0
-                ? kettleMat
-                : jarMat
-              : isMarket || isFruit
-                ? fruitCrateMats[i]
-                : crateMat
-          }
-        />
-      ))}
-
-      {/* Slanted Corrugated Tin or Striped Tarpaulin Awning + Edge Fascia */}
-      <mesh
-        position={[0, 2.58, 0.08]}
-        rotation={[0.18, 0, 0]}
-        geometry={arch.box(3.95, 0.08, 3.05)}
-        material={awningMat}
-        castShadow
-      />
-      <mesh position={[0, 2.28, 1.56]} geometry={arch.box(3.9, 0.22, 0.06)} material={valanceMat} />
-      <mesh position={[0, 2.46, 1.62]} geometry={arch.box(3.0, 0.56, 0.06)} material={signMat} />
-    </group>
+    <BatchedStructure
+      s={s}
+      slots={slots}
+      mats={{
+        groundShadow: arch.groundShadow65,
+        plinth: plinthMat,
+        pole: poleMat,
+        timberDark: arch.timberDark,
+        backWall: backWallMat,
+        counterTop: counterTopMat,
+        counter: counterMat,
+        bench: benchMat,
+        benchLeg: benchLegMat,
+        banana: bananaMat,
+        item0: isTea ? kettleMat : isMarket || isFruit ? fruitCrateMats[0] : crateMat,
+        item1: isTea ? jarMat : fruitCrateMats[1],
+        item2: fruitCrateMats[2],
+        awning: awningMat,
+        valance: valanceMat,
+        sign: signMat,
+      }}
+    />
   );
 });
 
@@ -895,6 +955,7 @@ const TownBuilding = memo(function TownBuilding({
   const depth = 5.8 + ((s.variant >> 1) % 2) * 0.9;
   const hasStripedAwning = s.variant % 2 === 1;
   const hasSolarTank = s.variant % 3 === 1;
+  const hasMumty = s.variant % 2 === 0;
   const balconyFloors = floors >= 3 ? [3.2, 6.3] : [3.2];
 
   const foundMat = arch.stdMat('tb-found', { color: '#52525b', roughness: 0.94 });
@@ -917,122 +978,82 @@ const TownBuilding = memo(function TownBuilding({
   const solarTankMat = arch.stdMat('tb-soltank', { color: '#e2e8f0', metalness: 0.6, roughness: 0.3 });
   const solarPanelMat = arch.stdMat('tb-solpan', { color: '#0f172a', metalness: 0.4, roughness: 0.25 });
 
-  const balRailGeo = getBalconyBalustradeGeo(arch, width * 0.74, 0.88);
-  const copingGeo = getParapetCopingGeo(arch, width + 0.16, depth + 0.16);
+  const slots = arch.batchPool(`str:town:${s.variant % 12}`, (b) => {
+    const balRailGeo = getBalconyBalustradeGeo(arch, width * 0.74, 0.88);
+    const copingGeo = getParapetCopingGeo(arch, width + 0.16, depth + 0.16);
+
+    b.add('groundShadow', arch.plane(width + 1.8, depth + 1.8), [0, -0.24, 0], [-Math.PI * 0.5, 0, 0], [1, 1, 1], false, true);
+    b.add('found', arch.box(width + 0.32, 0.68, depth + 0.32), [0, -0.26, 0], [0, 0, 0], [1, 1, 1], false, true);
+    b.add('facade', arch.box(width, height, depth), [0, height * 0.5, 0], [0, 0, 0], [1, 1, 1], true, true);
+    b.add('concreteTrim', arch.box(width + 0.12, 0.14, depth + 0.12), [0, 3.04, 0]);
+    b.add('shutterBay', arch.box(width * 0.84, 2.55, 0.14), [0, 1.4, depth * 0.5 - 0.04]);
+    b.add('railingSteel', arch.box(width * 0.84, 0.08, 0.04), [0, 0.26, depth * 0.5 + 0.035]);
+    b.add('concreteTrim', arch.box(width * 0.9, 0.18, 0.68), [0, 0.09, depth * 0.5 + 0.35], [0, 0, 0], [1, 1, 1], false, true);
+    for (const cx of [-width * 0.44, 0, width * 0.44]) {
+      b.add('accent', arch.box(0.32, 2.9, 0.32), [cx, 1.45, depth * 0.5 + 0.06], [0, 0, 0], [1, 1, 1], true, false);
+    }
+    b.add(
+      'awning',
+      arch.box(width + 0.22, 0.14, 1.24),
+      [0, 2.94, depth * 0.5 + 0.58],
+      [hasStripedAwning ? 0.28 : 0, 0, 0],
+      [1, 1, 1],
+      true,
+      false,
+    );
+    b.add('sign', arch.box(width * 0.86, 0.72, 0.08), [0, 3.3, depth * 0.5 + 1.18]);
+
+    for (const by of balconyFloors) {
+      b.add('slab', arch.box(width * 0.74, 0.14, 0.92), [0, by, depth * 0.5 + 0.44], [0, 0, 0], [1, 1, 1], true, true);
+      b.add('railingSteel', balRailGeo, [0, by, depth * 0.5 + 0.44]);
+      for (const wx of [-width * 0.2, width * 0.2]) {
+        addWindowUnitToBatch(b, arch, {
+          pos: [wx, by + 1.25, depth * 0.5 + 0.02],
+          w: 1.05,
+          h: 1.25,
+          hasHood: false,
+        });
+      }
+    }
+    b.add('ac', arch.box(0.72, 0.48, 0.32), [width * 0.38, 4.15, depth * 0.5 + 0.25]);
+    b.add('accent', arch.box(width + 0.16, 0.7, depth + 0.16), [0, height + 0.35, 0], [0, 0, 0], [1, 1, 1], true, false);
+    b.add('concreteTrim', copingGeo, [0, height + 0.73, 0]);
+    if (hasMumty) {
+      b.add('wallSolid', arch.box(width * 0.34, 1.5, depth * 0.38), [-width * 0.22, height + 1.05, -depth * 0.18], [0, 0, 0], [1, 1, 1], true, false);
+    }
+    b.add('tank', arch.cyl(0.58, 0.58, 1.15, 10), [width * 0.25, height + 1.15, -depth * 0.2], [0, 0, 0], [1, 1, 1], true, false);
+    if (hasSolarTank) {
+      b.add('solarTank', arch.cyl(0.24, 0.24, 1.5, 10), [0, height + 0.95 + 0.36, 0.05], [0, 0, Math.PI * 0.5]);
+      b.add('solarPanel', arch.box(1.6, 0.08, 1.3), [0, height + 0.95 - 0.05, 0.78], [0.52, 0, 0]);
+    }
+  });
 
   return (
-    <group position={s.position} rotation={[0, s.rotationY, 0]} scale={s.scale}>
-      <mesh
-        position={[0, -0.24, 0]}
-        rotation={[-Math.PI * 0.5, 0, 0]}
-        geometry={arch.plane(width + 1.8, depth + 1.8)}
-        material={arch.groundShadow75}
-        receiveShadow
-      />
-      <mesh
-        position={[0, -0.26, 0]}
-        geometry={arch.box(width + 0.32, 0.68, depth + 0.32)}
-        material={foundMat}
-        receiveShadow
-      />
-
-      {/* Main Multi-Storey Block + Horizontal Floor Cornice Reveal */}
-      <mesh
-        position={[0, height * 0.5, 0]}
-        geometry={arch.box(width, height, depth)}
-        material={facadeMat}
-        castShadow
-        receiveShadow
-      />
-      <mesh position={[0, 3.04, 0]} geometry={arch.box(width + 0.12, 0.14, depth + 0.12)} material={arch.concreteTrim} />
-
-      {/* Ground-Floor Colonnade, Roller Shutter Bay, Lock Bar & Threshold Step */}
-      <mesh position={[0, 1.4, depth * 0.5 - 0.04]} geometry={arch.box(width * 0.84, 2.55, 0.14)} material={shutterBayMat} />
-      <mesh position={[0, 0.26, depth * 0.5 + 0.035]} geometry={arch.box(width * 0.84, 0.08, 0.04)} material={arch.railingSteel} />
-      <mesh position={[0, 0.09, depth * 0.5 + 0.35]} geometry={arch.box(width * 0.9, 0.18, 0.68)} material={arch.concreteTrim} receiveShadow />
-      {[-width * 0.44, 0, width * 0.44].map((cx, i) => (
-        <mesh
-          key={`col-${i}`}
-          position={[cx, 1.45, depth * 0.5 + 0.06]}
-          geometry={arch.box(0.32, 2.9, 0.32)}
-          material={accentMat}
-          castShadow
-        />
-      ))}
-
-      {/* Shopfront Striped Awning / Chhajja Sunshade + Signboard */}
-      <mesh
-        position={[0, 2.94, depth * 0.5 + 0.58]}
-        rotation={[hasStripedAwning ? 0.28 : 0, 0, 0]}
-        geometry={arch.box(width + 0.22, 0.14, 1.24)}
-        material={awningMat}
-        castShadow
-      />
-      <mesh position={[0, 3.3, depth * 0.5 + 1.18]} geometry={arch.box(width * 0.86, 0.72, 0.08)} material={signMat} />
-
-      {/* Open Upper Floor Balconies (Merged 1-mesh balustrade per floor!) */}
-      {balconyFloors.map((by, bi) => (
-        <group key={`bal-${bi}`}>
-          <mesh
-            position={[0, by, depth * 0.5 + 0.44]}
-            geometry={arch.box(width * 0.74, 0.14, 0.92)}
-            material={slabMat}
-            castShadow
-            receiveShadow
-          />
-          <mesh
-            position={[0, by, depth * 0.5 + 0.44]}
-            geometry={balRailGeo}
-            material={arch.railingSteel}
-          />
-          {[-width * 0.2, width * 0.2].map((wx, k) => (
-            <WindowUnit
-              key={`bw-${k}`}
-              pos={[wx, by + 1.25, depth * 0.5 + 0.02]}
-              w={1.05}
-              h={1.25}
-              hasHood={false}
-              arch={arch}
-            />
-          ))}
-        </group>
-      ))}
-      <mesh position={[width * 0.38, 4.15, depth * 0.5 + 0.25]} geometry={arch.box(0.72, 0.48, 0.32)} material={acMat} />
-
-      {/* Rooftop Parapet, Coping Trim, Staircase Mumty & Water Tank */}
-      <mesh position={[0, height + 0.35, 0]} geometry={arch.box(width + 0.16, 0.7, depth + 0.16)} material={accentMat} castShadow />
-      <mesh position={[0, height + 0.73, 0]} geometry={copingGeo} material={arch.concreteTrim} />
-      {s.variant % 2 === 0 && (
-        <mesh
-          position={[-width * 0.22, height + 1.05, -depth * 0.18]}
-          geometry={arch.box(width * 0.34, 1.5, depth * 0.38)}
-          material={wallSolidMat}
-          castShadow
-        />
-      )}
-      <mesh
-        position={[width * 0.25, height + 1.15, -depth * 0.2]}
-        geometry={arch.cyl(0.58, 0.58, 1.15, 10)}
-        material={tankMat}
-        castShadow
-      />
-      {hasSolarTank && (
-        <group position={[0, height + 0.95, 0.4]}>
-          <mesh
-            position={[0, 0.36, -0.35]}
-            rotation={[0, 0, Math.PI * 0.5]}
-            geometry={arch.cyl(0.24, 0.24, 1.5, 10)}
-            material={solarTankMat}
-          />
-          <mesh
-            position={[0, -0.05, 0.38]}
-            rotation={[0.52, 0, 0]}
-            geometry={arch.box(1.6, 0.08, 1.3)}
-            material={solarPanelMat}
-          />
-        </group>
-      )}
-    </group>
+    <BatchedStructure
+      s={s}
+      slots={slots}
+      mats={{
+        groundShadow: arch.groundShadow75,
+        found: foundMat,
+        facade: facadeMat,
+        concreteTrim: arch.concreteTrim,
+        shutterBay: shutterBayMat,
+        railingSteel: arch.railingSteel,
+        accent: accentMat,
+        awning: awningMat,
+        sign: signMat,
+        slab: slabMat,
+        timberDark: arch.timberDark,
+        timberMid: arch.timberMid,
+        windowGlass: arch.windowGlass,
+        stoneSill: arch.stoneSill,
+        ac: acMat,
+        wallSolid: wallSolidMat,
+        tank: tankMat,
+        solarTank: solarTankMat,
+        solarPanel: solarPanelMat,
+      }}
+    />
   );
 });
 
@@ -1079,53 +1100,47 @@ const TeaFactory = memo(function TeaFactory({
   const bannerMat = arch.stdMat('tf-banner', { map: factoryBanner, roughness: 0.4 });
   const pilasterMat = arch.stdMat('tf-pilaster', { color: '#9ca3af', roughness: 0.86 });
 
-  const roofSheetsGeo = getGableRoofSheetsGeo(arch, 16.8, 5.2, 5.2, -0.28, -0.28, 6.2, 1.75, 6.2, -2.55, 0.14);
-  const roofTrimGeo = getGableRoofTrimGeo(arch, 16.8, 5.2, 5.2, -0.28, -0.28, 6.2, 1.75, 6.2, -2.55, 6.9, -0.4, false);
+  const slots = arch.batchPool('str:tea-factory', (b) => {
+    const roofSheetsGeo = getGableRoofSheetsGeo(arch, 16.8, 5.2, 5.2, -0.28, -0.28, 6.2, 1.75, 6.2, -2.55, 0.14);
+    const roofTrimGeo = getGableRoofTrimGeo(arch, 16.8, 5.2, 5.2, -0.28, -0.28, 6.2, 1.75, 6.2, -2.55, 6.9, -0.4, false);
+
+    b.add('groundShadow', arch.plane(19.2, 12.4), [0, -0.58, 0], [-Math.PI * 0.5, 0, 0], [1, 1, 1], false, true);
+    b.add('plinth', arch.box(17.2, 0.85, 10.6), [0, -0.15, 0], [0, 0, 0], [1, 1, 1], false, true);
+    b.add('wall', arch.box(15.8, 5.6, 8.6), [0, 3.05, -0.4], [0, 0, 0], [1, 1, 1], true, true);
+    for (const bx of [-7.4, -3.7, 0, 3.7, 7.4]) {
+      b.add('pilaster', arch.box(0.32, 5.5, 0.16), [bx, 3.05, 3.94]);
+    }
+    b.add('roof', roofSheetsGeo, [0, 0, 0], [0, 0, 0], [1, 1, 1], true, true);
+    b.add('roofFascia', roofTrimGeo);
+    b.add('clerestory', arch.box(12.4, 1.2, 2.2), [0, 7.2, -0.4], [0, 0, 0], [1, 1, 1], true, false);
+    b.add('chimney', arch.cyl(0.48, 0.72, 13.6, 12), [6.5, 6.8, -3.2], [0, 0, 0], [1, 1, 1], true, false);
+    b.add('steelCol', arch.cyl(0.62, 0.62, 0.25, 12), [6.5, 10.2, -3.2]);
+    b.add('chimneyTop', arch.cyl(0.56, 0.56, 0.85, 12), [6.5, 13.1, -3.2], [0, 0, 0], [1, 1, 1], true, false);
+    for (const px of [-5.6, -2.0, 2.0, 5.6]) {
+      b.add('steelCol', arch.box(0.24, 4.0, 0.24), [px, 2.1, 5.4], [0, 0, 0], [1, 1, 1], true, false);
+    }
+    b.add('roof', arch.box(12.8, 0.12, 2.9), [0, 4.15, 4.7], [-0.14, 0, 0], [1, 1, 1], true, false);
+    b.add('banner', arch.box(10.8, 1.35, 0.12), [0, 4.85, 4.05]);
+  });
 
   return (
-    <group position={s.position} rotation={[0, s.rotationY, 0]} scale={s.scale}>
-      <mesh
-        position={[0, -0.58, 0]}
-        rotation={[-Math.PI * 0.5, 0, 0]}
-        geometry={arch.plane(19.2, 12.4)}
-        material={arch.groundShadow75}
-        receiveShadow
-      />
-      <mesh position={[0, -0.15, 0]} geometry={arch.box(17.2, 0.85, 10.6)} material={plinthMat} receiveShadow />
-      <mesh
-        position={[0, 3.05, -0.4]}
-        geometry={arch.box(15.8, 5.6, 8.6)}
-        material={wallMat}
-        castShadow
-        receiveShadow
-      />
-      {/* Industrial Brick/Concrete Buttress Pilasters along Hall Walls */}
-      {[-7.4, -3.7, 0, 3.7, 7.4].map((bx, i) => (
-        <mesh key={`tfp-${i}`} position={[bx, 3.05, 3.94]} geometry={arch.box(0.32, 5.5, 0.16)} material={pilasterMat} />
-      ))}
-
-      <mesh geometry={roofSheetsGeo} material={roofMat} castShadow receiveShadow />
-      <mesh geometry={roofTrimGeo} material={arch.roofFascia} />
-      <mesh position={[0, 7.2, -0.4]} geometry={arch.box(12.4, 1.2, 2.2)} material={clerestoryMat} castShadow />
-
-      {/* Industrial Dryer Chimney + Collar Band */}
-      <mesh position={[6.5, 6.8, -3.2]} geometry={arch.cyl(0.48, 0.72, 13.6, 12)} material={chimneyMat} castShadow />
-      <mesh position={[6.5, 10.2, -3.2]} geometry={arch.cyl(0.62, 0.62, 0.25, 12)} material={steelColMat} />
-      <mesh position={[6.5, 13.1, -3.2]} geometry={arch.cyl(0.56, 0.56, 0.85, 12)} material={chimneyTopMat} castShadow />
-
-      {/* Front Loading Bay Portico */}
-      {[-5.6, -2.0, 2.0, 5.6].map((px, i) => (
-        <mesh key={`fp-${i}`} position={[px, 2.1, 5.4]} geometry={arch.box(0.24, 4.0, 0.24)} material={steelColMat} castShadow />
-      ))}
-      <mesh
-        position={[0, 4.15, 4.7]}
-        rotation={[-0.14, 0, 0]}
-        geometry={arch.box(12.8, 0.12, 2.9)}
-        material={roofMat}
-        castShadow
-      />
-      <mesh position={[0, 4.85, 4.05]} geometry={arch.box(10.8, 1.35, 0.12)} material={bannerMat} />
-    </group>
+    <BatchedStructure
+      s={s}
+      slots={slots}
+      mats={{
+        groundShadow: arch.groundShadow75,
+        plinth: plinthMat,
+        wall: wallMat,
+        pilaster: pilasterMat,
+        roof: roofMat,
+        roofFascia: arch.roofFascia,
+        clerestory: clerestoryMat,
+        chimney: chimneyMat,
+        steelCol: steelColMat,
+        chimneyTop: chimneyTopMat,
+        banner: bannerMat,
+      }}
+    />
   );
 });
 
@@ -1164,67 +1179,67 @@ const TeaBungalow = memo(function TeaBungalow({
     metalness: 0.34,
   });
 
-  const pillarGeo = getColonialPillarGeo(arch);
-  const railGeo = getVerandaRailGeo(arch, 3.1);
-  const roofSheetsGeo = getGableRoofSheetsGeo(arch, 12.4, 5.1, 3.7, 0.32, 0.36, 4.52, 1.9, 4.68, -1.95, 0.12);
-  const roofTrimGeo = getGableRoofTrimGeo(arch, 12.4, 5.1, 3.7, 0.32, 0.36, 4.52, 1.9, 4.68, -1.95, 5.3, -0.4);
+  const slots = arch.batchPool('str:tea-bungalow', (b) => {
+    const pillarGeo = getColonialPillarGeo(arch);
+    const railGeo = getVerandaRailGeo(arch, 3.1);
+    const roofSheetsGeo = getGableRoofSheetsGeo(arch, 12.4, 5.1, 3.7, 0.32, 0.36, 4.52, 1.9, 4.68, -1.95, 0.12);
+    const roofTrimGeo = getGableRoofTrimGeo(arch, 12.4, 5.1, 3.7, 0.32, 0.36, 4.52, 1.9, 4.68, -1.95, 5.3, -0.4);
+
+    b.add('sub', arch.box(11.6, 0.84, 9.0), [0, -0.32, 0], [0, 0, 0], [1, 1, 1], false, true);
+    b.add('plinth', arch.box(11.2, 0.9, 8.6), [0, 0.45, 0], [0, 0, 0], [1, 1, 1], true, true);
+    b.add('step', arch.box(11.3, 0.08, 8.7), [0, 0.87, 0]);
+    b.add('step', arch.box(3.2, 0.56, 1.1), [0, 0.28, 4.7], [0, 0, 0], [1, 1, 1], false, true);
+    b.add('wall', arch.box(8.4, 3.2, 5.6), [0, 2.5, -0.4], [0, 0, 0], [1, 1, 1], true, true);
+    b.add('wall', arch.gableGeo, [0, 4.08, -0.4], [0, Math.PI * 0.5, 0], [5.58, 1.15, 8.36], true, false);
+    for (const px of [-4.8, -1.7, 1.7, 4.8]) {
+      b.add('pillar', pillarGeo, [px, 2.35, 3.8], [0, 0, 0], [1, 1, 1], true, false);
+    }
+    for (const rx of [-3.25, 3.25]) {
+      b.add('timberDark', railGeo, [rx, 1.12, 3.8]);
+    }
+    for (const wx of [-2.8, 2.8]) {
+      addWindowUnitToBatch(b, arch, {
+        pos: [wx, 2.45, 2.42],
+        w: 1.45,
+        h: 1.78,
+        hasShutters: true,
+        hasHood: false,
+      });
+    }
+    addDoorUnitToBatch(b, arch, { pos: [0, 2.25, 2.42], w: 1.35, h: 2.4 });
+    for (const lx of [-1.7, 1.7]) {
+      b.add('lanternGlow', arch.sphere(0.12, 8, 8), [lx, 3.35, 3.55]);
+    }
+    b.add('brick', arch.box(0.88, 3.8, 0.88), [-3.3, 4.1, -2.0], [0, 0, 0], [1, 1, 1], true, false);
+    b.add('chimneyCap', arch.box(1.08, 0.18, 1.08), [-3.3, 6.08, -2.0], [0, 0, 0], [1, 1, 1], true, false);
+    b.add('terracotta', arch.cyl(0.14, 0.18, 0.34, 8), [-3.3, 6.32, -2.0]);
+    b.add('roof', roofSheetsGeo, [0, 0, 0], [0, 0, 0], [1, 1, 1], true, true);
+    b.add('timberDark', roofTrimGeo);
+  });
 
   return (
-    <group position={s.position} rotation={[0, s.rotationY, 0]} scale={s.scale}>
-      <mesh position={[0, -0.32, 0]} geometry={arch.box(11.6, 0.84, 9.0)} material={subMat} receiveShadow />
-      <mesh
-        position={[0, 0.45, 0]}
-        geometry={arch.box(11.2, 0.9, 8.6)}
-        material={plinthMat}
-        castShadow
-        receiveShadow
-      />
-      <mesh position={[0, 0.87, 0]} geometry={arch.box(11.3, 0.08, 8.7)} material={stepMat} />
-      <mesh position={[0, 0.28, 4.7]} geometry={arch.box(3.2, 0.56, 1.1)} material={stepMat} receiveShadow />
-
-      <mesh position={[0, 2.5, -0.4]} geometry={arch.box(8.4, 3.2, 5.6)} material={wallMat} castShadow receiveShadow />
-      <mesh
-        position={[0, 4.08, -0.4]}
-        rotation={[0, Math.PI * 0.5, 0]}
-        scale={[5.58, 1.15, 8.36]}
-        geometry={arch.gableGeo}
-        material={wallMat}
-        castShadow
-      />
-
-      {/* Colonial Verandah Pillars (1 draw call each incl. plinth & capital) + Merged Balustrade */}
-      {[-4.8, -1.7, 1.7, 4.8].map((px, i) => (
-        <mesh key={`bc-${i}`} position={[px, 2.35, 3.8]} geometry={pillarGeo} material={pillarMat} castShadow />
-      ))}
-      {[-3.25, 3.25].map((rx, i) => (
-        <mesh key={`br-${i}`} position={[rx, 1.12, 3.8]} geometry={railGeo} material={arch.timberDark} />
-      ))}
-
-      {[-2.8, 2.8].map((wx, i) => (
-        <WindowUnit
-          key={`bw-${i}`}
-          pos={[wx, 2.45, 2.42]}
-          w={1.45}
-          h={1.78}
-          hasShutters
-          shutterMat={arch.shutterGreen}
-          hasHood={false}
-          arch={arch}
-        />
-      ))}
-      <DoorUnit pos={[0, 2.25, 2.42]} w={1.35} h={2.4} arch={arch} />
-      {[-1.7, 1.7].map((lx, i) => (
-        <mesh key={`bl-${i}`} position={[lx, 3.35, 3.55]} geometry={arch.sphere(0.12, 8, 8)} material={arch.lanternGlow} />
-      ))}
-
-      {/* Planter's Brick Fireplace Chimney + Corbel Crown + Terracotta Pots */}
-      <mesh position={[-3.3, 4.1, -2.0]} geometry={arch.box(0.88, 3.8, 0.88)} material={brickMat} castShadow />
-      <mesh position={[-3.3, 6.08, -2.0]} geometry={arch.box(1.08, 0.18, 1.08)} material={chimneyCapMat} castShadow />
-      <mesh position={[-3.3, 6.32, -2.0]} geometry={arch.cyl(0.14, 0.18, 0.34, 8)} material={arch.terracotta} />
-
-      <mesh geometry={roofSheetsGeo} material={roofMat} castShadow receiveShadow />
-      <mesh geometry={roofTrimGeo} material={arch.timberDark} />
-    </group>
+    <BatchedStructure
+      s={s}
+      slots={slots}
+      mats={{
+        sub: subMat,
+        plinth: plinthMat,
+        step: stepMat,
+        wall: wallMat,
+        pillar: pillarMat,
+        timberDark: arch.timberDark,
+        timberMid: arch.timberMid,
+        windowGlass: arch.windowGlass,
+        stoneSill: arch.stoneSill,
+        brassHandle: arch.brassHandle,
+        shutter: arch.shutterGreen,
+        lanternGlow: arch.lanternGlow,
+        brick: brickMat,
+        chimneyCap: chimneyCapMat,
+        terracotta: arch.terracotta,
+        roof: roofMat,
+      }}
+    />
   );
 });
 
@@ -1241,27 +1256,37 @@ const BhoralGranary = memo(function BhoralGranary({
   const binMat = arch.stdMat(`bh-bin:${s.colorHex}`, { color: s.colorHex, roughness: 0.9 });
   const thatchMat = arch.stdMat(`bh-thatch:${s.accentHex}`, { color: s.accentHex, roughness: 0.94 });
 
+  const slots = arch.batchPool('str:bhoral', (b) => {
+    b.add('pad', arch.cyl(1.65, 1.75, 0.24, 10), [0, -0.08, 0], [0, 0, 0], [1, 1, 1], false, true);
+    for (const [sx, sz] of [
+      [-0.78, -0.78],
+      [0.78, -0.78],
+      [-0.78, 0.78],
+      [0.78, 0.78],
+    ] as const) {
+      b.add('stilt', arch.cyl(0.08, 0.1, 1.08, 6), [sx, 0.5, sz], [0, 0, 0], [1, 1, 1], true, false);
+      b.add('guard', arch.cyl(0.22, 0.24, 0.05, 10), [sx, 0.88, sz]);
+    }
+    b.add('stilt', arch.box(1.9, 0.1, 1.9), [0, 1.02, 0]);
+    b.add('bin', arch.cyl(1.05, 0.96, 1.35, 12), [0, 1.62, 0], [0, 0, 0], [1, 1, 1], true, true);
+    b.add('stilt', arch.cyl(1.04, 1.02, 0.07, 12), [0, 1.48, 0]);
+    b.add('thatch', arch.cone(1.62, 1.25, 12), [0, 2.72, 0], [0, 0, 0], [1, 1, 1], true, true);
+    b.add('terracotta', arch.cyl(0.16, 0.22, 0.12, 10), [0, 3.36, 0]);
+  });
+
   return (
-    <group position={s.position} rotation={[0, s.rotationY, 0]} scale={s.scale}>
-      <mesh position={[0, -0.08, 0]} geometry={arch.cyl(1.65, 1.75, 0.24, 10)} material={padMat} receiveShadow />
-      {[
-        [-0.78, -0.78],
-        [0.78, -0.78],
-        [-0.78, 0.78],
-        [0.78, 0.78],
-      ].map(([sx, sz], i) => (
-        <group key={`bs-${i}`} position={[sx, 0, sz]}>
-          <mesh position={[0, 0.5, 0]} geometry={arch.cyl(0.08, 0.1, 1.08, 6)} material={stiltMat} castShadow />
-          {/* Traditional Assamese tin/stone rat-guard disc */}
-          <mesh position={[0, 0.88, 0]} geometry={arch.cyl(0.22, 0.24, 0.05, 10)} material={guardMat} />
-        </group>
-      ))}
-      <mesh position={[0, 1.02, 0]} geometry={arch.box(1.9, 0.1, 1.9)} material={stiltMat} />
-      <mesh position={[0, 1.62, 0]} geometry={arch.cyl(1.05, 0.96, 1.35, 12)} material={binMat} castShadow receiveShadow />
-      <mesh position={[0, 1.48, 0]} geometry={arch.cyl(1.04, 1.02, 0.07, 12)} material={stiltMat} />
-      <mesh position={[0, 2.72, 0]} geometry={arch.cone(1.62, 1.25, 12)} material={thatchMat} castShadow receiveShadow />
-      <mesh position={[0, 3.36, 0]} geometry={arch.cyl(0.16, 0.22, 0.12, 10)} material={arch.terracotta} />
-    </group>
+    <BatchedStructure
+      s={s}
+      slots={slots}
+      mats={{
+        pad: padMat,
+        stilt: stiltMat,
+        guard: guardMat,
+        bin: binMat,
+        thatch: thatchMat,
+        terracotta: arch.terracotta,
+      }}
+    />
   );
 });
 
@@ -1282,27 +1307,34 @@ const TeaEstateGate = memo(function TeaEstateGate({
   const goldMat = arch.stdMat('tg-gold', { color: '#facc15', metalness: 0.8, roughness: 0.25 });
   const bannerMat = arch.stdMat('tg-banner', { map: gateBanner, roughness: 0.36 });
 
+  const slots = arch.batchPool('str:tea-gate', (b) => {
+    for (const px of [-7.6, 7.6]) {
+      b.add('base', arch.box(1.55, 0.6, 1.55), [px, -0.25, 0], [0, 0, 0], [1, 1, 1], false, true);
+      b.add('pillar', arch.box(1.25, 5.4, 1.25), [px, 2.7, 0], [0, 0, 0], [1, 1, 1], true, true);
+      b.add('band', arch.box(1.34, 0.55, 1.34), [px, 1.2, 0]);
+      b.add('base', arch.box(1.42, 0.2, 1.42), [px, 5.2, 0]);
+      b.add('roof', arch.cone(0.98, 0.85, 4), [px, 5.6, 0], [0, 0, 0], [1, 1, 1], true, false);
+      b.add('gold', arch.sphere(0.2, 10, 10), [px, 6.18, 0]);
+    }
+    b.add('beam', arch.box(16.2, 0.42, 0.44), [0, 6.2, 0], [0, 0, 0], [1, 1, 1], true, false);
+    b.add('banner', arch.box(10.4, 1.35, 0.14), [0, 6.2, 0.28]);
+    b.add('banner', arch.box(10.4, 1.35, 0.14), [0, 6.2, -0.28], [0, Math.PI, 0]);
+  });
+
   return (
-    <group position={s.position} rotation={[0, s.rotationY, 0]} scale={s.scale}>
-      {[-7.6, 7.6].map((px, i) => (
-        <group key={`tp-${i}`} position={[px, 0, 0]}>
-          <mesh position={[0, -0.25, 0]} geometry={arch.box(1.55, 0.6, 1.55)} material={baseMat} receiveShadow />
-          <mesh position={[0, 2.7, 0]} geometry={arch.box(1.25, 5.4, 1.25)} material={pillarMat} castShadow receiveShadow />
-          <mesh position={[0, 1.2, 0]} geometry={arch.box(1.34, 0.55, 1.34)} material={bandMat} />
-          <mesh position={[0, 5.2, 0]} geometry={arch.box(1.42, 0.2, 1.42)} material={baseMat} />
-          <mesh position={[0, 5.6, 0]} geometry={arch.cone(0.98, 0.85, 4)} material={roofMat} castShadow />
-          <mesh position={[0, 6.18, 0]} geometry={arch.sphere(0.2, 10, 10)} material={goldMat} />
-        </group>
-      ))}
-      <mesh position={[0, 6.2, 0]} geometry={arch.box(16.2, 0.42, 0.44)} material={beamMat} castShadow />
-      <mesh position={[0, 6.2, 0.28]} geometry={arch.box(10.4, 1.35, 0.14)} material={bannerMat} />
-      <mesh
-        position={[0, 6.2, -0.28]}
-        rotation={[0, Math.PI, 0]}
-        geometry={arch.box(10.4, 1.35, 0.14)}
-        material={bannerMat}
-      />
-    </group>
+    <BatchedStructure
+      s={s}
+      slots={slots}
+      mats={{
+        base: baseMat,
+        pillar: pillarMat,
+        band: bandMat,
+        roof: roofMat,
+        gold: goldMat,
+        beam: beamMat,
+        banner: bannerMat,
+      }}
+    />
   );
 });
 
@@ -1322,21 +1354,36 @@ const SmallTemple = memo(function SmallTemple({
   const kalashMat = arch.stdMat('st-kalash', { color: '#facc15', metalness: 0.85, roughness: 0.22 });
   const sanctumMat = arch.stdMat('st-sanctum', { color: '#7c2d12', roughness: 0.82 });
 
+  const slots = arch.batchPool('str:temple', (b) => {
+    b.add('sub', arch.box(5.7, 0.5, 5.7), [0, -0.2, 0], [0, 0, 0], [1, 1, 1], false, true);
+    b.add('plinth', arch.box(5.5, 0.7, 5.5), [0, 0.35, 0], [0, 0, 0], [1, 1, 1], true, true);
+    b.add('plinth', arch.box(2.2, 0.46, 0.7), [0, 0.28, 3.0], [0, 0, 0], [1, 1, 1], false, true);
+    b.add('body', arch.box(3.4, 2.6, 3.4), [0, 2.0, -0.3], [0, 0, 0], [1, 1, 1], true, true);
+    b.add('pil', arch.box(3.75, 0.22, 3.75), [0, 3.24, -0.3]);
+    b.add('sanctum', arch.box(1.18, 1.9, 0.14), [0, 1.68, 1.42]);
+    for (const px of [-1.3, 1.3]) {
+      b.add('pil', arch.cyl(0.16, 0.2, 2.6, 8), [px, 2.0, 2.0], [0, 0, 0], [1, 1, 1], true, false);
+    }
+    b.add('spire', arch.cone(2.1, 1.8, 4), [0, 3.8, -0.3], [0, 0, 0], [1, 1, 1], true, false);
+    b.add('upperSpire', arch.cone(1.35, 1.6, 4), [0, 4.9, -0.3], [0, 0, 0], [1, 1, 1], true, false);
+    b.add('kalash', arch.sphere(0.24, 10, 10), [0, 5.95, -0.3]);
+  });
+
   return (
-    <group position={s.position} rotation={[0, s.rotationY, 0]} scale={s.scale}>
-      <mesh position={[0, -0.2, 0]} geometry={arch.box(5.7, 0.5, 5.7)} material={subMat} receiveShadow />
-      <mesh position={[0, 0.35, 0]} geometry={arch.box(5.5, 0.7, 5.5)} material={plinthMat} castShadow receiveShadow />
-      <mesh position={[0, 0.28, 3.0]} geometry={arch.box(2.2, 0.46, 0.7)} material={plinthMat} receiveShadow />
-      <mesh position={[0, 2.0, -0.3]} geometry={arch.box(3.4, 2.6, 3.4)} material={bodyMat} castShadow receiveShadow />
-      <mesh position={[0, 3.24, -0.3]} geometry={arch.box(3.75, 0.22, 3.75)} material={pilMat} />
-      <mesh position={[0, 1.68, 1.42]} geometry={arch.box(1.18, 1.9, 0.14)} material={sanctumMat} />
-      {[-1.3, 1.3].map((px, i) => (
-        <mesh key={i} position={[px, 2.0, 2.0]} geometry={arch.cyl(0.16, 0.2, 2.6, 8)} material={pilMat} castShadow />
-      ))}
-      <mesh position={[0, 3.8, -0.3]} geometry={arch.cone(2.1, 1.8, 4)} material={spireMat} castShadow />
-      <mesh position={[0, 4.9, -0.3]} geometry={arch.cone(1.35, 1.6, 4)} material={upperSpireMat} castShadow />
-      <mesh position={[0, 5.95, -0.3]} geometry={arch.sphere(0.24, 10, 10)} material={kalashMat} />
-    </group>
+    <BatchedStructure
+      s={s}
+      slots={slots}
+      mats={{
+        sub: subMat,
+        plinth: plinthMat,
+        body: bodyMat,
+        pil: pilMat,
+        sanctum: sanctumMat,
+        spire: spireMat,
+        upperSpire: upperSpireMat,
+        kalash: kalashMat,
+      }}
+    />
   );
 });
 
@@ -1412,105 +1459,88 @@ const BusStopShelter = memo(function BusStopShelter({
     roughness: 0.36,
   });
 
+  const slots = arch.batchPool(`str:bus-stop:${isTown ? 1 : 0}`, (b) => {
+    b.add('sub', arch.box(5.05, 0.46, 2.28), [0, -0.18, 0], [0, 0, 0], [1, 1, 1], false, true);
+    b.add('plat', arch.box(4.95, 0.16, 2.18), [0, 0.08, 0], [0, 0, 0], [1, 1, 1], false, true);
+    b.add('curbWarn', arch.box(4.92, 0.02, 0.14), [0, 0.165, 1.01]);
+
+    if (isTown) {
+      b.add('wall', arch.box(4.72, 2.18, 0.14), [0, 1.24, -0.92], [0, 0, 0], [1, 1, 1], true, true);
+      b.add('concreteTrim', arch.box(4.78, 0.12, 0.2), [0, 2.38, -0.92]);
+      for (const wx of [-2.28, 2.28]) {
+        b.add('wall', arch.box(0.14, 1.08, 1.48), [wx, 0.68, -0.18], [0, 0, 0], [1, 1, 1], true, false);
+        b.add('concreteTrim', arch.box(0.2, 0.08, 1.54), [wx, 1.24, -0.18]);
+      }
+      for (const px of [-2.14, 2.14]) {
+        b.add('railingSteel', arch.box(0.22, 0.08, 0.22), [px, 0.2, 0.78]);
+        b.add('pole', arch.cyl(0.065, 0.075, 2.35, 8), [px, 1.32, 0.78], [0, 0, 0], [1, 1, 1], true, false);
+      }
+      b.add('plat', arch.box(5.05, 0.14, 2.38), [0, 2.52, -0.04], [0.09, 0, 0], [1, 1, 1], true, true);
+      b.add('acc', arch.box(5.06, 0.22, 0.08), [0, 2.42, 1.13]);
+      b.add('pole', arch.box(3.48, 0.09, 0.46), [0, 0.52, -0.36]);
+      b.add('acc', arch.box(3.48, 0.34, 0.06), [0, 0.84, -0.62], [0.12, 0, 0]);
+      for (const lx of [-1.35, 0, 1.35]) {
+        b.add('railingSteel', arch.box(0.08, 0.34, 0.4), [lx, 0.32, -0.38]);
+      }
+    } else {
+      b.add('sub', arch.box(4.78, 0.96, 0.24), [0, 0.62, -0.9], [0, 0, 0], [1, 1, 1], true, true);
+      b.add('concreteTrim', arch.box(4.84, 0.08, 0.3), [0, 1.13, -0.9]);
+      b.add('wall', arch.box(4.56, 1.14, 0.12), [0, 1.72, -0.9], [0, 0, 0], [1, 1, 1], true, false);
+      for (const wx of [-2.28, 2.28]) {
+        b.add('sub', arch.box(0.22, 0.84, 1.32), [wx, 0.56, -0.22], [0, 0, 0], [1, 1, 1], true, false);
+        b.add('concreteTrim', arch.box(0.26, 0.08, 1.38), [wx, 1.0, -0.22]);
+      }
+      for (const px of [-2.14, 2.14]) {
+        b.add('timberDark', getTimberPostGeo(arch, 2.28), [px, 1.3, 0.72], [0, 0, 0], [1, 1, 1], true, false);
+      }
+      b.add(
+        'tinRoof',
+        getGableRoofSheetsGeo(arch, 5.2, 1.35, 1.35, 0.22, 0.22, 2.66, 0.56, 2.66, -0.56, 0.075),
+        [0, 0, 0],
+        [0, 0, 0],
+        [1, 1, 1],
+        true,
+        true,
+      );
+      b.add('roofFascia', arch.box(5.22, 0.14, 0.06), [0, 2.42, 1.08]);
+      b.add('roofFascia', arch.box(5.24, 0.08, 0.14), [0, 2.79, -0.02]);
+      b.add('benchWood', arch.box(3.4, 0.09, 0.48), [0, 0.51, -0.34]);
+      b.add('benchWood', arch.box(3.4, 0.26, 0.07), [0, 0.83, -0.58], [0.1, 0, 0]);
+      for (const lx of [-1.25, 1.25]) {
+        b.add('sub', arch.box(0.22, 0.32, 0.42), [lx, 0.31, -0.35]);
+      }
+    }
+
+    b.add('railingSteel', arch.box(1.36, 0.94, 0.05), [1.18, 1.56, -0.82]);
+    b.add('routeBoard', arch.plane(1.26, 0.84), [1.18, 1.56, -0.785]);
+    b.add('concreteTrim', arch.cyl(0.14, 0.16, 0.28, 8), [2.76, 0.14, 0.82]);
+    b.add('railingSteel', arch.cyl(0.045, 0.05, 2.7, 8), [2.76, 1.48, 0.82]);
+    b.add('railingSteel', arch.box(0.88, 0.48, 0.05), [2.76, 2.52, 0.82]);
+    b.add('totemSign', arch.plane(0.82, 0.42), [2.76, 2.52, 0.848]);
+    b.add('totemSign', arch.plane(0.82, 0.42), [2.76, 2.52, 0.792], [0, Math.PI, 0]);
+  });
+
   return (
-    <group position={s.position} rotation={[0, s.rotationY, 0]} scale={s.scale}>
-      {/* Foundation footing & textured waiting plinth */}
-      <mesh position={[0, -0.18, 0]} geometry={arch.box(5.05, 0.46, 2.28)} material={subMat} receiveShadow />
-      <mesh position={[0, 0.08, 0]} geometry={arch.box(4.95, 0.16, 2.18)} material={platMat} receiveShadow />
-      {/* Yellow boarding safety edge stripe */}
-      <mesh position={[0, 0.165, 1.01]} geometry={arch.box(4.92, 0.02, 0.14)} material={curbWarnMat} />
-
-      {isTown ? (
-        <>
-          {/* Town / Highway Concrete Bus Shelter */}
-          <mesh position={[0, 1.24, -0.92]} geometry={arch.box(4.72, 2.18, 0.14)} material={wallMat} castShadow receiveShadow />
-          <mesh position={[0, 2.38, -0.92]} geometry={arch.box(4.78, 0.12, 0.2)} material={arch.concreteTrim} />
-          {/* Side masonry windbreak half-walls */}
-          {[-2.28, 2.28].map((wx, i) => (
-            <group key={`bsw-${i}`} position={[wx, 0, 0]}>
-              <mesh position={[0, 0.68, -0.18]} geometry={arch.box(0.14, 1.08, 1.48)} material={wallMat} castShadow />
-              <mesh position={[0, 1.24, -0.18]} geometry={arch.box(0.2, 0.08, 1.54)} material={arch.concreteTrim} />
-            </group>
-          ))}
-          {/* Brushed tubular steel front stanchions with base flanges */}
-          {[-2.14, 2.14].map((px, i) => (
-            <group key={`bsp-${i}`} position={[px, 0, 0.78]}>
-              <mesh position={[0, 0.2, 0]} geometry={arch.box(0.22, 0.08, 0.22)} material={arch.railingSteel} />
-              <mesh position={[0, 1.32, 0]} geometry={arch.cyl(0.065, 0.075, 2.35, 8)} material={poleMat} castShadow />
-            </group>
-          ))}
-          {/* Cantilevered RCC canopy slab + municipal accent fascia */}
-          <mesh
-            position={[0, 2.52, -0.04]}
-            rotation={[0.09, 0, 0]}
-            geometry={arch.box(5.05, 0.14, 2.38)}
-            material={platMat}
-            castShadow
-            receiveShadow
-          />
-          <mesh position={[0, 2.42, 1.13]} geometry={arch.box(5.06, 0.22, 0.08)} material={accMat} />
-          {/* Steel-framed public waiting bench with backrest */}
-          <mesh position={[0, 0.52, -0.36]} geometry={arch.box(3.48, 0.09, 0.46)} material={poleMat} />
-          <mesh position={[0, 0.84, -0.62]} rotation={[0.12, 0, 0]} geometry={arch.box(3.48, 0.34, 0.06)} material={accMat} />
-          {[-1.35, 0, 1.35].map((lx, i) => (
-            <mesh key={`bsl-${i}`} position={[lx, 0.32, -0.38]} geometry={arch.box(0.08, 0.34, 0.4)} material={arch.railingSteel} />
-          ))}
-        </>
-      ) : (
-        <>
-          {/* Rural / Hill Timber & Corrugated-Tin Bus Shelter */}
-          <mesh position={[0, 0.62, -0.9]} geometry={arch.box(4.78, 0.96, 0.24)} material={subMat} castShadow receiveShadow />
-          <mesh position={[0, 1.13, -0.9]} geometry={arch.box(4.84, 0.08, 0.3)} material={arch.concreteTrim} />
-          <mesh position={[0, 1.72, -0.9]} geometry={arch.box(4.56, 1.14, 0.12)} material={wallMat} castShadow />
-          {/* Stone dwarf wing walls */}
-          {[-2.28, 2.28].map((wx, i) => (
-            <group key={`bsrw-${i}`} position={[wx, 0, -0.22]}>
-              <mesh position={[0, 0.56, 0]} geometry={arch.box(0.22, 0.84, 1.32)} material={subMat} castShadow />
-              <mesh position={[0, 1.0, 0]} geometry={arch.box(0.26, 0.08, 1.38)} material={arch.concreteTrim} />
-            </group>
-          ))}
-          {/* Timber support posts */}
-          {[-2.14, 2.14].map((px, i) => (
-            <mesh
-              key={`bsrp-${i}`}
-              position={[px, 1.3, 0.72]}
-              geometry={getTimberPostGeo(arch, 2.28)}
-              material={arch.timberDark}
-              castShadow
-            />
-          ))}
-          {/* Pitched corrugated tin roof + timber eaves */}
-          <mesh
-            position={[0, 0, 0]}
-            geometry={getGableRoofSheetsGeo(arch, 5.2, 1.35, 1.35, 0.22, 0.22, 2.66, 0.56, 2.66, -0.56, 0.075)}
-            material={tinRoofMat}
-            castShadow
-            receiveShadow
-          />
-          <mesh position={[0, 2.42, 1.08]} geometry={arch.box(5.22, 0.14, 0.06)} material={arch.roofFascia} />
-          <mesh position={[0, 2.79, -0.02]} geometry={arch.box(5.24, 0.08, 0.14)} material={arch.roofFascia} />
-          {/* Slatted timber waiting bench */}
-          <mesh position={[0, 0.51, -0.34]} geometry={arch.box(3.4, 0.09, 0.48)} material={benchWoodMat} />
-          <mesh position={[0, 0.83, -0.58]} rotation={[0.1, 0, 0]} geometry={arch.box(3.4, 0.26, 0.07)} material={benchWoodMat} />
-          {[-1.25, 1.25].map((lx, i) => (
-            <mesh key={`bsbl-${i}`} position={[lx, 0.31, -0.35]} geometry={arch.box(0.22, 0.32, 0.42)} material={subMat} />
-          ))}
-        </>
-      )}
-
-      {/* Interior framed ASTC Bus Route & Timetable Board */}
-      <mesh position={[1.18, 1.56, -0.82]} geometry={arch.box(1.36, 0.94, 0.05)} material={arch.railingSteel} />
-      <mesh position={[1.18, 1.56, -0.785]} geometry={arch.plane(1.26, 0.84)} material={routeBoardMat} />
-
-      {/* Roadside ASTC BUS STOP pole totem */}
-      <group position={[2.76, 0, 0.82]}>
-        <mesh position={[0, 0.14, 0]} geometry={arch.cyl(0.14, 0.16, 0.28, 8)} material={arch.concreteTrim} />
-        <mesh position={[0, 1.48, 0]} geometry={arch.cyl(0.045, 0.05, 2.7, 8)} material={arch.railingSteel} />
-        <mesh position={[0, 2.52, 0]} geometry={arch.box(0.88, 0.48, 0.05)} material={arch.railingSteel} />
-        <mesh position={[0, 2.52, 0.028]} geometry={arch.plane(0.82, 0.42)} material={totemSignMat} />
-        <mesh position={[0, 2.52, -0.028]} rotation={[0, Math.PI, 0]} geometry={arch.plane(0.82, 0.42)} material={totemSignMat} />
-      </group>
-    </group>
+    <BatchedStructure
+      s={s}
+      slots={slots}
+      mats={{
+        sub: subMat,
+        plat: platMat,
+        curbWarn: curbWarnMat,
+        wall: wallMat,
+        concreteTrim: arch.concreteTrim,
+        railingSteel: arch.railingSteel,
+        pole: poleMat,
+        acc: accMat,
+        timberDark: arch.timberDark,
+        tinRoof: tinRoofMat,
+        roofFascia: arch.roofFascia,
+        benchWood: benchWoodMat,
+        routeBoard: routeBoardMat,
+        totemSign: totemSignMat,
+      }}
+    />
   );
 });
 
@@ -1528,39 +1558,50 @@ const MountainViewpoint = memo(function MountainViewpoint({
   const goldTrimMat = arch.stdMat('mv-gtrim', { color: '#eab308', roughness: 0.55 });
   const roofMat = arch.stdMat('mv-roof', { color: '#991b1b', roughness: 0.75 });
   const finialMat = arch.stdMat('mv-finial', { color: '#f59e0b', metalness: 0.78, roughness: 0.28 });
-  const cairnMats = [
-    arch.stdMat('mv-c0', { color: '#64748b', roughness: 0.94 }),
-    arch.stdMat('mv-c1', { color: '#78716c', roughness: 0.94 }),
-    arch.stdMat('mv-c2', { color: '#94a3b8', roughness: 0.92 }),
-  ];
+  const cairn0Mat = arch.stdMat('mv-c0', { color: '#64748b', roughness: 0.94 });
+  const cairn1Mat = arch.stdMat('mv-c1', { color: '#78716c', roughness: 0.94 });
+  const cairn2Mat = arch.stdMat('mv-c2', { color: '#94a3b8', roughness: 0.92 });
+
+  const slots = arch.batchPool('str:viewpoint', (b) => {
+    b.add('sub', arch.box(8.7, 0.62, 5.4), [0, -0.28, 0], [0, 0, 0], [1, 1, 1], false, true);
+    b.add('plat', arch.box(8.5, 0.5, 5.2), [0, 0.25, 0], [0, 0, 0], [1, 1, 1], false, true);
+    b.add('sub', arch.box(8.5, 0.78, 0.45), [0, 0.82, -2.25], [0, 0, 0], [1, 1, 1], true, false);
+    b.add('woodCap', arch.box(8.7, 0.1, 0.55), [0, 1.24, -2.25]);
+    for (const px of [-4.05, 4.05]) {
+      b.add('plat', arch.box(0.62, 0.98, 0.62), [px, 0.9, -2.25]);
+    }
+    for (const px of [-1.55, 1.55]) {
+      b.add('col', arch.cyl(0.12, 0.14, 2.8, 8), [px, 1.75, 0.4], [0, 0, 0], [1, 1, 1], true, false);
+      b.add('goldTrim', arch.box(0.38, 0.22, 0.38), [px, 2.95, 0.4]);
+    }
+    b.add('roof', arch.cone(2.75, 1.15, 4), [0, 3.28, 0.4], [0, 0, 0], [1, 1, 1], true, false);
+    b.add('finial', arch.cone(0.45, 0.45, 8), [0, 3.92, 0.4]);
+    b.add('woodCap', arch.box(2.6, 0.12, 0.52), [0, 0.72, -1.35]);
+    for (const lx of [-0.95, 0.95]) {
+      b.add('sub', arch.box(0.14, 0.28, 0.42), [lx, 0.58, -1.35]);
+    }
+    b.add('cairn0', arch.dodeca(0.34), [-3.3, 0.68, 1.2]);
+    b.add('cairn1', arch.dodeca(0.24), [-3.28, 1.02, 1.18]);
+    b.add('cairn2', arch.dodeca(0.16), [-3.3, 1.28, 1.2]);
+  });
 
   return (
-    <group position={s.position} rotation={[0, s.rotationY, 0]} scale={s.scale}>
-      <mesh position={[0, -0.28, 0]} geometry={arch.box(8.7, 0.62, 5.4)} material={subMat} receiveShadow />
-      <mesh position={[0, 0.25, 0]} geometry={arch.box(8.5, 0.5, 5.2)} material={platMat} receiveShadow />
-      <mesh position={[0, 0.82, -2.25]} geometry={arch.box(8.5, 0.78, 0.45)} material={subMat} castShadow />
-      <mesh position={[0, 1.24, -2.25]} geometry={arch.box(8.7, 0.1, 0.55)} material={woodCapMat} />
-      {[-4.05, 4.05].map((px, i) => (
-        <mesh key={`mvp-${i}`} position={[px, 0.9, -2.25]} geometry={arch.box(0.62, 0.98, 0.62)} material={platMat} />
-      ))}
-      {[-1.55, 1.55].map((px, i) => (
-        <group key={i} position={[px, 0, 0.4]}>
-          <mesh position={[0, 1.75, 0]} geometry={arch.cyl(0.12, 0.14, 2.8, 8)} material={colMat} castShadow />
-          <mesh position={[0, 2.95, 0]} geometry={arch.box(0.38, 0.22, 0.38)} material={goldTrimMat} />
-        </group>
-      ))}
-      <mesh position={[0, 3.28, 0.4]} geometry={arch.cone(2.75, 1.15, 4)} material={roofMat} castShadow />
-      <mesh position={[0, 3.92, 0.4]} geometry={arch.cone(0.45, 0.45, 8)} material={finialMat} />
-      <mesh position={[0, 0.72, -1.35]} geometry={arch.box(2.6, 0.12, 0.52)} material={woodCapMat} />
-      {[-0.95, 0.95].map((lx, i) => (
-        <mesh key={`mvl-${i}`} position={[lx, 0.58, -1.35]} geometry={arch.box(0.14, 0.28, 0.42)} material={subMat} />
-      ))}
-      <group position={[-3.3, 0.5, 1.2]}>
-        <mesh position={[0, 0.18, 0]} geometry={arch.dodeca(0.34)} material={cairnMats[0]} />
-        <mesh position={[0.02, 0.52, -0.02]} geometry={arch.dodeca(0.24)} material={cairnMats[1]} />
-        <mesh position={[0, 0.78, 0]} geometry={arch.dodeca(0.16)} material={cairnMats[2]} />
-      </group>
-    </group>
+    <BatchedStructure
+      s={s}
+      slots={slots}
+      mats={{
+        sub: subMat,
+        plat: platMat,
+        woodCap: woodCapMat,
+        col: colMat,
+        goldTrim: goldTrimMat,
+        roof: roofMat,
+        finial: finialMat,
+        cairn0: cairn0Mat,
+        cairn1: cairn1Mat,
+        cairn2: cairn2Mat,
+      }}
+    />
   );
 });
 
@@ -1596,71 +1637,62 @@ const HimalayanMonastery = memo(function HimalayanMonastery({
   const spireMat = arch.stdMat('hm-spire', { color: '#facc15', metalness: 0.84, roughness: 0.22 });
   const finialMat = arch.stdMat('hm-fin', { color: '#fde047', metalness: 0.86, roughness: 0.2 });
 
+  const slots = arch.batchPool('str:monastery', (b) => {
+    b.add('groundShadow75', arch.plane(16.8, 13.4), [0, -0.98, 0], [-Math.PI * 0.5, 0, 0], [1, 1, 1], false, true);
+    b.add('sub', arch.box(14.8, 1.1, 11.4), [0, -0.45, 0], [0, 0, 0], [1, 1, 1], false, true);
+    b.add('terrace', arch.box(14.4, 0.85, 11.0), [0, 0.42, 0], [0, 0, 0], [1, 1, 1], true, true);
+    for (let st = 0; st < 3; st++) {
+      b.add('step', arch.box(4.2, 0.26, 0.65), [0, 0.14 + st * 0.24, 6.2 - st * 0.42], [0, 0, 0], [1, 1, 1], false, true);
+    }
+    b.add('wall', arch.box(10.8, 4.4, 7.6), [0, 3.05, -0.6], [0, 0, 0], [1, 1, 1], true, true);
+    b.add('frieze', arch.box(11.1, 0.72, 7.9), [0, 5.05, -0.6], [0, 0, 0], [1, 1, 1], true, false);
+    b.add('gold', arch.box(11.2, 0.14, 8.0), [0, 5.46, -0.6]);
+
+    for (const wx of [-3.4, 3.4]) {
+      b.add('winFrame', arch.box(1.6, 1.75, 0.1), [wx, 3.15, 3.22]);
+      b.add('windowGlass', arch.box(1.1, 1.25, 0.06), [wx, 3.1, 3.26]);
+      b.add('winLintel', arch.box(1.85, 0.2, 0.16), [wx, 4.11, 3.28]);
+    }
+
+    b.add('winFrame', arch.box(4.4, 0.35, 1.9), [0, 1.9, 3.8], [0, 0, 0], [1, 1, 1], true, false);
+    for (const px of [-1.7, 1.7]) {
+      b.add('pillar', arch.cyl(0.18, 0.22, 2.8, 10), [px, 2.2, 4.35], [0, 0, 0], [1, 1, 1], true, false);
+    }
+    b.add('door', arch.box(2.1, 2.6, 0.12), [0, 2.15, 3.22]);
+    b.add('pillar', arch.box(4.8, 0.45, 2.3), [0, 3.85, 4.42], [0, 0, 0], [1, 1, 1], true, false);
+    b.add('roofUpper', arch.cone(3.4, 1.1, 4), [0, 4.28, 4.42], [0, 0, 0], [1, 1, 1], true, false);
+
+    b.add('frieze', arch.box(7.2, 1.4, 5.2), [0, 6.2, -0.6], [0, 0, 0], [1, 1, 1], true, false);
+    b.add('roofLower', arch.cone(8.4, 1.75, 4), [0, 5.8, -0.6], [0, Math.PI * 0.25, 0], [1, 1, 1], true, false);
+    b.add('roofUpper', arch.cone(5.4, 1.85, 4), [0, 7.45, -0.6], [0, Math.PI * 0.25, 0], [1, 1, 1], true, false);
+    b.add('spire', arch.cyl(0.14, 0.36, 1.35, 10), [0, 8.85, -0.6], [0, 0, 0], [1, 1, 1], true, false);
+    b.add('finial', arch.sphere(0.24, 10, 10), [0, 9.75, -0.6]);
+    b.add('spire', arch.torus(0.38, 0.07, 8, 16), [0, 4.82, 4.55], [Math.PI * 0.5, 0, 0]);
+  });
+
   return (
-    <group position={s.position} rotation={[0, s.rotationY, 0]} scale={s.scale}>
-      <mesh
-        position={[0, -0.98, 0]}
-        rotation={[-Math.PI * 0.5, 0, 0]}
-        geometry={arch.plane(16.8, 13.4)}
-        material={arch.groundShadow75}
-        receiveShadow
-      />
-      <mesh position={[0, -0.45, 0]} geometry={arch.box(14.8, 1.1, 11.4)} material={subMat} receiveShadow />
-      <mesh
-        position={[0, 0.42, 0]}
-        geometry={arch.box(14.4, 0.85, 11.0)}
-        material={terraceMat}
-        castShadow
-        receiveShadow
-      />
-      {[0, 1, 2].map((st) => (
-        <mesh
-          key={`ms-${st}`}
-          position={[0, 0.14 + st * 0.24, 6.2 - st * 0.42]}
-          geometry={arch.box(4.2, 0.26, 0.65)}
-          material={stepMat}
-          receiveShadow
-        />
-      ))}
-      <mesh position={[0, 3.05, -0.6]} geometry={arch.box(10.8, 4.4, 7.6)} material={wallMat} castShadow receiveShadow />
-      <mesh position={[0, 5.05, -0.6]} geometry={arch.box(11.1, 0.72, 7.9)} material={friezeMat} castShadow />
-      <mesh position={[0, 5.46, -0.6]} geometry={arch.box(11.2, 0.14, 8.0)} material={goldMat} />
-
-      {[-3.4, 3.4].map((wx, i) => (
-        <group key={`mw-${i}`} position={[wx, 3.15, 3.22]}>
-          <mesh geometry={arch.box(1.6, 1.75, 0.1)} material={winFrameMat} />
-          <mesh position={[0, -0.05, 0.04]} geometry={arch.box(1.1, 1.25, 0.06)} material={arch.windowGlass} />
-          <mesh position={[0, 0.96, 0.06]} geometry={arch.box(1.85, 0.2, 0.16)} material={winLintelMat} />
-        </group>
-      ))}
-
-      <mesh position={[0, 1.9, 3.8]} geometry={arch.box(4.4, 0.35, 1.9)} material={winFrameMat} castShadow />
-      {[-1.7, 1.7].map((px, i) => (
-        <mesh key={`mp-${i}`} position={[px, 2.2, 4.35]} geometry={arch.cyl(0.18, 0.22, 2.8, 10)} material={pillarMat} castShadow />
-      ))}
-      <mesh position={[0, 2.15, 3.22]} geometry={arch.box(2.1, 2.6, 0.12)} material={doorMat} />
-      <mesh position={[0, 3.85, 4.42]} geometry={arch.box(4.8, 0.45, 2.3)} material={pillarMat} castShadow />
-      <mesh position={[0, 4.28, 4.42]} geometry={arch.cone(3.4, 1.1, 4)} material={roofUpperMat} castShadow />
-
-      <mesh position={[0, 6.2, -0.6]} geometry={arch.box(7.2, 1.4, 5.2)} material={friezeMat} castShadow />
-      <mesh
-        position={[0, 5.8, -0.6]}
-        rotation={[0, Math.PI * 0.25, 0]}
-        geometry={arch.cone(8.4, 1.75, 4)}
-        material={roofLowerMat}
-        castShadow
-      />
-      <mesh
-        position={[0, 7.45, -0.6]}
-        rotation={[0, Math.PI * 0.25, 0]}
-        geometry={arch.cone(5.4, 1.85, 4)}
-        material={roofUpperMat}
-        castShadow
-      />
-      <mesh position={[0, 8.85, -0.6]} geometry={arch.cyl(0.14, 0.36, 1.35, 10)} material={spireMat} castShadow />
-      <mesh position={[0, 9.75, -0.6]} geometry={arch.sphere(0.24, 10, 10)} material={finialMat} />
-      <mesh position={[0, 4.82, 4.55]} rotation={[Math.PI * 0.5, 0, 0]} geometry={arch.torus(0.38, 0.07, 8, 16)} material={spireMat} />
-    </group>
+    <BatchedStructure
+      s={s}
+      slots={slots}
+      mats={{
+        groundShadow75: arch.groundShadow75,
+        sub: subMat,
+        terrace: terraceMat,
+        step: stepMat,
+        wall: wallMat,
+        frieze: friezeMat,
+        gold: goldMat,
+        winFrame: winFrameMat,
+        windowGlass: arch.windowGlass,
+        winLintel: winLintelMat,
+        pillar: pillarMat,
+        door: doorMat,
+        roofLower: roofLowerMat,
+        roofUpper: roofUpperMat,
+        spire: spireMat,
+        finial: finialMat,
+      }}
+    />
   );
 });
 
@@ -1679,18 +1711,31 @@ const BuddhistChorten = memo(function BuddhistChorten({
   const finialMat = arch.stdMat('bc-fin', { color: '#fde047', metalness: 0.85, roughness: 0.2 });
   const domeGeo = arch.geoPool('bc-dome-hemi', () => new THREE.SphereGeometry(1.06, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.5));
 
+  const slots = arch.batchPool('str:chorten', (b) => {
+    b.add('plinth', arch.box(4.6, 0.65, 4.6), [0, -0.25, 0], [0, 0, 0], [1, 1, 1], false, true);
+    b.add('body', arch.box(4.2, 0.76, 4.2), [0, 0.38, 0], [0, 0, 0], [1, 1, 1], true, true);
+    b.add('body', arch.box(3.35, 0.56, 3.35), [0, 1.02, 0], [0, 0, 0], [1, 1, 1], true, true);
+    b.add('band', arch.box(2.75, 0.38, 2.75), [0, 1.48, 0]);
+    b.add('body', arch.cyl(1.05, 1.28, 1.28, 16), [0, 2.28, 0], [0, 0, 0], [1, 1, 1], true, true);
+    b.add('body', domeGeo, [0, 2.95, 0], [0, 0, 0], [1, 1, 1], true, false);
+    b.add('harmika', arch.box(1.08, 0.56, 1.08), [0, 3.56, 0], [0, 0, 0], [1, 1, 1], true, false);
+    b.add('spire', arch.cone(0.48, 1.72, 14), [0, 4.68, 0], [0, 0, 0], [1, 1, 1], true, false);
+    b.add('finial', arch.sphere(0.16, 10, 10), [0, 5.75, 0]);
+  });
+
   return (
-    <group position={s.position} rotation={[0, s.rotationY, 0]} scale={s.scale}>
-      <mesh position={[0, -0.25, 0]} geometry={arch.box(4.6, 0.65, 4.6)} material={plinthMat} receiveShadow />
-      <mesh position={[0, 0.38, 0]} geometry={arch.box(4.2, 0.76, 4.2)} material={bodyMat} castShadow receiveShadow />
-      <mesh position={[0, 1.02, 0]} geometry={arch.box(3.35, 0.56, 3.35)} material={bodyMat} castShadow receiveShadow />
-      <mesh position={[0, 1.48, 0]} geometry={arch.box(2.75, 0.38, 2.75)} material={bandMat} />
-      <mesh position={[0, 2.28, 0]} geometry={arch.cyl(1.05, 1.28, 1.28, 16)} material={bodyMat} castShadow receiveShadow />
-      <mesh position={[0, 2.95, 0]} geometry={domeGeo} material={bodyMat} castShadow />
-      <mesh position={[0, 3.56, 0]} geometry={arch.box(1.08, 0.56, 1.08)} material={harmikaMat} castShadow />
-      <mesh position={[0, 4.68, 0]} geometry={arch.cone(0.48, 1.72, 14)} material={spireMat} castShadow />
-      <mesh position={[0, 5.75, 0]} geometry={arch.sphere(0.16, 10, 10)} material={finialMat} />
-    </group>
+    <BatchedStructure
+      s={s}
+      slots={slots}
+      mats={{
+        plinth: plinthMat,
+        body: bodyMat,
+        band: bandMat,
+        harmika: harmikaMat,
+        spire: spireMat,
+        finial: finialMat,
+      }}
+    />
   );
 });
 
@@ -1710,30 +1755,37 @@ const PrayerWheelShrine = memo(function PrayerWheelShrine({
   const eaveMat = arch.stdMat('pw-eave', { color: '#7f1d1d', roughness: 0.74 });
   const roofMat = arch.stdMat('pw-roof', { color: '#b45309', metalness: 0.35, roughness: 0.5 });
 
+  const slots = arch.batchPool('str:prayer-wheel', (b) => {
+    b.add('sub', arch.box(4.6, 0.52, 2.2), [0, -0.2, 0], [0, 0, 0], [1, 1, 1], false, true);
+    b.add('base', arch.box(4.4, 0.7, 1.9), [0, 0.35, 0], [0, 0, 0], [1, 1, 1], true, true);
+    for (const px of [-1.85, 1.85]) {
+      b.add('post', arch.cyl(0.11, 0.13, 2.15, 8), [px, 1.48, 0], [0, 0, 0], [1, 1, 1], true, false);
+    }
+    for (const wx of [-1.1, 0, 1.1]) {
+      b.add('wheel', arch.cyl(0.32, 0.32, 0.88, 14), [wx, 1.25, 0], [0, 0, 0], [1, 1, 1], true, false);
+      b.add('cap', arch.cyl(0.35, 0.35, 0.08, 14), [wx, 1.7, 0]);
+      b.add('cap', arch.cyl(0.35, 0.35, 0.08, 14), [wx, 0.8, 0]);
+      b.add('axle', arch.cyl(0.04, 0.04, 1.38, 6), [wx, 1.25, 0]);
+    }
+    b.add('eave', arch.box(4.9, 0.2, 2.5), [0, 2.58, 0], [0, 0, 0], [1, 1, 1], true, false);
+    b.add('roof', arch.cone(2.55, 0.85, 4), [0, 2.95, 0], [0, Math.PI * 0.25, 0], [1, 1, 1], true, false);
+  });
+
   return (
-    <group position={s.position} rotation={[0, s.rotationY, 0]} scale={s.scale}>
-      <mesh position={[0, -0.2, 0]} geometry={arch.box(4.6, 0.52, 2.2)} material={subMat} receiveShadow />
-      <mesh position={[0, 0.35, 0]} geometry={arch.box(4.4, 0.7, 1.9)} material={baseMat} castShadow receiveShadow />
-      {[-1.85, 1.85].map((px, i) => (
-        <mesh key={`pw-p-${i}`} position={[px, 1.48, 0]} geometry={arch.cyl(0.11, 0.13, 2.15, 8)} material={postMat} castShadow />
-      ))}
-      {[-1.1, 0, 1.1].map((wx, i) => (
-        <group key={`wheel-${i}`} position={[wx, 1.25, 0]}>
-          <mesh geometry={arch.cyl(0.32, 0.32, 0.88, 14)} material={wheelMat} castShadow />
-          <mesh position={[0, 0.45, 0]} geometry={arch.cyl(0.35, 0.35, 0.08, 14)} material={capMat} />
-          <mesh position={[0, -0.45, 0]} geometry={arch.cyl(0.35, 0.35, 0.08, 14)} material={capMat} />
-          <mesh geometry={arch.cyl(0.04, 0.04, 1.38, 6)} material={axleMat} />
-        </group>
-      ))}
-      <mesh position={[0, 2.58, 0]} geometry={arch.box(4.9, 0.2, 2.5)} material={eaveMat} castShadow />
-      <mesh
-        position={[0, 2.95, 0]}
-        rotation={[0, Math.PI * 0.25, 0]}
-        geometry={arch.cone(2.55, 0.85, 4)}
-        material={roofMat}
-        castShadow
-      />
-    </group>
+    <BatchedStructure
+      s={s}
+      slots={slots}
+      mats={{
+        sub: subMat,
+        base: baseMat,
+        post: postMat,
+        wheel: wheelMat,
+        cap: capMat,
+        axle: axleMat,
+        eave: eaveMat,
+        roof: roofMat,
+      }}
+    />
   );
 });
 
@@ -1751,6 +1803,7 @@ const HimalayanHouse = memo(function HimalayanHouse({
   arch: ArchMaterials;
 }) {
   const twoStorey = s.variant === 1;
+  const emissiveWarm = s.variant % 2 === 0;
   const upperTopY = twoStorey ? 4.6 : 3.8;
   const subMat = arch.stdMat('hh-sub', { color: '#4b5563', roughness: 0.95 });
   const groundMat = arch.stdMat('hh-ground', {
@@ -1770,61 +1823,60 @@ const HimalayanHouse = memo(function HimalayanHouse({
     metalness: 0.32,
   });
 
-  const balRailGeo = getVerandaRailGeo(arch, 7.55);
-  const roofBaseY = twoStorey ? 5.05 : 4.25;
-  const ridgeY = twoStorey ? 5.72 : 4.92;
-  const roofSheetsGeo = getGableRoofSheetsGeo(arch, 8.2, 3.6, 3.6, 0.38, 0.38, roofBaseY, 1.55, roofBaseY, -1.55, 0.12);
-  const roofTrimGeo = getGableRoofTrimGeo(arch, 8.2, 3.6, 3.6, 0.38, 0.38, roofBaseY, 1.55, roofBaseY, -1.55, ridgeY, 0);
+  const slots = arch.batchPool(`str:him-house:${twoStorey ? 1 : 0}:${emissiveWarm ? 1 : 0}`, (b) => {
+    const balRailGeo = getVerandaRailGeo(arch, 7.55);
+    const roofBaseY = twoStorey ? 5.05 : 4.25;
+    const ridgeY = twoStorey ? 5.72 : 4.92;
+    const roofSheetsGeo = getGableRoofSheetsGeo(arch, 8.2, 3.6, 3.6, 0.38, 0.38, roofBaseY, 1.55, roofBaseY, -1.55, 0.12);
+    const roofTrimGeo = getGableRoofTrimGeo(arch, 8.2, 3.6, 3.6, 0.38, 0.38, roofBaseY, 1.55, roofBaseY, -1.55, ridgeY, 0);
+
+    b.add('sub', arch.box(7.9, 1.38, 6.3), [0, -0.55, 0], [0, 0, 0], [1, 1, 1], false, true);
+    b.add('ground', arch.box(7.2, 2.1, 5.4), [0, 1.05, 0], [0, 0, 0], [1, 1, 1], true, true);
+    for (const [qx, qz] of [
+      [-3.56, 2.66],
+      [3.56, 2.66],
+    ] as const) {
+      b.add('sub', arch.box(0.24, 2.08, 0.24), [qx, 1.05, qz]);
+    }
+    addDoorUnitToBatch(b, arch, { pos: [-1.4, 0.96, 2.72], w: 1.0, h: 1.82 });
+    addWindowUnitToBatch(b, arch, { pos: [1.55, 1.15, 2.72], w: 1.05, h: 0.92 });
+
+    b.add('upper', arch.box(7.45, twoStorey ? 2.5 : 1.7, 5.65), [0, twoStorey ? 3.35 : 2.95, 0], [0, 0, 0], [1, 1, 1], true, true);
+    b.add('upper', arch.gableGeo, [0, upperTopY - 0.02, 0], [0, Math.PI * 0.5, 0], [5.62, 1.15, 7.4], true, false);
+    const uwY = twoStorey ? 3.35 : 2.95;
+    const paneSlot = emissiveWarm ? 'windowWarm' : 'windowGlass';
+    for (const wx of [-2.1, 2.1]) {
+      b.add('winBox', arch.box(1.28, 1.05, 0.08), [wx, uwY, 2.86]);
+      b.add(paneSlot, arch.box(0.88, 0.72, 0.04), [wx, uwY, 2.9]);
+      b.add('timberMid', arch.box(0.045, 0.72, 0.02), [wx, uwY, 2.925]);
+      b.add('lintel', arch.box(1.44, 0.16, 0.12), [wx, uwY + 0.62, 2.9]);
+    }
+    b.add('timberDark', arch.box(7.6, 0.14, 0.68), [0, 2.18, 3.05], [0, 0, 0], [1, 1, 1], true, false);
+    b.add('timberMid', balRailGeo, [0, 2.52, 3.34]);
+
+    b.add('roof', roofSheetsGeo, [0, 0, 0], [0, 0, 0], [1, 1, 1], true, true);
+    b.add('timberDark', roofTrimGeo, [0, 0, 0]);
+  });
 
   return (
-    <group position={s.position} rotation={[0, s.rotationY, 0]} scale={s.scale}>
-      <mesh position={[0, -0.55, 0]} geometry={arch.box(7.9, 1.38, 6.3)} material={subMat} receiveShadow />
-      <mesh position={[0, 1.05, 0]} geometry={arch.box(7.2, 2.1, 5.4)} material={groundMat} castShadow receiveShadow />
-      {/* Ground Corner Stone Quoins */}
-      {[
-        [-3.56, 2.66],
-        [3.56, 2.66],
-      ].map(([qx, qz], i) => (
-        <mesh key={`hq-${i}`} position={[qx, 1.05, qz]} geometry={arch.box(0.24, 2.08, 0.24)} material={subMat} />
-      ))}
-      <DoorUnit pos={[-1.4, 0.96, 2.72]} w={1.0} h={1.82} arch={arch} />
-      <WindowUnit pos={[1.55, 1.15, 2.72]} w={1.05} h={0.92} arch={arch} />
-
-      <mesh
-        position={[0, twoStorey ? 3.35 : 2.95, 0]}
-        geometry={arch.box(7.45, twoStorey ? 2.5 : 1.7, 5.65)}
-        material={upperMat}
-        castShadow
-        receiveShadow
-      />
-      <mesh
-        position={[0, upperTopY - 0.02, 0]}
-        rotation={[0, Math.PI * 0.5, 0]}
-        scale={[5.62, 1.15, 7.4]}
-        geometry={arch.gableGeo}
-        material={upperMat}
-        castShadow
-      />
-      {[-2.1, 2.1].map((wx, i) => (
-        <group key={`hw-${i}`} position={[wx, twoStorey ? 3.35 : 2.95, 2.86]}>
-          <mesh geometry={arch.box(1.28, 1.05, 0.08)} material={winBoxMat} />
-          <mesh
-            position={[0, 0, 0.04]}
-            geometry={arch.box(0.88, 0.72, 0.04)}
-            material={s.variant % 2 === 0 ? arch.windowWarm : arch.windowGlass}
-          />
-          <mesh position={[0, 0, 0.065]} geometry={arch.box(0.045, 0.72, 0.02)} material={arch.timberMid} />
-          <mesh position={[0, 0.62, 0.04]} geometry={arch.box(1.44, 0.16, 0.12)} material={lintelMat} />
-        </group>
-      ))}
-      {/* Open Timber Balcony Deck + Merged Rail & Balusters */}
-      <mesh position={[0, 2.18, 3.05]} geometry={arch.box(7.6, 0.14, 0.68)} material={arch.timberDark} castShadow />
-      <mesh position={[0, 2.52, 3.34]} geometry={balRailGeo} material={arch.timberMid} />
-
-      {/* Merged Mountain Pitched Roof + Bargeboards/Eaves/Ridge */}
-      <mesh geometry={roofSheetsGeo} material={roofMat} castShadow receiveShadow />
-      <mesh geometry={roofTrimGeo} material={arch.timberDark} />
-    </group>
+    <BatchedStructure
+      s={s}
+      slots={slots}
+      mats={{
+        sub: subMat,
+        ground: groundMat,
+        upper: upperMat,
+        winBox: winBoxMat,
+        lintel: lintelMat,
+        roof: roofMat,
+        timberDark: arch.timberDark,
+        timberMid: arch.timberMid,
+        windowGlass: arch.windowGlass,
+        windowWarm: arch.windowWarm,
+        brassHandle: arch.brassHandle,
+        stoneSill: arch.stoneSill,
+      }}
+    />
   );
 });
 
@@ -1844,6 +1896,7 @@ const MountainCabin = memo(function MountainCabin({
   arch: ArchMaterials;
 }) {
   const hasPorchDeck = s.variant !== 2;
+  const emissiveWarm = s.variant === 0;
   const plinthMat = arch.stdMat('mc-plinth', {
     map: stoneMap,
     normalMap: stoneNormal,
@@ -1864,67 +1917,80 @@ const MountainCabin = memo(function MountainCabin({
   const chimCapMat = arch.stdMat('mc-ccap', { color: '#475569', roughness: 0.88 });
   const roofMat = arch.stdMat(`mc-roof:${s.accentHex}`, { map: slateTex, color: s.accentHex, roughness: 0.82 });
 
-  const postGeo = getTimberPostGeo(arch, 2.16);
-  const railGeo = getVerandaRailGeo(arch, 2.55);
-  const roofSheetsGeo = getGableRoofSheetsGeo(arch, 6.9, 3.6, 2.85, 0.44, 0.44, 3.36, 1.15, 3.5, -1.52, 0.14);
-  const roofTrimGeo = getGableRoofTrimGeo(arch, 6.9, 3.6, 2.85, 0.44, 0.44, 3.36, 1.15, 3.5, -1.52, 4.02, -0.35);
+  const slots = arch.batchPool(`str:mtn-cabin:${hasPorchDeck ? 1 : 0}:${emissiveWarm ? 1 : 0}`, (b) => {
+    const postGeo = getTimberPostGeo(arch, 2.16);
+    const railGeo = getVerandaRailGeo(arch, 2.55);
+    const roofSheetsGeo = getGableRoofSheetsGeo(arch, 6.9, 3.6, 2.85, 0.44, 0.44, 3.36, 1.15, 3.5, -1.52, 0.14);
+    const roofTrimGeo = getGableRoofTrimGeo(arch, 6.9, 3.6, 2.85, 0.44, 0.44, 3.36, 1.15, 3.5, -1.52, 4.02, -0.35);
+
+    b.add('plinth', arch.box(6.9, 1.52, 5.9), [0, -0.4, 0.15], [0, 0, 0], [1, 1, 1], true, true);
+    b.add('deck', arch.box(6.6, 0.16, 5.6), [0, 0.42, 0.2], [0, 0, 0], [1, 1, 1], true, true);
+    b.add('step', arch.box(2.0, 0.44, 0.7), [0, 0.18, 3.22], [0, 0, 0], [1, 1, 1], false, true);
+
+    b.add('body', arch.box(5.8, 2.5, 4.2), [0, 1.72, -0.35], [0, 0, 0], [1, 1, 1], true, true);
+    b.add('body', arch.gableGeo, [0, 2.95, -0.35], [0, Math.PI * 0.5, 0], [4.18, 1.04, 5.76], true, false);
+
+    b.add('chim', arch.box(0.92, 4.9, 0.96), [-2.55, 2.35, -1.25], [0, 0, 0], [1, 1, 1], true, true);
+    b.add('chimCap', arch.box(1.08, 0.16, 1.12), [-2.55, 4.92, -1.25]);
+    b.add('terracotta', arch.cyl(0.16, 0.2, 0.42, 8), [-2.55, 5.18, -1.25]);
+
+    if (hasPorchDeck) {
+      for (const px of [-2.75, 0, 2.75]) {
+        b.add('timberDark', postGeo, [px, 1.54, 2.68], [0, 0, 0], [1, 1, 1], true, false);
+      }
+      for (const rx of [-1.38, 1.38]) {
+        b.add('timberMid', railGeo, [rx, 0.76, 2.68]);
+      }
+    }
+
+    addDoorUnitToBatch(b, arch, { pos: [0, 1.38, 1.77], w: 0.98, h: 1.85 });
+    b.add('lanternGlow', arch.sphere(0.085, 8, 8), [0, 2.48, 1.88]);
+    for (const wx of [-1.75, 1.75]) {
+      addWindowUnitToBatch(b, arch, {
+        pos: [wx, 1.78, 1.77],
+        w: 1.02,
+        h: 0.94,
+        hasShutters: true,
+        shutterSlot: 'shutterGreen',
+        hasHood: false,
+        emissiveWarm,
+      });
+    }
+    addWindowUnitToBatch(b, arch, {
+      pos: [2.91, 1.78, -0.35],
+      rotY: Math.PI * 0.5,
+      w: 0.95,
+      h: 0.88,
+      emissiveWarm,
+    });
+
+    b.add('roof', roofSheetsGeo, [0, 0, 0], [0, 0, 0], [1, 1, 1], true, true);
+    b.add('timberDark', roofTrimGeo, [0, 0, 0]);
+  });
 
   return (
-    <group position={s.position} rotation={[0, s.rotationY, 0]} scale={s.scale}>
-      <mesh position={[0, -0.4, 0.15]} geometry={arch.box(6.9, 1.52, 5.9)} material={plinthMat} castShadow receiveShadow />
-      <mesh position={[0, 0.42, 0.2]} geometry={arch.box(6.6, 0.16, 5.6)} material={deckMat} castShadow receiveShadow />
-      <mesh position={[0, 0.18, 3.22]} geometry={arch.box(2.0, 0.44, 0.7)} material={stepMat} receiveShadow />
-
-      <mesh position={[0, 1.72, -0.35]} geometry={arch.box(5.8, 2.5, 4.2)} material={bodyMat} castShadow receiveShadow />
-      <mesh
-        position={[0, 2.95, -0.35]}
-        rotation={[0, Math.PI * 0.5, 0]}
-        scale={[4.18, 1.04, 5.76]}
-        geometry={arch.gableGeo}
-        material={bodyMat}
-        castShadow
-      />
-
-      <mesh position={[-2.55, 2.35, -1.25]} geometry={arch.box(0.92, 4.9, 0.96)} material={chimMat} castShadow receiveShadow />
-      <mesh position={[-2.55, 4.92, -1.25]} geometry={arch.box(1.08, 0.16, 1.12)} material={chimCapMat} />
-      <mesh position={[-2.55, 5.18, -1.25]} geometry={arch.cyl(0.16, 0.2, 0.42, 8)} material={arch.terracotta} />
-
-      {hasPorchDeck &&
-        [-2.75, 0, 2.75].map((px, i) => (
-          <mesh key={`mcp-${i}`} position={[px, 1.54, 2.68]} geometry={postGeo} material={arch.timberDark} castShadow />
-        ))}
-      {hasPorchDeck &&
-        [-1.38, 1.38].map((rx, i) => (
-          <mesh key={`mcr-${i}`} position={[rx, 0.76, 2.68]} geometry={railGeo} material={arch.timberMid} />
-        ))}
-
-      <DoorUnit pos={[0, 1.38, 1.77]} w={0.98} h={1.85} arch={arch} />
-      <mesh position={[0, 2.48, 1.88]} geometry={arch.sphere(0.085, 8, 8)} material={arch.lanternGlow} />
-      {[-1.75, 1.75].map((wx, i) => (
-        <WindowUnit
-          key={`mcw-${i}`}
-          pos={[wx, 1.78, 1.77]}
-          w={1.02}
-          h={0.94}
-          hasShutters
-          shutterMat={arch.shutterGreen}
-          hasHood={false}
-          arch={arch}
-          emissiveWarm={s.variant === 0}
-        />
-      ))}
-      <WindowUnit
-        pos={[2.91, 1.78, -0.35]}
-        rotY={Math.PI * 0.5}
-        w={0.95}
-        h={0.88}
-        arch={arch}
-        emissiveWarm={s.variant === 0}
-      />
-
-      <mesh geometry={roofSheetsGeo} material={roofMat} castShadow receiveShadow />
-      <mesh geometry={roofTrimGeo} material={arch.timberDark} />
-    </group>
+    <BatchedStructure
+      s={s}
+      slots={slots}
+      mats={{
+        plinth: plinthMat,
+        deck: deckMat,
+        step: stepMat,
+        body: bodyMat,
+        chim: chimMat,
+        chimCap: chimCapMat,
+        roof: roofMat,
+        terracotta: arch.terracotta,
+        timberDark: arch.timberDark,
+        timberMid: arch.timberMid,
+        brassHandle: arch.brassHandle,
+        lanternGlow: arch.lanternGlow,
+        shutterGreen: arch.shutterGreen,
+        windowGlass: arch.windowGlass,
+        windowWarm: arch.windowWarm,
+        stoneSill: arch.stoneSill,
+      }}
+    />
   );
 });
 
@@ -1958,75 +2024,94 @@ const ModernRuralHouse = memo(function ModernRuralHouse({
   const slabMat = arch.stdMat('mr-slab', { color: '#cbd5e1', roughness: 0.86 });
   const tankMat = arch.stdMat('mr-tank', { color: '#18181b', roughness: 0.55 });
   const pipeMat = arch.stdMat('mr-pipe', { color: '#cbd5e1', roughness: 0.65 });
+  const shutterMat = s.variant % 2 === 0 ? arch.shutterBlue : arch.shutterGreen;
 
-  const copingGeo = getParapetCopingGeo(arch, 7.56, 5.86);
-  const railGeo = getVerandaRailGeo(arch, 1.76);
+  const slots = arch.batchPool(`str:modern-rural:${hasMumty ? 1 : 0}`, (b) => {
+    const copingGeo = getParapetCopingGeo(arch, 7.56, 5.86);
+    const railGeo = getVerandaRailGeo(arch, 1.76);
+
+    b.add('sub', arch.box(7.8, 1.4, 6.4), [0, -0.5, 0], [0, 0, 0], [1, 1, 1], false, true);
+    b.add('plinth', arch.box(7.6, 0.68, 6.2), [0, 0.34, 0], [0, 0, 0], [1, 1, 1], true, true);
+    b.add('concreteTrim', arch.box(7.7, 0.08, 6.3), [0, 0.65, 0]);
+    b.add('step1', arch.box(2.4, 0.28, 0.72), [0, 0.14, 3.42], [0, 0, 0], [1, 1, 1], false, true);
+    b.add('step2', arch.box(2.2, 0.22, 0.5), [0, 0.36, 3.18], [0, 0, 0], [1, 1, 1], false, true);
+
+    b.add('body', arch.box(7.0, 2.86, 5.1), [0, 2.08, -0.25], [0, 0, 0], [1, 1, 1], true, true);
+    for (const [px, pz] of [
+      [-3.46, 2.26],
+      [3.46, 2.26],
+    ] as const) {
+      b.add('acc', arch.box(0.22, 2.86, 0.22), [px, 2.08, pz]);
+    }
+
+    for (const px of [-2.9, -0.95, 0.95, 2.9]) {
+      b.add('acc', arch.box(0.24, 2.66, 0.24), [px, 1.98, 2.75], [0, 0, 0], [1, 1, 1], true, false);
+      b.add('concreteTrim', arch.box(0.32, 0.16, 0.32), [px, 0.73, 2.75]);
+    }
+    for (const rx of [-1.92, 1.92]) {
+      b.add('railingSteel', railGeo, [rx, 0.84, 2.75]);
+    }
+    b.add('acc', arch.box(7.35, 0.18, 1.25), [0, 3.36, 2.68], [0, 0, 0], [1, 1, 1], true, false);
+
+    addDoorUnitToBatch(b, arch, { pos: [0, 1.66, 2.32], w: 1.08, h: 1.95 });
+    b.add('lanternGlow', arch.sphere(0.09, 8, 8), [0, 2.8, 2.45]);
+    for (const wx of [-2.05, 2.05]) {
+      addWindowUnitToBatch(b, arch, {
+        pos: [wx, 2.04, 2.32],
+        w: 1.12,
+        h: 1.02,
+        hasShutters: true,
+        shutterSlot: 'shutter',
+        hasHood: false,
+      });
+    }
+    for (const sx of [-3.51, 3.51]) {
+      addWindowUnitToBatch(b, arch, {
+        pos: [sx, 2.04, -0.25],
+        rotY: sx > 0 ? Math.PI * 0.5 : -Math.PI * 0.5,
+        w: 1.0,
+        h: 0.96,
+        hasHood: true,
+      });
+    }
+
+    b.add('pipe', arch.cyl(0.055, 0.055, 3.1, 6), [3.58, 2.1, -2.55]);
+    b.add('slab', arch.box(7.5, 0.24, 5.8), [0, 3.62, -0.15], [0, 0, 0], [1, 1, 1], true, true);
+    b.add('acc', arch.box(7.56, 0.56, 5.86), [0, 3.96, -0.15], [0, 0, 0], [1, 1, 1], true, false);
+    b.add('concreteTrim', copingGeo, [0, 4.26, -0.15]);
+    if (hasMumty) {
+      b.add('solid', arch.box(2.3, 1.5, 2.1), [-1.7, 4.66, -0.9], [0, 0, 0], [1, 1, 1], true, false);
+    }
+    b.add('tank', arch.cyl(0.56, 0.56, 1.12, 12), [1.95, 4.68, -1.0], [0, 0, 0], [1, 1, 1], true, false);
+  });
 
   return (
-    <group position={s.position} rotation={[0, s.rotationY, 0]} scale={s.scale}>
-      <mesh position={[0, -0.5, 0]} geometry={arch.box(7.8, 1.4, 6.4)} material={subMat} receiveShadow />
-      <mesh position={[0, 0.34, 0]} geometry={arch.box(7.6, 0.68, 6.2)} material={plinthMat} castShadow receiveShadow />
-      <mesh position={[0, 0.65, 0]} geometry={arch.box(7.7, 0.08, 6.3)} material={arch.concreteTrim} />
-      <mesh position={[0, 0.14, 3.42]} geometry={arch.box(2.4, 0.28, 0.72)} material={step1Mat} receiveShadow />
-      <mesh position={[0, 0.36, 3.18]} geometry={arch.box(2.2, 0.22, 0.5)} material={step2Mat} receiveShadow />
-
-      <mesh position={[0, 2.08, -0.25]} geometry={arch.box(7.0, 2.86, 5.1)} material={bodyMat} castShadow receiveShadow />
-      {/* Corner Concrete Pilasters */}
-      {[
-        [-3.46, 2.26],
-        [3.46, 2.26],
-      ].map(([px, pz], i) => (
-        <mesh key={`mrq-${i}`} position={[px, 2.08, pz]} geometry={arch.box(0.22, 2.86, 0.22)} material={accMat} />
-      ))}
-
-      {[-2.9, -0.95, 0.95, 2.9].map((px, i) => (
-        <group key={`mrp-${i}`} position={[px, 1.98, 2.75]}>
-          <mesh geometry={arch.box(0.24, 2.66, 0.24)} material={accMat} castShadow />
-          <mesh position={[0, -1.25, 0]} geometry={arch.box(0.32, 0.16, 0.32)} material={arch.concreteTrim} />
-        </group>
-      ))}
-      {[-1.92, 1.92].map((rx, i) => (
-        <mesh key={`mvr-${i}`} position={[rx, 0.84, 2.75]} geometry={railGeo} material={arch.railingSteel} />
-      ))}
-      <mesh position={[0, 3.36, 2.68]} geometry={arch.box(7.35, 0.18, 1.25)} material={accMat} castShadow />
-
-      <DoorUnit pos={[0, 1.66, 2.32]} w={1.08} h={1.95} arch={arch} />
-      <mesh position={[0, 2.8, 2.45]} geometry={arch.sphere(0.09, 8, 8)} material={arch.lanternGlow} />
-      {[-2.05, 2.05].map((wx, i) => (
-        <WindowUnit
-          key={`mrw-${i}`}
-          pos={[wx, 2.04, 2.32]}
-          w={1.12}
-          h={1.02}
-          hasShutters
-          shutterMat={s.variant % 2 === 0 ? arch.shutterBlue : arch.shutterGreen}
-          hasHood={false}
-          arch={arch}
-        />
-      ))}
-      {[-3.51, 3.51].map((sx, i) => (
-        <WindowUnit
-          key={`mrsw-${i}`}
-          pos={[sx, 2.04, -0.25]}
-          rotY={sx > 0 ? Math.PI * 0.5 : -Math.PI * 0.5}
-          w={1.0}
-          h={0.96}
-          hasHood
-          arch={arch}
-        />
-      ))}
-
-      {/* Rainwater Downspout Pipe */}
-      <mesh position={[3.58, 2.1, -2.55]} geometry={arch.cyl(0.055, 0.055, 3.1, 6)} material={pipeMat} />
-
-      <mesh position={[0, 3.62, -0.15]} geometry={arch.box(7.5, 0.24, 5.8)} material={slabMat} castShadow receiveShadow />
-      <mesh position={[0, 3.96, -0.15]} geometry={arch.box(7.56, 0.56, 5.86)} material={accMat} castShadow />
-      <mesh position={[0, 4.26, -0.15]} geometry={copingGeo} material={arch.concreteTrim} />
-      {hasMumty && (
-        <mesh position={[-1.7, 4.66, -0.9]} geometry={arch.box(2.3, 1.5, 2.1)} material={solidMat} castShadow />
-      )}
-      <mesh position={[1.95, 4.68, -1.0]} geometry={arch.cyl(0.56, 0.56, 1.12, 12)} material={tankMat} castShadow />
-    </group>
+    <BatchedStructure
+      s={s}
+      slots={slots}
+      mats={{
+        sub: subMat,
+        plinth: plinthMat,
+        concreteTrim: arch.concreteTrim,
+        step1: step1Mat,
+        step2: step2Mat,
+        body: bodyMat,
+        solid: solidMat,
+        acc: accMat,
+        railingSteel: arch.railingSteel,
+        lanternGlow: arch.lanternGlow,
+        shutter: shutterMat,
+        pipe: pipeMat,
+        slab: slabMat,
+        tank: tankMat,
+        timberDark: arch.timberDark,
+        timberMid: arch.timberMid,
+        brassHandle: arch.brassHandle,
+        windowGlass: arch.windowGlass,
+        windowWarm: arch.windowWarm,
+        stoneSill: arch.stoneSill,
+      }}
+    />
   );
 });
 
@@ -2068,52 +2153,63 @@ const VillageHall = memo(function VillageHall({
   const bannerMat = arch.stdMat(`vh-ban:${hallVariant}`, { map: hallBanner, roughness: 0.4 });
   const flagMat = arch.stdMat('vh-flag', { color: '#cbd5e1', metalness: 0.7, roughness: 0.35 });
 
-  const roofSheetsGeo = getGableRoofSheetsGeo(arch, 12.8, 4.8, 3.9, 0.29, 0.29, 4.18, 1.75, 4.26, -1.9, 0.14);
-  const roofTrimGeo = getGableRoofTrimGeo(arch, 12.8, 4.8, 3.9, 0.29, 0.29, 4.18, 1.75, 4.26, -1.9, 4.78, -0.35);
+  const slots = arch.batchPool('str:village-hall', (b) => {
+    const roofSheetsGeo = getGableRoofSheetsGeo(arch, 12.8, 4.8, 3.9, 0.29, 0.29, 4.18, 1.75, 4.26, -1.9, 0.14);
+    const roofTrimGeo = getGableRoofTrimGeo(arch, 12.8, 4.8, 3.9, 0.29, 0.29, 4.18, 1.75, 4.26, -1.9, 4.78, -0.35);
+
+    b.add('sub', arch.box(13.4, 1.4, 8.2), [0, -0.45, 0], [0, 0, 0], [1, 1, 1], false, true);
+    b.add('plinth', arch.box(12.9, 0.42, 7.8), [0, 0.38, 0], [0, 0, 0], [1, 1, 1], true, true);
+    b.add('step', arch.box(4.0, 0.52, 1.1), [0, 0.24, 4.25], [0, 0, 0], [1, 1, 1], false, true);
+
+    b.add('wall', arch.box(11.8, 3.25, 6.2), [0, 2.15, -0.35], [0, 0, 0], [1, 1, 1], true, true);
+    b.add('wall', arch.gableGeo, [0, 3.76, -0.35], [0, Math.PI * 0.5, 0], [6.18, 0.98, 11.74], true, false);
+
+    for (const px of [-5.2, -2.6, 0, 2.6, 5.2]) {
+      b.add('acc', arch.box(0.28, 3.0, 0.28), [px, 2.05, 3.4], [0, 0, 0], [1, 1, 1], true, false);
+      b.add('concreteTrim', arch.box(0.38, 0.18, 0.38), [px, 0.63, 3.4]);
+      b.add('concreteTrim', arch.box(0.38, 0.16, 0.38), [px, 3.47, 3.4]);
+    }
+    addDoorUnitToBatch(b, arch, { pos: [0, 1.72, 2.77], w: 1.8, h: 2.25 });
+    for (const wx of [-4.0, -2.0, 2.0, 4.0]) {
+      addWindowUnitToBatch(b, arch, {
+        pos: [wx, 2.15, 2.77],
+        w: 1.15,
+        h: 1.28,
+        hasShutters: true,
+        shutterSlot: 'shutterBlue',
+        hasHood: false,
+      });
+    }
+
+    b.add('roof', roofSheetsGeo, [0, 0, 0], [0, 0, 0], [1, 1, 1], true, true);
+    b.add('timberDark', roofTrimGeo, [0, 0, 0]);
+    b.add('banner', arch.box(6.4, 0.92, 0.1), [0, 3.35, 3.55]);
+    b.add('flag', arch.cyl(0.045, 0.06, 3.6, 8), [5.6, 2.35, 3.6]);
+  });
 
   return (
-    <group position={s.position} rotation={[0, s.rotationY, 0]} scale={s.scale}>
-      <mesh position={[0, -0.45, 0]} geometry={arch.box(13.4, 1.4, 8.2)} material={subMat} receiveShadow />
-      <mesh position={[0, 0.38, 0]} geometry={arch.box(12.9, 0.42, 7.8)} material={plinthMat} castShadow receiveShadow />
-      <mesh position={[0, 0.24, 4.25]} geometry={arch.box(4.0, 0.52, 1.1)} material={stepMat} receiveShadow />
-
-      <mesh position={[0, 2.15, -0.35]} geometry={arch.box(11.8, 3.25, 6.2)} material={wallMat} castShadow receiveShadow />
-      <mesh
-        position={[0, 3.76, -0.35]}
-        rotation={[0, Math.PI * 0.5, 0]}
-        scale={[6.18, 0.98, 11.74]}
-        geometry={arch.gableGeo}
-        material={wallMat}
-        castShadow
-      />
-
-      {[-5.2, -2.6, 0, 2.6, 5.2].map((px, i) => (
-        <group key={`vhp-${i}`} position={[px, 2.05, 3.4]}>
-          <mesh geometry={arch.box(0.28, 3.0, 0.28)} material={accMat} castShadow />
-          <mesh position={[0, -1.42, 0]} geometry={arch.box(0.38, 0.18, 0.38)} material={arch.concreteTrim} />
-          <mesh position={[0, 1.42, 0]} geometry={arch.box(0.38, 0.16, 0.38)} material={arch.concreteTrim} />
-        </group>
-      ))}
-      <DoorUnit pos={[0, 1.72, 2.77]} w={1.8} h={2.25} arch={arch} />
-      {[-4.0, -2.0, 2.0, 4.0].map((wx, i) => (
-        <WindowUnit
-          key={`vhw-${i}`}
-          pos={[wx, 2.15, 2.77]}
-          w={1.15}
-          h={1.28}
-          hasShutters
-          shutterMat={arch.shutterBlue}
-          hasHood={false}
-          arch={arch}
-        />
-      ))}
-
-      <mesh geometry={roofSheetsGeo} material={roofMat} castShadow receiveShadow />
-      <mesh geometry={roofTrimGeo} material={arch.timberDark} />
-      <mesh position={[0, 3.35, 3.55]} geometry={arch.box(6.4, 0.92, 0.1)} material={bannerMat} />
-      {/* Civic Flagpole Mast */}
-      <mesh position={[5.6, 2.35, 3.6]} geometry={arch.cyl(0.045, 0.06, 3.6, 8)} material={flagMat} />
-    </group>
+    <BatchedStructure
+      s={s}
+      slots={slots}
+      mats={{
+        sub: subMat,
+        plinth: plinthMat,
+        step: stepMat,
+        wall: wallMat,
+        acc: accMat,
+        concreteTrim: arch.concreteTrim,
+        roof: roofMat,
+        timberDark: arch.timberDark,
+        timberMid: arch.timberMid,
+        brassHandle: arch.brassHandle,
+        shutterBlue: arch.shutterBlue,
+        windowGlass: arch.windowGlass,
+        windowWarm: arch.windowWarm,
+        stoneSill: arch.stoneSill,
+        banner: bannerMat,
+        flag: flagMat,
+      }}
+    />
   );
 });
 
@@ -2147,23 +2243,32 @@ const UtilityShed = memo(function UtilityShed({
   const louverMat = arch.stdMat('us-louv', { color: '#1e293b', roughness: 0.6 });
   const boxMat = arch.stdMat('us-box', { color: '#475569', roughness: 0.5, metalness: 0.4 });
 
+  const slots = arch.batchPool('str:utility-shed', (b) => {
+    b.add('plinth', arch.box(4.4, 0.84, 3.8), [0, -0.25, 0], [0, 0, 0], [1, 1, 1], false, true);
+    b.add('body', arch.box(3.6, 2.32, 3.0), [0, 1.25, 0], [0, 0, 0], [1, 1, 1], true, true);
+    b.add('roof', arch.box(4.2, 0.1, 3.6), [0, 2.52, 0], [0.2, 0, 0], [1, 1, 1], true, false);
+    b.add('roofFascia', arch.box(4.24, 0.1, 0.06), [0, 2.16, 1.77]);
+    b.add('timberDark', arch.box(1.06, 1.94, 0.06), [-0.65, 1.08, 1.52]);
+    b.add('door', arch.box(0.94, 1.84, 0.08), [-0.65, 1.08, 1.54]);
+    b.add('louver', arch.box(0.95, 0.55, 0.08), [0.9, 1.65, 1.52]);
+    b.add('box', arch.box(0.18, 0.65, 0.45), [1.86, 1.3, 0.4]);
+  });
+
   return (
-    <group position={s.position} rotation={[0, s.rotationY, 0]} scale={s.scale}>
-      <mesh position={[0, -0.25, 0]} geometry={arch.box(4.4, 0.84, 3.8)} material={plinthMat} receiveShadow />
-      <mesh position={[0, 1.25, 0]} geometry={arch.box(3.6, 2.32, 3.0)} material={bodyMat} castShadow receiveShadow />
-      <mesh
-        position={[0, 2.52, 0]}
-        rotation={[0.2, 0, 0]}
-        geometry={arch.box(4.2, 0.1, 3.6)}
-        material={roofMat}
-        castShadow
-      />
-      <mesh position={[0, 2.16, 1.77]} geometry={arch.box(4.24, 0.1, 0.06)} material={arch.roofFascia} />
-      <mesh position={[-0.65, 1.08, 1.52]} geometry={arch.box(1.06, 1.94, 0.06)} material={arch.timberDark} />
-      <mesh position={[-0.65, 1.08, 1.54]} geometry={arch.box(0.94, 1.84, 0.08)} material={doorMat} />
-      <mesh position={[0.9, 1.65, 1.52]} geometry={arch.box(0.95, 0.55, 0.08)} material={louverMat} />
-      <mesh position={[1.86, 1.3, 0.4]} geometry={arch.box(0.18, 0.65, 0.45)} material={boxMat} />
-    </group>
+    <BatchedStructure
+      s={s}
+      slots={slots}
+      mats={{
+        plinth: plinthMat,
+        body: bodyMat,
+        roof: roofMat,
+        roofFascia: arch.roofFascia,
+        timberDark: arch.timberDark,
+        door: doorMat,
+        louver: louverMat,
+        box: boxMat,
+      }}
+    />
   );
 });
 
@@ -2203,30 +2308,41 @@ const BridgesideHut = memo(function BridgesideHut({
   const gaugeMat = arch.stdMat('bhut-gauge', { color: '#f8fafc', roughness: 0.6 });
   const gaugeMarkMat = arch.stdMat('bhut-gmark', { color: '#dc2626', roughness: 0.55 });
 
-  const roofSheetsGeo = getGableRoofSheetsGeo(arch, 3.9, 2.05, 2.05, 0.36, 0.36, 2.86, 0.85, 2.86, -0.85, 0.12);
-  const roofTrimGeo = getGableRoofTrimGeo(arch, 3.9, 2.05, 2.05, 0.36, 0.36, 2.86, 0.85, 2.86, -0.85, 3.24, 0);
+  const slots = arch.batchPool('str:bridgeside-hut', (b) => {
+    const roofSheetsGeo = getGableRoofSheetsGeo(arch, 3.9, 2.05, 2.05, 0.36, 0.36, 2.86, 0.85, 2.86, -0.85, 0.12);
+    const roofTrimGeo = getGableRoofTrimGeo(arch, 3.9, 2.05, 2.05, 0.36, 0.36, 2.86, 0.85, 2.86, -0.85, 3.24, 0);
+
+    b.add('plinth', arch.box(4.3, 1.12, 3.9), [0, -0.34, 0], [0, 0, 0], [1, 1, 1], false, true);
+    b.add('wall', arch.box(3.3, 2.38, 2.9), [0, 1.34, 0], [0, 0, 0], [1, 1, 1], true, true);
+    b.add('gable', arch.gableGeo, [0, 2.52, 0], [0, Math.PI * 0.5, 0], [2.88, 0.62, 3.28], true, false);
+    addWindowUnitToBatch(b, arch, { pos: [0, 1.56, 1.47], w: 1.45, h: 0.95 });
+    addDoorUnitToBatch(b, arch, { pos: [1.67, 1.15, 0], rotY: Math.PI * 0.5, w: 0.9, h: 1.88 });
+
+    b.add('roof', roofSheetsGeo, [0, 0, 0], [0, 0, 0], [1, 1, 1], true, false);
+    b.add('timberDark', roofTrimGeo, [0, 0, 0]);
+    b.add('gauge', arch.box(0.16, 2.2, 0.16), [-1.95, 1.15, 1.45], [0, 0, 0], [1, 1, 1], true, false);
+    b.add('gaugeMark', arch.box(0.18, 0.45, 0.04), [-1.95, 1.75, 1.54]);
+  });
 
   return (
-    <group position={s.position} rotation={[0, s.rotationY, 0]} scale={s.scale}>
-      <mesh position={[0, -0.34, 0]} geometry={arch.box(4.3, 1.12, 3.9)} material={plinthMat} receiveShadow />
-      <mesh position={[0, 1.34, 0]} geometry={arch.box(3.3, 2.38, 2.9)} material={wallMat} castShadow receiveShadow />
-      <mesh
-        position={[0, 2.52, 0]}
-        rotation={[0, Math.PI * 0.5, 0]}
-        scale={[2.88, 0.62, 3.28]}
-        geometry={arch.gableGeo}
-        material={gableMat}
-        castShadow
-      />
-      <WindowUnit pos={[0, 1.56, 1.47]} w={1.45} h={0.95} arch={arch} />
-      <DoorUnit pos={[1.67, 1.15, 0]} rotY={Math.PI * 0.5} w={0.9} h={1.88} arch={arch} />
-
-      <mesh geometry={roofSheetsGeo} material={roofMat} castShadow />
-      <mesh geometry={roofTrimGeo} material={arch.timberDark} />
-
-      <mesh position={[-1.95, 1.15, 1.45]} geometry={arch.box(0.16, 2.2, 0.16)} material={gaugeMat} castShadow />
-      <mesh position={[-1.95, 1.75, 1.54]} geometry={arch.box(0.18, 0.45, 0.04)} material={gaugeMarkMat} />
-    </group>
+    <BatchedStructure
+      s={s}
+      slots={slots}
+      mats={{
+        plinth: plinthMat,
+        wall: wallMat,
+        gable: gableMat,
+        roof: roofMat,
+        timberDark: arch.timberDark,
+        timberMid: arch.timberMid,
+        brassHandle: arch.brassHandle,
+        windowGlass: arch.windowGlass,
+        windowWarm: arch.windowWarm,
+        stoneSill: arch.stoneSill,
+        gauge: gaugeMat,
+        gaugeMark: gaugeMarkMat,
+      }}
+    />
   );
 });
 
@@ -2244,38 +2360,43 @@ const WaterTower = memo(function WaterTower({
   const bandMat = arch.stdMat(`wt-band:${s.accentHex}`, { color: s.accentHex, roughness: 0.62 });
   const pipeMat = arch.stdMat('wt-pipe', { color: '#334155', metalness: 0.45, roughness: 0.55 });
 
-  const xBraceGeo = getCrossBraceBayGeo(arch, 2.7, 2.25);
+  const slots = arch.batchPool('str:water-tower', (b) => {
+    const xBraceGeo = getCrossBraceBayGeo(arch, 2.7, 2.25);
+
+    b.add('pad', arch.box(4.5, 0.92, 4.5), [0, -0.28, 0], [0, 0, 0], [1, 1, 1], false, true);
+    for (const [lx, lz] of [
+      [-1.35, -1.35],
+      [1.35, -1.35],
+      [-1.35, 1.35],
+      [1.35, 1.35],
+    ] as const) {
+      b.add('leg', arch.cyl(0.19, 0.24, 6.2, 8), [lx, 3.1, lz], [0, 0, 0], [1, 1, 1], true, true);
+    }
+    for (const by of [2.4, 4.8]) {
+      b.add('brace', arch.box(2.95, 0.22, 2.95), [0, by, 0], [0, 0, 0], [1, 1, 1], true, false);
+    }
+    b.add('brace', xBraceGeo, [0, 1.25, 1.35]);
+    b.add('brace', xBraceGeo, [0, 3.6, 1.35]);
+    b.add('brace', arch.cyl(2.25, 2.15, 0.28, 16), [0, 6.22, 0], [0, 0, 0], [1, 1, 1], true, true);
+    b.add('tank', arch.cyl(1.95, 1.95, 2.6, 18), [0, 7.65, 0], [0, 0, 0], [1, 1, 1], true, true);
+    b.add('band', arch.cyl(1.98, 1.98, 0.48, 18), [0, 7.65, 0]);
+    b.add('band', arch.cone(2.1, 0.72, 18), [0, 9.28, 0], [0, 0, 0], [1, 1, 1], true, false);
+    b.add('pipe', arch.cyl(0.14, 0.14, 6.2, 8), [0, 3.1, 0], [0, 0, 0], [1, 1, 1], true, false);
+  });
 
   return (
-    <group position={s.position} rotation={[0, s.rotationY, 0]} scale={s.scale}>
-      <mesh position={[0, -0.28, 0]} geometry={arch.box(4.5, 0.92, 4.5)} material={padMat} receiveShadow />
-      {[
-        [-1.35, -1.35],
-        [1.35, -1.35],
-        [-1.35, 1.35],
-        [1.35, 1.35],
-      ].map(([lx, lz], i) => (
-        <mesh
-          key={`wtl-${i}`}
-          position={[lx, 3.1, lz]}
-          geometry={arch.cyl(0.19, 0.24, 6.2, 8)}
-          material={legMat}
-          castShadow
-          receiveShadow
-        />
-      ))}
-      {[2.4, 4.8].map((by, idx) => (
-        <mesh key={`wtb-${idx}`} position={[0, by, 0]} geometry={arch.box(2.95, 0.22, 2.95)} material={braceMat} castShadow />
-      ))}
-      {/* Diagonal Structural Cross Bracing */}
-      <mesh position={[0, 1.25, 1.35]} geometry={xBraceGeo} material={braceMat} />
-      <mesh position={[0, 3.6, 1.35]} geometry={xBraceGeo} material={braceMat} />
-      <mesh position={[0, 6.22, 0]} geometry={arch.cyl(2.25, 2.15, 0.28, 16)} material={braceMat} castShadow receiveShadow />
-      <mesh position={[0, 7.65, 0]} geometry={arch.cyl(1.95, 1.95, 2.6, 18)} material={tankMat} castShadow receiveShadow />
-      <mesh position={[0, 7.65, 0]} geometry={arch.cyl(1.98, 1.98, 0.48, 18)} material={bandMat} />
-      <mesh position={[0, 9.28, 0]} geometry={arch.cone(2.1, 0.72, 18)} material={bandMat} castShadow />
-      <mesh position={[0, 3.1, 0]} geometry={arch.cyl(0.14, 0.14, 6.2, 8)} material={pipeMat} castShadow />
-    </group>
+    <BatchedStructure
+      s={s}
+      slots={slots}
+      mats={{
+        pad: padMat,
+        leg: legMat,
+        brace: braceMat,
+        tank: tankMat,
+        band: bandMat,
+        pipe: pipeMat,
+      }}
+    />
   );
 });
 
@@ -2298,35 +2419,48 @@ const RestStop = memo(function RestStop({
   const roofMat = arch.stdMat(`rst-roof:${s.accentHex}`, { map: slateTex, color: s.accentHex, roughness: 0.82 });
   const bannerMat = arch.stdMat('rst-ban', { map: restStopBanner, roughness: 0.45 });
 
-  const roofSheetsGeo = getGableRoofSheetsGeo(arch, 5.4, 2.1, 2.1, 0.3, 0.3, 2.9, 0.92, 2.9, -0.92, 0.1);
-  const roofTrimGeo = getGableRoofTrimGeo(arch, 5.4, 2.1, 2.1, 0.3, 0.3, 2.9, 0.92, 2.9, -0.92, 3.24, 0);
+  const slots = arch.batchPool('str:rest-stop', (b) => {
+    const roofSheetsGeo = getGableRoofSheetsGeo(arch, 5.4, 2.1, 2.1, 0.3, 0.3, 2.9, 0.92, 2.9, -0.92, 0.1);
+    const roofTrimGeo = getGableRoofTrimGeo(arch, 5.4, 2.1, 2.1, 0.3, 0.3, 2.9, 0.92, 2.9, -0.92, 3.24, 0);
+
+    b.add('pad', arch.box(6.2, 0.68, 4.6), [0, -0.22, 0], [0, 0, 0], [1, 1, 1], false, true);
+    b.add('top', arch.box(5.9, 0.14, 4.3), [0, 0.15, 0], [0, 0, 0], [1, 1, 1], false, true);
+    for (const [px, pz] of [
+      [-2.2, -1.3],
+      [2.2, -1.3],
+      [-2.2, 1.3],
+      [2.2, 1.3],
+    ] as const) {
+      b.add('pad', arch.box(0.32, 0.24, 0.32), [px, 0.28, pz]);
+      b.add('post', arch.cyl(0.11, 0.13, 2.65, 8), [px, 1.45, pz], [0, 0, 0], [1, 1, 1], true, false);
+    }
+    b.add('tbl', arch.box(2.3, 0.1, 0.92), [0, 0.84, 0]);
+    for (const lx of [-0.75, 0.75]) {
+      b.add('post', arch.box(0.12, 0.62, 1.85), [lx, 0.5, 0]);
+    }
+    for (const bz of [-0.86, 0.86]) {
+      b.add('bench', arch.box(2.2, 0.1, 0.36), [0, 0.52, bz]);
+    }
+    b.add('roof', roofSheetsGeo, [0, 0, 0], [0, 0, 0], [1, 1, 1], true, false);
+    b.add('timberDark', roofTrimGeo, [0, 0, 0]);
+    b.add('banner', arch.box(3.8, 0.52, 0.08), [0, 2.38, 1.42]);
+  });
 
   return (
-    <group position={s.position} rotation={[0, s.rotationY, 0]} scale={s.scale}>
-      <mesh position={[0, -0.22, 0]} geometry={arch.box(6.2, 0.68, 4.6)} material={padMat} receiveShadow />
-      <mesh position={[0, 0.15, 0]} geometry={arch.box(5.9, 0.14, 4.3)} material={topMat} receiveShadow />
-      {[
-        [-2.2, -1.3],
-        [2.2, -1.3],
-        [-2.2, 1.3],
-        [2.2, 1.3],
-      ].map(([px, pz], i) => (
-        <group key={`rsp-${i}`} position={[px, 0, pz]}>
-          <mesh position={[0, 0.28, 0]} geometry={arch.box(0.32, 0.24, 0.32)} material={padMat} />
-          <mesh position={[0, 1.45, 0]} geometry={arch.cyl(0.11, 0.13, 2.65, 8)} material={postMat} castShadow />
-        </group>
-      ))}
-      <mesh position={[0, 0.84, 0]} geometry={arch.box(2.3, 0.1, 0.92)} material={tblMat} />
-      {[-0.75, 0.75].map((lx, i) => (
-        <mesh key={`rstl-${i}`} position={[lx, 0.5, 0]} geometry={arch.box(0.12, 0.62, 1.85)} material={postMat} />
-      ))}
-      {[-0.86, 0.86].map((bz, i) => (
-        <mesh key={`rsb-${i}`} position={[0, 0.52, bz]} geometry={arch.box(2.2, 0.1, 0.36)} material={benchMat} />
-      ))}
-      <mesh geometry={roofSheetsGeo} material={roofMat} castShadow />
-      <mesh geometry={roofTrimGeo} material={arch.timberDark} />
-      <mesh position={[0, 2.38, 1.42]} geometry={arch.box(3.8, 0.52, 0.08)} material={bannerMat} />
-    </group>
+    <BatchedStructure
+      s={s}
+      slots={slots}
+      mats={{
+        pad: padMat,
+        top: topMat,
+        post: postMat,
+        tbl: tblMat,
+        bench: benchMat,
+        roof: roofMat,
+        timberDark: arch.timberDark,
+        banner: bannerMat,
+      }}
+    />
   );
 });
 
@@ -2349,33 +2483,30 @@ const InfoBoard = memo(function InfoBoard({
   const boardMat = arch.stdMat(`ib-board:${boardIdx}`, { map: boardTex, roughness: 0.42 });
   const roofMat = arch.stdMat(`ib-roof:${s.accentHex}`, { map: slateTex, color: s.accentHex, roughness: 0.8 });
 
+  const slots = arch.batchPool('str:info-board', (b) => {
+    b.add('pad', arch.box(2.75, 0.65, 0.9), [0, -0.18, 0], [0, 0, 0], [1, 1, 1], false, true);
+    for (const px of [-1.08, 1.08]) {
+      b.add('post', arch.box(0.14, 2.45, 0.14), [px, 1.25, 0], [0, 0, 0], [1, 1, 1], true, false);
+    }
+    b.add('frame', arch.box(2.38, 1.24, 0.14), [0, 1.56, 0], [0, 0, 0], [1, 1, 1], true, false);
+    b.add('board', arch.plane(2.18, 1.08), [0, 1.56, 0.08]);
+    b.add('board', arch.plane(2.18, 1.08), [0, 1.56, -0.08], [0, Math.PI, 0]);
+    b.add('roof', arch.box(2.8, 0.08, 0.52), [0, 2.42, 0.22], [0.32, 0, 0]);
+    b.add('roof', arch.box(2.8, 0.08, 0.52), [0, 2.42, -0.22], [-0.32, 0, 0]);
+  });
+
   return (
-    <group position={s.position} rotation={[0, s.rotationY, 0]} scale={s.scale}>
-      <mesh position={[0, -0.18, 0]} geometry={arch.box(2.75, 0.65, 0.9)} material={padMat} receiveShadow />
-      {[-1.08, 1.08].map((px, i) => (
-        <mesh key={`ibp-${i}`} position={[px, 1.25, 0]} geometry={arch.box(0.14, 2.45, 0.14)} material={postMat} castShadow />
-      ))}
-      <mesh position={[0, 1.56, 0]} geometry={arch.box(2.38, 1.24, 0.14)} material={frameMat} castShadow />
-      <mesh position={[0, 1.56, 0.08]} geometry={arch.plane(2.18, 1.08)} material={boardMat} />
-      <mesh
-        position={[0, 1.56, -0.08]}
-        rotation={[0, Math.PI, 0]}
-        geometry={arch.plane(2.18, 1.08)}
-        material={boardMat}
-      />
-      <mesh
-        position={[0, 2.42, 0.22]}
-        rotation={[0.32, 0, 0]}
-        geometry={arch.box(2.8, 0.08, 0.52)}
-        material={roofMat}
-      />
-      <mesh
-        position={[0, 2.42, -0.22]}
-        rotation={[-0.32, 0, 0]}
-        geometry={arch.box(2.8, 0.08, 0.52)}
-        material={roofMat}
-      />
-    </group>
+    <BatchedStructure
+      s={s}
+      slots={slots}
+      mats={{
+        pad: padMat,
+        post: postMat,
+        frame: frameMat,
+        board: boardMat,
+        roof: roofMat,
+      }}
+    />
   );
 });
 
@@ -2396,7 +2527,7 @@ export default function IndianStructures({
   isMobile = false,
 }: IndianStructuresProps) {
   const { gl } = useThree();
-  const sectorSize = isMobile ? 480 : 800;
+  const sectorSize = isMobile ? 280 : 420;
   const worldProps = useMemo(() => getWorldPropsData(), []);
   const [activeSector, setActiveSector] = useState<[number, number]>(() => [
     Math.floor(-2.6 / sectorSize),
@@ -2585,6 +2716,7 @@ export default function IndianStructures({
     );
     const matPool = new Map<string, THREE.Material>();
     const geoPoolMap = new Map<string, THREE.BufferGeometry>();
+    const batchPoolMap = new Map<string, BatchedMeshSlot[]>();
 
     const pool = (key: string, factory: () => THREE.Material) => {
       let m = matPool.get(key);
@@ -2601,6 +2733,16 @@ export default function IndianStructures({
         geoPoolMap.set(key, g);
       }
       return g;
+    };
+    const batchPool = (key: string, builder: (b: SlotBatcher) => void) => {
+      let slots = batchPoolMap.get(key);
+      if (!slots) {
+        const b = new SlotBatcher();
+        builder(b);
+        slots = b.build();
+        batchPoolMap.set(key, slots);
+      }
+      return slots;
     };
 
     const arch: ArchMaterials = {
@@ -2644,6 +2786,7 @@ export default function IndianStructures({
       stdMat: (key, params) =>
         pool(key, () => new THREE.MeshStandardMaterial(params)) as THREE.MeshStandardMaterial,
       geoPool,
+      batchPool,
       box: (w, h, d) =>
         geoPool(`b:${w.toFixed(3)},${h.toFixed(3)},${d.toFixed(3)}`, () => new THREE.BoxGeometry(w, h, d)),
       cyl: (rt, rb, h, seg = 8) =>
@@ -2694,6 +2837,7 @@ export default function IndianStructures({
       arch,
       matPool,
       geoPoolMap,
+      batchPoolMap,
     };
   }, [gl, isMobile]);
 
@@ -2747,6 +2891,8 @@ export default function IndianStructures({
       textures.matPool.clear();
       textures.geoPoolMap.forEach((g) => g.dispose());
       textures.geoPoolMap.clear();
+      textures.batchPoolMap.forEach((slots) => slots.forEach((sl) => sl.geo.dispose()));
+      textures.batchPoolMap.clear();
     };
   }, [textures]);
 
@@ -3118,20 +3264,24 @@ export default function IndianStructures({
               const bbPoleMat = arch.stdMat('bb-pole', { color: '#475569', metalness: 0.7, roughness: 0.4 });
               const bbFrameMat = arch.stdMat('bb-frame', { color: '#1e293b', roughness: 0.6 });
               const bbFaceMat = arch.stdMat(`bb-face:${bbIdx}`, { map: banner, roughness: 0.35 });
+              const slots = arch.batchPool('str:billboard', (b) => {
+                for (const px of [-2.4, 2.4]) {
+                  b.add('pole', arch.cyl(0.14, 0.16, 5.6, 8), [px, 2.8, 0], [0, 0, 0], [1, 1, 1], true, false);
+                }
+                b.add('frame', arch.box(7.4, 2.4, 0.18), [0, 4.7, 0.1], [0, 0, 0], [1, 1, 1], true, false);
+                b.add('face', arch.plane(7.1, 2.15), [0, 4.7, 0.21]);
+              });
               return (
-                <group key={`str-${idx}`} position={s.position} rotation={[0, s.rotationY, 0]}>
-                  {[-2.4, 2.4].map((px, i) => (
-                    <mesh
-                      key={i}
-                      position={[px, 2.8, 0]}
-                      geometry={arch.cyl(0.14, 0.16, 5.6, 8)}
-                      material={bbPoleMat}
-                      castShadow
-                    />
-                  ))}
-                  <mesh position={[0, 4.7, 0.1]} geometry={arch.box(7.4, 2.4, 0.18)} material={bbFrameMat} castShadow />
-                  <mesh position={[0, 4.7, 0.21]} geometry={arch.plane(7.1, 2.15)} material={bbFaceMat} />
-                </group>
+                <BatchedStructure
+                  key={`str-${idx}`}
+                  s={{ ...s, scale: 1 }}
+                  slots={slots}
+                  mats={{
+                    pole: bbPoleMat,
+                    frame: bbFrameMat,
+                    face: bbFaceMat,
+                  }}
+                />
               );
             }
             return null;

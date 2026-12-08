@@ -22,9 +22,7 @@ export default function ErrorBoundary({
 
     if (isChunkError && typeof window !== 'undefined') {
       const reloadKey = 'drivingworld_chunk_reload_attempt';
-      const lastAttempt =
-        sessionStorage.getItem(reloadKey) ??
-        sessionStorage.getItem('openroad_chunk_reload_attempt');
+      const lastAttempt = sessionStorage.getItem(reloadKey);
       const now = Date.now();
 
       // Only attempt automatic reload once every 15 seconds to prevent reload loops

@@ -2,10 +2,10 @@ import type { MetadataRoute } from 'next';
 
 export default function manifest(): MetadataRoute.Manifest {
   return {
-    name: 'DrivingWorld – Free Open World 3D Driving Simulator',
+    name: 'DrivingWorld – Free Open World Driving Simulator',
     short_name: 'DrivingWorld',
     description:
-      'Explore a vast open world in DrivingWorld, a free 3D browser driving simulator with scenic mountain roads, highways, villages, and realistic physics.',
+      'Explore a vast open world in a 3D driving simulator. Experience realistic vehicle physics, scenic roads, immersive environments and free browser-based driving.',
     start_url: '/',
     display: 'standalone',
     background_color: '#090C12',

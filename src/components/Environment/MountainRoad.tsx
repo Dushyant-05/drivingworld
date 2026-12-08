@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
 import { useFrame, useThree } from '@react-three/fiber';
 import {
@@ -1214,6 +1214,24 @@ export default function MountainRoad({ isMobile = false }: { isMobile?: boolean 
   const lampBracketRef = useRef<THREE.InstancedMesh>(null);
   const lampBulbRef = useRef<THREE.InstancedMesh>(null);
   const transformerRef = useRef<THREE.InstancedMesh>(null);
+  const crosswalkRef = useRef<THREE.InstancedMesh>(null);
+  const jointPlateRef = useRef<THREE.InstancedMesh>(null);
+  const jointGapRef = useRef<THREE.InstancedMesh>(null);
+  const abutmentBoxRef = useRef<THREE.InstancedMesh>(null);
+  const pierCylRef = useRef<THREE.InstancedMesh>(null);
+  const pierFootingRef = useRef<THREE.InstancedMesh>(null);
+  const pierCapRef = useRef<THREE.InstancedMesh>(null);
+  const culvertWallRef = useRef<THREE.InstancedMesh>(null);
+  const culvertCopingRef = useRef<THREE.InstancedMesh>(null);
+  const culvertBoreRef = useRef<THREE.InstancedMesh>(null);
+  const culvertApronRef = useRef<THREE.InstancedMesh>(null);
+  const speedBreakerRef = useRef<THREE.InstancedMesh>(null);
+  const signFootingInstRef = useRef<THREE.InstancedMesh>(null);
+  const signPostInstRef = useRef<THREE.InstancedMesh>(null);
+  const signBackCircleInstRef = useRef<THREE.InstancedMesh>(null);
+  const signBackTriInstRef = useRef<THREE.InstancedMesh>(null);
+  const signBackSquareInstRef = useRef<THREE.InstancedMesh>(null);
+  const signFaceInstRefs = useRef<Record<string, THREE.InstancedMesh | null>>({});
   const cloudTimeRef = useRef<{ value: number } | null>(null);
 
   const worldProps = useMemo(() => getWorldPropsData(), []);
@@ -1239,6 +1257,60 @@ export default function MountainRoad({ isMobile = false }: { isMobile?: boolean 
     () => worldProps.electricPoles.filter((p) => p.hasTransformer),
     [worldProps.electricPoles],
   );
+  const {
+    gantrySigns,
+    nonGantrySigns,
+    circleSigns,
+    triSigns,
+    squareSigns,
+    signFaceGroups,
+  } = useMemo(() => {
+    const gSigns = worldProps.signs.filter((s) => s.isGantry);
+    const stdSigns = worldProps.signs.filter((s) => !s.isGantry);
+    const cSigns: typeof stdSigns = [];
+    const tSigns: typeof stdSigns = [];
+    const sqSigns: typeof stdSigns = [];
+    const byKind = new Map<
+      IndianSignKind,
+      { kind: IndianSignKind; shape: 'circle' | 'tri' | 'square'; signs: typeof stdSigns }
+    >();
+
+    for (const sign of stdSigns) {
+      const isCircle = sign.kind.startsWith('speed-') || sign.kind === 'no-overtake';
+      const isTri =
+        sign.kind === 'breaker-warn' ||
+        sign.kind === 'narrow-bridge' ||
+        sign.kind === 'steep-climb' ||
+        sign.kind === 'steep-descent' ||
+        sign.kind === 'hairpin-left' ||
+        sign.kind === 'hairpin-right' ||
+        sign.kind === 'pedestrian-warn';
+      const shape: 'circle' | 'tri' | 'square' = isCircle
+        ? 'circle'
+        : isTri
+          ? 'tri'
+          : 'square';
+      if (shape === 'circle') cSigns.push(sign);
+      else if (shape === 'tri') tSigns.push(sign);
+      else sqSigns.push(sign);
+
+      let entry = byKind.get(sign.kind);
+      if (!entry) {
+        entry = { kind: sign.kind, shape, signs: [] };
+        byKind.set(sign.kind, entry);
+      }
+      entry.signs.push(sign);
+    }
+
+    return {
+      gantrySigns: gSigns,
+      nonGantrySigns: stdSigns,
+      circleSigns: cSigns,
+      triSigns: tSigns,
+      squareSigns: sqSigns,
+      signFaceGroups: Array.from(byKind.values()),
+    };
+  }, [worldProps.signs]);
 
   const {
     road2LaneGeo,
@@ -1287,7 +1359,18 @@ export default function MountainRoad({ isMobile = false }: { isMobile?: boolean 
     signCircleBackGeo,
     signTriFrontGeo,
     signTriBackGeo,
+    signSquareFrontGeo,
+    signSquareBackGeo,
     signFootingGeo,
+    signPostGeo,
+    unitBoxGeo,
+    unitPlaneGeo,
+    pierCylGeo,
+    culvertBoreGeo,
+    gantryFootGeo,
+    gantryPoleGeo,
+    gantryBeamGeo,
+    gantryBoardGeo,
     milestoneBaseGeo,
     milestoneCapGeo,
     milestonePlaqueGeo,
@@ -1555,6 +1638,52 @@ export default function MountainRoad({ isMobile = false }: { isMobile?: boolean 
     const signPostMat = new THREE.MeshStandardMaterial({ color: '#8c95a2', metalness: 0.82, roughness: 0.32 });
     const signBackRoundTriMat = new THREE.MeshStandardMaterial({ color: '#94a3b8', metalness: 0.76, roughness: 0.36 });
     const signBackSquareMat = new THREE.MeshStandardMaterial({ color: '#94a3b8', metalness: 0.72, roughness: 0.38 });
+    const crosswalkMat = new THREE.MeshStandardMaterial({
+      map: cwTex,
+      transparent: true,
+      depthWrite: false,
+      roughness: 0.86,
+      polygonOffset: true,
+      polygonOffsetFactor: -6,
+      polygonOffsetUnits: -6,
+    });
+    const jointPlateMat = new THREE.MeshStandardMaterial({
+      color: '#334155',
+      metalness: 0.72,
+      roughness: 0.38,
+    });
+    const jointGapMat = new THREE.MeshStandardMaterial({
+      color: '#18181b',
+      roughness: 0.92,
+    });
+    const drainGrateMat = new THREE.MeshStandardMaterial({
+      color: '#272b30',
+      metalness: 0.58,
+      roughness: 0.60,
+    });
+    const guardrailBeamMat = new THREE.MeshStandardMaterial({
+      color: '#a8b1bd',
+      metalness: 0.82,
+      roughness: 0.30,
+      envMapIntensity: 1.4,
+      side: THREE.DoubleSide,
+    });
+    const wireMat = new THREE.LineBasicMaterial({ color: '#1f2937' });
+
+    const unitBoxGeo = new THREE.BoxGeometry(1, 1, 1);
+    const unitPlaneGeo = new THREE.PlaneGeometry(1, 1);
+    const pierCylGeo = new THREE.CylinderGeometry(0.58, 0.72, 1, 10);
+    const culvertBoreGeo = new THREE.CylinderGeometry(0.28, 0.28, 0.14, 12);
+    culvertBoreGeo.rotateZ(Math.PI * 0.5);
+    const signPostGeo = new THREE.CylinderGeometry(0.042, 0.046, 2.7, 8);
+    signPostGeo.translate(0, 1.35, 0);
+    const signSquareBackGeo = new THREE.BoxGeometry(0.88, 0.88, 0.032);
+    const signSquareFrontGeo = new THREE.PlaneGeometry(0.84, 0.84);
+    signSquareFrontGeo.translate(0, 0, 0.018);
+    const gantryFootGeo = new THREE.CylinderGeometry(0.42, 0.48, 0.4, 8);
+    const gantryPoleGeo = new THREE.CylinderGeometry(0.18, 0.22, 7.2, 8);
+    const gantryBeamGeo = new THREE.BoxGeometry(21.4, 0.42, 0.42);
+    const gantryBoardGeo = new THREE.BoxGeometry(8.4, 2.8, 0.14);
 
     // Flanged I-channel steel guardrail post + spacer block + ground collar (1 instanced draw call)
     const postWeb = new THREE.BoxGeometry(0.08, 0.84, 0.12);
@@ -1797,7 +1926,18 @@ export default function MountainRoad({ isMobile = false }: { isMobile?: boolean 
       signCircleBackGeo: sCircBack,
       signTriFrontGeo: sTriFront,
       signTriBackGeo: sTriBack,
+      signSquareFrontGeo,
+      signSquareBackGeo,
       signFootingGeo: sFootGeo,
+      signPostGeo,
+      unitBoxGeo,
+      unitPlaneGeo,
+      pierCylGeo,
+      culvertBoreGeo,
+      gantryFootGeo,
+      gantryPoleGeo,
+      gantryBeamGeo,
+      gantryBoardGeo,
       milestoneBaseGeo: msBase,
       milestoneCapGeo: msCap,
       milestonePlaqueGeo: msPlaqueGeo,
@@ -1837,13 +1977,19 @@ export default function MountainRoad({ isMobile = false }: { isMobile?: boolean 
         signBackSquareMat,
         medianMat,
         retainingMat,
+        crosswalkMat,
+        jointPlateMat,
+        jointGapMat,
+        drainGrateMat,
+        guardrailBeamMat,
+        wireMat,
       },
       signFaceMats: sFaceMats,
       cloudTimeUniform: cTimeUniform,
     };
   }, [gl, isMobile, worldProps.electricPoles, worldProps.milestones, worldProps.spurRoads]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const dummy = new THREE.Object3D();
     const color = new THREE.Color();
 
@@ -2157,7 +2303,279 @@ export default function MountainRoad({ isMobile = false }: { isMobile?: boolean 
       transformerRef.current.instanceMatrix.needsUpdate = true;
       transformerRef.current.computeBoundingSphere();
     }
-  }, [worldProps, retainingButtresses, concretePoles, woodPoles, lampPoles, transformerPoles]);
+
+    // Batch crosswalks, bridge joints, bridge abutments, bridge piers, culverts, speed breakers & road signs
+    const parentObj = new THREE.Object3D();
+    const childObj = new THREE.Object3D();
+    const composedMat = new THREE.Matrix4();
+
+    if (crosswalkRef.current && crosswalkSlabs.length > 0) {
+      for (let i = 0; i < crosswalkSlabs.length; i++) {
+        const cw = crosswalkSlabs[i];
+        dummy.position.set(cw.position[0], cw.position[1], cw.position[2]);
+        dummy.quaternion.set(cw.quaternion[0], cw.quaternion[1], cw.quaternion[2], cw.quaternion[3]);
+        dummy.scale.set(cw.width, 3.2, 1);
+        dummy.updateMatrix();
+        crosswalkRef.current.setMatrixAt(i, dummy.matrix);
+      }
+      crosswalkRef.current.instanceMatrix.needsUpdate = true;
+      crosswalkRef.current.computeBoundingSphere();
+      dummy.rotation.set(0, 0, 0);
+    }
+
+    if (jointPlateRef.current && jointGapRef.current && bridgeJoints.length > 0) {
+      for (let i = 0; i < bridgeJoints.length; i++) {
+        const bj = bridgeJoints[i];
+        parentObj.position.set(bj.position[0], bj.position[1], bj.position[2]);
+        parentObj.quaternion.set(bj.quaternion[0], bj.quaternion[1], bj.quaternion[2], bj.quaternion[3]);
+        parentObj.scale.set(1, 1, 1);
+        parentObj.updateMatrix();
+
+        childObj.position.set(0, 0, 0);
+        childObj.rotation.set(0, 0, 0);
+        childObj.scale.set(bj.width, 0.016, 0.34);
+        childObj.updateMatrix();
+        composedMat.multiplyMatrices(parentObj.matrix, childObj.matrix);
+        jointPlateRef.current.setMatrixAt(i, composedMat);
+
+        childObj.position.set(0, 0.004, 0);
+        childObj.scale.set(bj.width * 0.98, 0.018, 0.08);
+        childObj.updateMatrix();
+        composedMat.multiplyMatrices(parentObj.matrix, childObj.matrix);
+        jointGapRef.current.setMatrixAt(i, composedMat);
+      }
+      jointPlateRef.current.instanceMatrix.needsUpdate = true;
+      jointGapRef.current.instanceMatrix.needsUpdate = true;
+      jointPlateRef.current.computeBoundingSphere();
+      jointGapRef.current.computeBoundingSphere();
+      parentObj.rotation.set(0, 0, 0);
+    }
+
+    if (abutmentBoxRef.current && worldProps.bridgeAbutments.length > 0) {
+      let abIdx = 0;
+      for (let i = 0; i < worldProps.bridgeAbutments.length; i++) {
+        const ab = worldProps.bridgeAbutments[i];
+        parentObj.position.set(ab.position[0], ab.position[1], ab.position[2]);
+        parentObj.rotation.set(0, ab.rotationY, 0);
+        parentObj.scale.set(1, 1, 1);
+        parentObj.updateMatrix();
+
+        childObj.position.set(0, -1.55, ab.isStart ? -0.35 : 0.35);
+        childObj.rotation.set(0, 0, 0);
+        childObj.scale.set(ab.halfWidth * 2.15, 2.9, 0.95);
+        childObj.updateMatrix();
+        composedMat.multiplyMatrices(parentObj.matrix, childObj.matrix);
+        abutmentBoxRef.current.setMatrixAt(abIdx++, composedMat);
+
+        for (const side of [-1, 1]) {
+          childObj.position.set(
+            side * (ab.halfWidth + 0.95),
+            -0.85,
+            ab.isStart ? -1.4 : 1.4,
+          );
+          childObj.rotation.set(0, side * (ab.isStart ? -0.45 : 0.45), 0);
+          childObj.scale.set(0.45, 2.1, 2.6);
+          childObj.updateMatrix();
+          composedMat.multiplyMatrices(parentObj.matrix, childObj.matrix);
+          abutmentBoxRef.current.setMatrixAt(abIdx++, composedMat);
+        }
+      }
+      abutmentBoxRef.current.instanceMatrix.needsUpdate = true;
+      abutmentBoxRef.current.computeBoundingSphere();
+    }
+
+    if (
+      pierCylRef.current &&
+      pierFootingRef.current &&
+      pierCapRef.current &&
+      worldProps.bridgePiers.length > 0
+    ) {
+      let cylIdx = 0;
+      for (let i = 0; i < worldProps.bridgePiers.length; i++) {
+        const pier = worldProps.bridgePiers[i];
+        parentObj.position.set(pier.position[0], pier.position[1], pier.position[2]);
+        parentObj.rotation.set(0, pier.rotationY, 0);
+        parentObj.scale.set(1, 1, 1);
+        parentObj.updateMatrix();
+
+        childObj.rotation.set(0, 0, 0);
+        childObj.scale.set(1, pier.height, 1);
+        childObj.position.set(-pier.width * 0.34, 0, 0);
+        childObj.updateMatrix();
+        composedMat.multiplyMatrices(parentObj.matrix, childObj.matrix);
+        pierCylRef.current.setMatrixAt(cylIdx++, composedMat);
+
+        childObj.position.set(pier.width * 0.34, 0, 0);
+        childObj.updateMatrix();
+        composedMat.multiplyMatrices(parentObj.matrix, childObj.matrix);
+        pierCylRef.current.setMatrixAt(cylIdx++, composedMat);
+
+        childObj.position.set(0, -pier.height * 0.5 + 1.3, 0);
+        childObj.scale.set(pier.width * 0.96, 1.3, 1.95);
+        childObj.updateMatrix();
+        composedMat.multiplyMatrices(parentObj.matrix, childObj.matrix);
+        pierFootingRef.current.setMatrixAt(i, composedMat);
+
+        childObj.position.set(0, pier.height * 0.5 - 0.55, 0);
+        childObj.scale.set(pier.width * 0.92, 0.75, 1.3);
+        childObj.updateMatrix();
+        composedMat.multiplyMatrices(parentObj.matrix, childObj.matrix);
+        pierCapRef.current.setMatrixAt(i, composedMat);
+      }
+      pierCylRef.current.instanceMatrix.needsUpdate = true;
+      pierFootingRef.current.instanceMatrix.needsUpdate = true;
+      pierCapRef.current.instanceMatrix.needsUpdate = true;
+      pierCylRef.current.computeBoundingSphere();
+      pierFootingRef.current.computeBoundingSphere();
+      pierCapRef.current.computeBoundingSphere();
+    }
+
+    if (
+      culvertWallRef.current &&
+      culvertCopingRef.current &&
+      culvertBoreRef.current &&
+      culvertApronRef.current &&
+      worldProps.culverts.length > 0
+    ) {
+      let wallIdx = 0;
+      let sideIdx = 0;
+      for (let i = 0; i < worldProps.culverts.length; i++) {
+        const c = worldProps.culverts[i];
+        parentObj.position.set(c.position[0], c.position[1], c.position[2]);
+        parentObj.rotation.set(0, c.rotationY, 0);
+        parentObj.scale.set(1, 1, 1);
+        parentObj.updateMatrix();
+
+        for (const side of [-1, 1]) {
+          const baseX = side * (c.halfWidth + 1.18);
+          const baseY = -0.34;
+
+          childObj.position.set(baseX, baseY, 0);
+          childObj.rotation.set(0, 0, 0);
+          childObj.scale.set(0.42, 0.82, 2.35);
+          childObj.updateMatrix();
+          composedMat.multiplyMatrices(parentObj.matrix, childObj.matrix);
+          culvertWallRef.current.setMatrixAt(wallIdx++, composedMat);
+
+          for (const wSide of [-1, 1]) {
+            childObj.position.set(baseX + side * 0.55, baseY - 0.08, wSide * 1.35);
+            childObj.rotation.set(0, side * wSide * 0.45, 0);
+            childObj.scale.set(0.26, 0.66, 1.05);
+            childObj.updateMatrix();
+            composedMat.multiplyMatrices(parentObj.matrix, childObj.matrix);
+            culvertWallRef.current.setMatrixAt(wallIdx++, composedMat);
+          }
+
+          childObj.position.set(baseX, baseY + 0.43, 0);
+          childObj.rotation.set(0, 0, 0);
+          childObj.scale.set(0.52, 0.1, 2.45);
+          childObj.updateMatrix();
+          composedMat.multiplyMatrices(parentObj.matrix, childObj.matrix);
+          culvertCopingRef.current.setMatrixAt(sideIdx, composedMat);
+
+          childObj.position.set(baseX + side * 0.2, baseY - 0.08, 0);
+          childObj.scale.set(1, 1, 1);
+          childObj.updateMatrix();
+          composedMat.multiplyMatrices(parentObj.matrix, childObj.matrix);
+          culvertBoreRef.current.setMatrixAt(sideIdx, composedMat);
+
+          childObj.position.set(baseX + side * 0.68, baseY - 0.42, 0);
+          childObj.scale.set(1.1, 0.14, 2.1);
+          childObj.updateMatrix();
+          composedMat.multiplyMatrices(parentObj.matrix, childObj.matrix);
+          culvertApronRef.current.setMatrixAt(sideIdx, composedMat);
+
+          sideIdx++;
+        }
+      }
+      culvertWallRef.current.instanceMatrix.needsUpdate = true;
+      culvertCopingRef.current.instanceMatrix.needsUpdate = true;
+      culvertBoreRef.current.instanceMatrix.needsUpdate = true;
+      culvertApronRef.current.instanceMatrix.needsUpdate = true;
+      culvertWallRef.current.computeBoundingSphere();
+      culvertCopingRef.current.computeBoundingSphere();
+      culvertBoreRef.current.computeBoundingSphere();
+      culvertApronRef.current.computeBoundingSphere();
+    }
+
+    if (speedBreakerRef.current && speedBreakers.length > 0) {
+      for (let i = 0; i < speedBreakers.length; i++) {
+        const sb = speedBreakers[i];
+        dummy.position.set(sb.position[0], sb.position[1], sb.position[2]);
+        dummy.quaternion.set(sb.quaternion[0], sb.quaternion[1], sb.quaternion[2], sb.quaternion[3]);
+        dummy.scale.set(sb.width, 0.085, 1.05);
+        dummy.updateMatrix();
+        speedBreakerRef.current.setMatrixAt(i, dummy.matrix);
+      }
+      speedBreakerRef.current.instanceMatrix.needsUpdate = true;
+      speedBreakerRef.current.computeBoundingSphere();
+      dummy.rotation.set(0, 0, 0);
+    }
+
+    if (signFootingInstRef.current && signPostInstRef.current && nonGantrySigns.length > 0) {
+      for (let i = 0; i < nonGantrySigns.length; i++) {
+        const s = nonGantrySigns[i];
+        dummy.position.set(s.position[0], s.position[1], s.position[2]);
+        dummy.rotation.set(0, s.rotationY, 0);
+        dummy.scale.set(1, 1, 1);
+        dummy.updateMatrix();
+        signFootingInstRef.current.setMatrixAt(i, dummy.matrix);
+        signPostInstRef.current.setMatrixAt(i, dummy.matrix);
+      }
+      signFootingInstRef.current.instanceMatrix.needsUpdate = true;
+      signPostInstRef.current.instanceMatrix.needsUpdate = true;
+      signFootingInstRef.current.computeBoundingSphere();
+      signPostInstRef.current.computeBoundingSphere();
+    }
+
+    const populateSignHeadInst = (
+      mesh: THREE.InstancedMesh | null,
+      signs: typeof nonGantrySigns,
+      yOff: number,
+    ) => {
+      if (!mesh || signs.length === 0) return;
+      for (let i = 0; i < signs.length; i++) {
+        const s = signs[i];
+        parentObj.position.set(s.position[0], s.position[1], s.position[2]);
+        parentObj.rotation.set(0, s.rotationY, 0);
+        parentObj.scale.set(1, 1, 1);
+        parentObj.updateMatrix();
+
+        childObj.position.set(0, yOff, 0.048);
+        childObj.rotation.set(0, 0, 0);
+        childObj.scale.set(1, 1, 1);
+        childObj.updateMatrix();
+        composedMat.multiplyMatrices(parentObj.matrix, childObj.matrix);
+        mesh.setMatrixAt(i, composedMat);
+      }
+      mesh.instanceMatrix.needsUpdate = true;
+      mesh.computeBoundingSphere();
+    };
+
+    populateSignHeadInst(signBackCircleInstRef.current, circleSigns, 2.45);
+    populateSignHeadInst(signBackTriInstRef.current, triSigns, 2.46);
+    populateSignHeadInst(signBackSquareInstRef.current, squareSigns, 2.45);
+
+    for (const group of signFaceGroups) {
+      const faceInst = signFaceInstRefs.current[group.kind];
+      populateSignHeadInst(faceInst, group.signs, group.shape === 'tri' ? 2.46 : 2.45);
+    }
+  }, [
+    worldProps,
+    retainingButtresses,
+    concretePoles,
+    woodPoles,
+    lampPoles,
+    transformerPoles,
+    crosswalkSlabs,
+    bridgeJoints,
+    speedBreakers,
+    nonGantrySigns,
+    circleSigns,
+    triSigns,
+    squareSigns,
+    signFaceGroups,
+  ]);
 
   useEffect(() => {
     cloudTimeRef.current = cloudTimeUniform;
@@ -2217,7 +2635,18 @@ export default function MountainRoad({ isMobile = false }: { isMobile?: boolean 
       signCircleBackGeo.dispose();
       signTriFrontGeo.dispose();
       signTriBackGeo.dispose();
+      signSquareFrontGeo.dispose();
+      signSquareBackGeo.dispose();
       signFootingGeo.dispose();
+      signPostGeo.dispose();
+      unitBoxGeo.dispose();
+      unitPlaneGeo.dispose();
+      pierCylGeo.dispose();
+      culvertBoreGeo.dispose();
+      gantryFootGeo.dispose();
+      gantryPoleGeo.dispose();
+      gantryBeamGeo.dispose();
+      gantryBoardGeo.dispose();
       milestoneBaseGeo.dispose();
       milestoneCapGeo.dispose();
       milestonePlaqueGeo.dispose();
@@ -2285,7 +2714,18 @@ export default function MountainRoad({ isMobile = false }: { isMobile?: boolean 
     signCircleBackGeo,
     signTriFrontGeo,
     signTriBackGeo,
+    signSquareFrontGeo,
+    signSquareBackGeo,
     signFootingGeo,
+    signPostGeo,
+    unitBoxGeo,
+    unitPlaneGeo,
+    pierCylGeo,
+    culvertBoreGeo,
+    gantryFootGeo,
+    gantryPoleGeo,
+    gantryBeamGeo,
+    gantryBoardGeo,
     milestoneBaseGeo,
     milestoneCapGeo,
     milestonePlaqueGeo,
@@ -2329,124 +2769,77 @@ export default function MountainRoad({ isMobile = false }: { isMobile?: boolean 
       {/* Jorhat Town Alternating Painted Urban Concrete Kerbs */}
       <mesh geometry={townKerbsGeo} material={roadMaterials.townKerbsMat} receiveShadow />
 
-      {/* Jorhat Town Pedestrian Zebra Crosswalks & Stop Bars */}
-      {crosswalkSlabs.map((cw, idx) => (
-        <mesh
-          key={`cw-${idx}`}
-          position={cw.position}
-          quaternion={cw.quaternion}
+      {/* Jorhat Town Pedestrian Zebra Crosswalks & Stop Bars (Instanced) */}
+      {crosswalkSlabs.length > 0 && (
+        <instancedMesh
+          ref={crosswalkRef}
+          args={[unitPlaneGeo, roadMaterials.crosswalkMat, crosswalkSlabs.length]}
           receiveShadow
-        >
-          <planeGeometry args={[cw.width, 3.2]} />
-          <meshStandardMaterial
-            map={crosswalkTex}
-            transparent
-            depthWrite={false}
-            roughness={0.86}
-            polygonOffset
-            polygonOffsetFactor={-6}
-            polygonOffsetUnits={-6}
-          />
-        </mesh>
-      ))}
+        />
+      )}
 
-      {/* Steel Bridge Abutment Expansion Joints (Twin Steel Comb Plates + Elastomeric Gap) */}
-      {bridgeJoints.map((bj, idx) => (
-        <group key={`bj-${idx}`} position={bj.position} quaternion={bj.quaternion}>
-          <mesh receiveShadow>
-            <boxGeometry args={[bj.width, 0.016, 0.34]} />
-            <meshStandardMaterial color="#334155" metalness={0.72} roughness={0.38} />
-          </mesh>
-          <mesh position={[0, 0.004, 0]}>
-            <boxGeometry args={[bj.width * 0.98, 0.018, 0.08]} />
-            <meshStandardMaterial color="#18181b" roughness={0.92} />
-          </mesh>
-        </group>
-      ))}
+      {/* Steel Bridge Abutment Expansion Joints (Instanced Twin Steel Comb Plates + Elastomeric Gap) */}
+      {bridgeJoints.length > 0 && (
+        <>
+          <instancedMesh
+            ref={jointPlateRef}
+            args={[unitBoxGeo, roadMaterials.jointPlateMat, bridgeJoints.length]}
+            receiveShadow
+          />
+          <instancedMesh
+            ref={jointGapRef}
+            args={[unitBoxGeo, roadMaterials.jointGapMat, bridgeJoints.length]}
+          />
+        </>
+      )}
 
       {/* Reinforced Concrete Bridge Decks, Side Girders & Parapet Curbs */}
       <mesh
         geometry={bridgeDeckGeo}
         material={roadMaterials.bridgeDeckMat}
-        castShadow
+        castShadow={!isMobile}
         receiveShadow
       />
 
       <mesh
         geometry={bridgeCurbGeo}
         material={roadMaterials.bridgeCurbMat}
-        castShadow
+        castShadow={!isMobile}
         receiveShadow
       />
 
-      {/* Concrete Bridge Abutment Headwalls & Splayed Wingwalls Anchored into Riverbanks */}
-      {worldProps.bridgeAbutments.map((ab, idx) => (
-        <group key={`abut-${idx}`} position={ab.position} rotation={[0, ab.rotationY, 0]}>
-          <mesh
-            position={[0, -1.55, ab.isStart ? -0.35 : 0.35]}
-            material={roadMaterials.bridgePierMat}
-            castShadow
-            receiveShadow
-          >
-            <boxGeometry args={[ab.halfWidth * 2.15, 2.9, 0.95]} />
-          </mesh>
-          {[-1, 1].map((side) => (
-            <mesh
-              key={`wing-${side}`}
-              position={[
-                side * (ab.halfWidth + 0.95),
-                -0.85,
-                ab.isStart ? -1.4 : 1.4,
-              ]}
-              rotation={[0, side * (ab.isStart ? -0.45 : 0.45), 0]}
-              material={roadMaterials.bridgePierMat}
-              castShadow
-              receiveShadow
-            >
-              <boxGeometry args={[0.45, 2.1, 2.6]} />
-            </mesh>
-          ))}
-        </group>
-      ))}
+      {/* Concrete Bridge Abutment Headwalls & Splayed Wingwalls (Instanced) */}
+      {worldProps.bridgeAbutments.length > 0 && (
+        <instancedMesh
+          ref={abutmentBoxRef}
+          args={[unitBoxGeo, roadMaterials.bridgePierMat, worldProps.bridgeAbutments.length * 3]}
+          castShadow={!isMobile}
+          receiveShadow
+        />
+      )}
 
-      {/* River & Stream Bridge Concrete Support Piers + Waterline Footing Caps */}
-      {worldProps.bridgePiers.map((pier, idx) => (
-        <group key={`pier-${idx}`} position={pier.position} rotation={[0, pier.rotationY, 0]}>
-          <mesh
-            position={[-pier.width * 0.34, 0, 0]}
-            material={roadMaterials.bridgePierMat}
-            castShadow
+      {/* River & Stream Bridge Concrete Support Piers + Waterline Footing Caps (Instanced) */}
+      {worldProps.bridgePiers.length > 0 && (
+        <>
+          <instancedMesh
+            ref={pierCylRef}
+            args={[pierCylGeo, roadMaterials.bridgePierMat, worldProps.bridgePiers.length * 2]}
+            castShadow={!isMobile}
             receiveShadow
-          >
-            <cylinderGeometry args={[0.58, 0.72, pier.height, 10]} />
-          </mesh>
-          <mesh
-            position={[pier.width * 0.34, 0, 0]}
-            material={roadMaterials.bridgePierMat}
-            castShadow
+          />
+          <instancedMesh
+            ref={pierFootingRef}
+            args={[unitBoxGeo, roadMaterials.bridgePierMat, worldProps.bridgePiers.length]}
             receiveShadow
-          >
-            <cylinderGeometry args={[0.58, 0.72, pier.height, 10]} />
-          </mesh>
-          {/* Submerged / Waterline Pile Cap Collar */}
-          <mesh
-            position={[0, -pier.height * 0.5 + 1.3, 0]}
-            material={roadMaterials.bridgePierMat}
+          />
+          <instancedMesh
+            ref={pierCapRef}
+            args={[unitBoxGeo, roadMaterials.bridgeDeckMat, worldProps.bridgePiers.length]}
+            castShadow={!isMobile}
             receiveShadow
-          >
-            <boxGeometry args={[pier.width * 0.96, 1.3, 1.95]} />
-          </mesh>
-          {/* Tapered Hammerhead Pier Cap Beam */}
-          <mesh
-            position={[0, pier.height * 0.5 - 0.55, 0]}
-            material={roadMaterials.bridgeDeckMat}
-            castShadow
-            receiveShadow
-          >
-            <boxGeometry args={[pier.width * 0.92, 0.75, 1.3]} />
-          </mesh>
-        </group>
-      ))}
+          />
+        </>
+      )}
 
       {/* Gravel / Laterite Road Verges Blending Asphalt Into Terrain */}
       <mesh geometry={vergeGeo} material={roadMaterials.vergeMat} receiveShadow />
@@ -2472,86 +2865,53 @@ export default function MountainRoad({ isMobile = false }: { isMobile?: boolean 
       {worldProps.drainGrates.length > 0 && (
         <instancedMesh
           ref={drainGrateRef}
-          args={[drainGrateGeo, undefined, worldProps.drainGrates.length]}
+          args={[drainGrateGeo, roadMaterials.drainGrateMat, worldProps.drainGrates.length]}
           receiveShadow
-        >
-          <meshStandardMaterial color="#272b30" metalness={0.58} roughness={0.60} />
-        </instancedMesh>
+        />
       )}
 
-      {/* Countryside & Hill Concrete Wingwall Drainage Culverts & Stone Riprap Aprons */}
-      {worldProps.culverts.map((c, idx) => (
-        <group
-          key={`culvert-${idx}`}
-          position={c.position}
-          rotation={[0, c.rotationY, 0]}
-        >
-          {[-1, 1].map((side) => (
-            <group key={`ch-${side}`} position={[side * (c.halfWidth + 1.18), -0.34, 0]}>
-              <mesh material={roadMaterials.culvertMat} receiveShadow>
-                <boxGeometry args={[0.42, 0.82, 2.35]} />
-              </mesh>
-              {/* Coping Cap */}
-              <mesh position={[0, 0.43, 0]} material={roadMaterials.bridgeCurbMat} receiveShadow>
-                <boxGeometry args={[0.52, 0.1, 2.45]} />
-              </mesh>
-              {/* Flared Wingwalls */}
-              {[-1, 1].map((wSide) => (
-                <mesh
-                  key={`cw-${wSide}`}
-                  position={[side * 0.55, -0.08, wSide * 1.35]}
-                  rotation={[0, side * wSide * 0.45, 0]}
-                  material={roadMaterials.culvertMat}
-                  receiveShadow
-                >
-                  <boxGeometry args={[0.26, 0.66, 1.05]} />
-                </mesh>
-              ))}
-              {/* Recessed Concrete Pipe Bore & Collar */}
-              <mesh
-                position={[side * 0.2, -0.08, 0]}
-                rotation={[0, 0, Math.PI * 0.5]}
-                material={roadMaterials.culvertBoreMat}
-              >
-                <cylinderGeometry args={[0.28, 0.28, 0.14, 12]} />
-              </mesh>
-              {/* Stone Drainage Apron Slab */}
-              <mesh
-                position={[side * 0.68, -0.42, 0]}
-                material={roadMaterials.retainingMat}
-                receiveShadow
-              >
-                <boxGeometry args={[1.1, 0.14, 2.1]} />
-              </mesh>
-            </group>
-          ))}
-        </group>
-      ))}
+      {/* Countryside & Hill Concrete Wingwall Drainage Culverts & Stone Riprap Aprons (Instanced) */}
+      {worldProps.culverts.length > 0 && (
+        <>
+          <instancedMesh
+            ref={culvertWallRef}
+            args={[unitBoxGeo, roadMaterials.culvertMat, worldProps.culverts.length * 6]}
+            receiveShadow
+          />
+          <instancedMesh
+            ref={culvertCopingRef}
+            args={[unitBoxGeo, roadMaterials.bridgeCurbMat, worldProps.culverts.length * 2]}
+            receiveShadow
+          />
+          <instancedMesh
+            ref={culvertBoreRef}
+            args={[culvertBoreGeo, roadMaterials.culvertBoreMat, worldProps.culverts.length * 2]}
+          />
+          <instancedMesh
+            ref={culvertApronRef}
+            args={[unitBoxGeo, roadMaterials.retainingMat, worldProps.culverts.length * 2]}
+            receiveShadow
+          />
+        </>
+      )}
 
-      {/* Yellow & Black Painted Speed Breakers */}
-      {speedBreakers.map((sb, idx) => (
-        <mesh
-          key={`sb-${idx}`}
-          position={sb.position}
-          quaternion={sb.quaternion}
-          material={roadMaterials.speedBreakerMat}
+      {/* Yellow & Black Painted Speed Breakers (Instanced) */}
+      {speedBreakers.length > 0 && (
+        <instancedMesh
+          ref={speedBreakerRef}
+          args={[unitBoxGeo, roadMaterials.speedBreakerMat, speedBreakers.length]}
           receiveShadow
           castShadow={!isMobile}
-        >
-          <boxGeometry args={[sb.width, 0.085, 1.05]} />
-        </mesh>
-      ))}
+        />
+      )}
 
       {/* Galvanized Steel Folded W-Beam Guardrails with Flared End Wings */}
-      <mesh geometry={railBeamGeo} castShadow receiveShadow>
-        <meshStandardMaterial
-          color="#a8b1bd"
-          metalness={0.82}
-          roughness={0.30}
-          envMapIntensity={1.4}
-          side={THREE.DoubleSide}
-        />
-      </mesh>
+      <mesh
+        geometry={railBeamGeo}
+        material={roadMaterials.guardrailBeamMat}
+        castShadow={!isMobile}
+        receiveShadow
+      />
 
       {/* Instanced Flanged Steel Guardrail Posts & Color-Coded Reflective Delineators */}
       {worldProps.guardrailPosts.length > 0 && (
@@ -2628,7 +2988,7 @@ export default function MountainRoad({ isMobile = false }: { isMobile?: boolean 
             ref={medianBaseRef}
             args={[medianBaseGeo, undefined, worldProps.medianBlocks.length]}
             material={roadMaterials.medianMat}
-            castShadow
+            castShadow={!isMobile}
             receiveShadow
           />
           <instancedMesh
@@ -2644,7 +3004,7 @@ export default function MountainRoad({ isMobile = false }: { isMobile?: boolean 
         <instancedMesh
           ref={medianNoseRef}
           args={[medianNoseGeo, undefined, worldProps.medianNoses.length]}
-          castShadow
+          castShadow={!isMobile}
           receiveShadow
         >
           <meshStandardMaterial color="#facc15" roughness={0.62} />
@@ -2748,7 +3108,7 @@ export default function MountainRoad({ isMobile = false }: { isMobile?: boolean 
               <instancedMesh
                 ref={concretePoleMastRef}
                 args={[concPoleMastGeo, undefined, concretePoles.length]}
-                castShadow
+                castShadow={!isMobile}
               >
                 <meshStandardMaterial
                   map={concreteTexHandle.texture}
@@ -2772,7 +3132,7 @@ export default function MountainRoad({ isMobile = false }: { isMobile?: boolean 
               <instancedMesh
                 ref={woodPoleMastRef}
                 args={[woodPoleMastGeo, undefined, woodPoles.length]}
-                castShadow
+                castShadow={!isMobile}
               >
                 <meshStandardMaterial
                   map={fenceWoodTex.map}
@@ -2834,94 +3194,100 @@ export default function MountainRoad({ isMobile = false }: { isMobile?: boolean 
               <meshStandardMaterial color="#475569" metalness={0.48} roughness={0.56} />
             </instancedMesh>
           )}
-          <lineSegments geometry={wireGeo}>
-            <lineBasicMaterial color="#1f2937" />
-          </lineSegments>
+          <lineSegments geometry={wireGeo} material={roadMaterials.wireMat} />
         </>
       )}
 
-      {/* Indian Road Signs & Overhead NH Direction Gantries */}
-      {worldProps.signs.map((sign, idx) => {
-        const faceMat = signFaceMats[sign.kind];
-        if (sign.isGantry) {
-          return (
-            <group
-              key={`sign-${idx}`}
-              position={sign.position}
-              rotation={[0, sign.rotationY, 0]}
-            >
-              {[-10.4, 10.4].map((gx, gi) => (
-                <group key={`gp-${gi}`} position={[gx, 0, 0]}>
-                  <mesh position={[0, 0.14, 0]} material={roadMaterials.bridgePierMat} receiveShadow>
-                    <cylinderGeometry args={[0.42, 0.48, 0.4, 8]} />
-                  </mesh>
-                  <mesh position={[0, 3.6, 0]} material={roadMaterials.gantryPoleMat} castShadow>
-                    <cylinderGeometry args={[0.18, 0.22, 7.2, 8]} />
-                  </mesh>
-                </group>
-              ))}
-              <mesh position={[0, 6.75, 0]} material={roadMaterials.gantryBeamMat} castShadow>
-                <boxGeometry args={[21.4, 0.42, 0.42]} />
-              </mesh>
-              <mesh position={[-4.2, 6.3, 0.3]} material={faceMat} castShadow>
-                <boxGeometry args={[8.4, 2.8, 0.14]} />
-              </mesh>
+      {/* Indian Road Signs (Instanced) & Overhead NH Direction Gantries */}
+      {nonGantrySigns.length > 0 && (
+        <>
+          <instancedMesh
+            ref={signFootingInstRef}
+            args={[signFootingGeo, roadMaterials.bridgePierMat, nonGantrySigns.length]}
+            receiveShadow
+          />
+          <instancedMesh
+            ref={signPostInstRef}
+            args={[signPostGeo, roadMaterials.signPostMat, nonGantrySigns.length]}
+            castShadow={!isMobile}
+          />
+        </>
+      )}
+      {circleSigns.length > 0 && (
+        <instancedMesh
+          ref={signBackCircleInstRef}
+          args={[signCircleBackGeo, roadMaterials.signBackRoundTriMat, circleSigns.length]}
+          castShadow={!isMobile}
+        />
+      )}
+      {triSigns.length > 0 && (
+        <instancedMesh
+          ref={signBackTriInstRef}
+          args={[signTriBackGeo, roadMaterials.signBackRoundTriMat, triSigns.length]}
+          castShadow={!isMobile}
+        />
+      )}
+      {squareSigns.length > 0 && (
+        <instancedMesh
+          ref={signBackSquareInstRef}
+          args={[signSquareBackGeo, roadMaterials.signBackSquareMat, squareSigns.length]}
+          castShadow={!isMobile}
+        />
+      )}
+      {signFaceGroups.map((group) => (
+        <instancedMesh
+          key={`sign-face-${group.kind}`}
+          ref={(el) => {
+            signFaceInstRefs.current[group.kind] = el;
+          }}
+          args={[
+            group.shape === 'circle'
+              ? signCircleFrontGeo
+              : group.shape === 'tri'
+                ? signTriFrontGeo
+                : signSquareFrontGeo,
+            signFaceMats[group.kind],
+            group.signs.length,
+          ]}
+        />
+      ))}
+
+      {gantrySigns.map((sign, idx) => (
+        <group
+          key={`gantry-${idx}`}
+          position={sign.position}
+          rotation={[0, sign.rotationY, 0]}
+        >
+          {[-10.4, 10.4].map((gx, gi) => (
+            <group key={`gp-${gi}`} position={[gx, 0, 0]}>
+              <mesh
+                position={[0, 0.14, 0]}
+                geometry={gantryFootGeo}
+                material={roadMaterials.bridgePierMat}
+                receiveShadow
+              />
+              <mesh
+                position={[0, 3.6, 0]}
+                geometry={gantryPoleGeo}
+                material={roadMaterials.gantryPoleMat}
+                castShadow={!isMobile}
+              />
             </group>
-          );
-        }
-
-        const isCircle = sign.kind.startsWith('speed-') || sign.kind === 'no-overtake';
-        const isTriangle =
-          sign.kind === 'breaker-warn' ||
-          sign.kind === 'narrow-bridge' ||
-          sign.kind === 'steep-climb' ||
-          sign.kind === 'steep-descent' ||
-          sign.kind === 'hairpin-left' ||
-          sign.kind === 'hairpin-right' ||
-          sign.kind === 'pedestrian-warn';
-
-        return (
-          <group
-            key={`sign-${idx}`}
-            position={sign.position}
-            rotation={[0, sign.rotationY, 0]}
-          >
-            {/* Concrete Ground Footing Collar */}
-            <mesh geometry={signFootingGeo} material={roadMaterials.bridgePierMat} receiveShadow />
-            <mesh position={[0, 1.35, 0]} material={roadMaterials.signPostMat} castShadow={!isMobile}>
-              <cylinderGeometry args={[0.042, 0.046, 2.7, 8]} />
-            </mesh>
-            {isCircle ? (
-              <group position={[0, 2.45, 0.048]}>
-                <mesh
-                  geometry={signCircleBackGeo}
-                  material={roadMaterials.signBackRoundTriMat}
-                  castShadow={!isMobile}
-                />
-                <mesh geometry={signCircleFrontGeo} material={faceMat} />
-              </group>
-            ) : isTriangle ? (
-              <group position={[0, 2.46, 0.048]}>
-                <mesh
-                  geometry={signTriBackGeo}
-                  material={roadMaterials.signBackRoundTriMat}
-                  castShadow={!isMobile}
-                />
-                <mesh geometry={signTriFrontGeo} material={faceMat} />
-              </group>
-            ) : (
-              <group position={[0, 2.45, 0.048]}>
-                <mesh material={roadMaterials.signBackSquareMat} castShadow={!isMobile}>
-                  <boxGeometry args={[0.88, 0.88, 0.032]} />
-                </mesh>
-                <mesh position={[0, 0, 0.018]} material={faceMat}>
-                  <planeGeometry args={[0.84, 0.84]} />
-                </mesh>
-              </group>
-            )}
-          </group>
-        );
-      })}
+          ))}
+          <mesh
+            position={[0, 6.75, 0]}
+            geometry={gantryBeamGeo}
+            material={roadMaterials.gantryBeamMat}
+            castShadow={!isMobile}
+          />
+          <mesh
+            position={[-4.2, 6.3, 0.3]}
+            geometry={gantryBoardGeo}
+            material={signFaceMats[sign.kind]}
+            castShadow={!isMobile}
+          />
+        </group>
+      ))}
     </group>
   );
 }

@@ -9,6 +9,22 @@ export default function nextConfig(phase: string): NextConfig {
     typescript: {
       ignoreBuildErrors: false,
     },
+    async redirects() {
+      return [
+        {
+          source: '/',
+          has: [{ type: 'host', value: 'www.drivingworld.xyz' }],
+          destination: 'https://drivingworld.xyz/',
+          permanent: true,
+        },
+        {
+          source: '/:path+',
+          has: [{ type: 'host', value: 'www.drivingworld.xyz' }],
+          destination: 'https://drivingworld.xyz/:path+',
+          permanent: true,
+        },
+      ];
+    },
     // Allow access to remote image placeholder.
     images: {
       remotePatterns: [

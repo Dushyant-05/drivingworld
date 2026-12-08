@@ -75,13 +75,9 @@ export default function MainMenu({
       >
         {/* Top-Left: DrivingWorld Branding & Tagline */}
         <div className="menu-reveal flex flex-col items-start shrink-0">
-          <div
-            role="heading"
-            aria-level={2}
-            className="font-[family-name:var(--font-display)] text-4xl sm:text-6xl lg:text-7xl font-bold tracking-tight text-white leading-none drop-shadow-md"
-          >
+          <h1 className="font-[family-name:var(--font-display)] text-4xl sm:text-6xl lg:text-7xl font-bold tracking-tight text-white leading-none drop-shadow-md">
             DRIVINGWORLD
-          </div>
+          </h1>
           <p className="mt-2 text-xs sm:text-sm lg:text-base font-semibold tracking-[0.28em] text-amber-400/90 uppercase drop-shadow-sm">
             OPEN WORLD CAR SIMULATOR
           </p>

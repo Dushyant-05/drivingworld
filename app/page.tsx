@@ -7,7 +7,7 @@ const websiteJsonLd = {
   alternateName: ['Driving World', 'DrivingWorld Simulator'],
   url: 'https://drivingworld.xyz/',
   description:
-    'Free open world 3D driving simulator with realistic vehicle physics, scenic mountain roads, and highways.',
+    'Explore a vast open world in a 3D driving simulator. Experience realistic vehicle physics, scenic roads, immersive environments and free browser-based driving.',
 } as const;
 
 const videoGameJsonLd = {
@@ -15,11 +15,20 @@ const videoGameJsonLd = {
   '@type': 'VideoGame',
   name: 'DrivingWorld',
   url: 'https://drivingworld.xyz/',
+  image: 'https://drivingworld.xyz/drivingworld-og.png',
   description:
-    'Explore a vast open world in DrivingWorld, a free 3D browser driving simulator featuring scenic mountain roads, highways, villages, forests, countryside and realistic vehicle physics. Play online without downloading.',
+    'Explore a vast open world in a 3D driving simulator. Experience realistic vehicle physics, scenic roads, immersive environments and free browser-based driving.',
   genre: 'Driving Simulator',
+  applicationCategory: 'Game',
   gamePlatform: 'Web Browser',
+  operatingSystem: 'Web Browser',
+  inLanguage: 'en',
   isAccessibleForFree: true,
+  offers: {
+    '@type': 'Offer',
+    price: '0',
+    priceCurrency: 'USD',
+  },
 } as const;
 
 export default function HomePage() {

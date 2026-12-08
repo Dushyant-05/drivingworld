@@ -26,6 +26,7 @@ interface SettingsModalProps {
   settings: GameSettings;
   cameraMode: CameraMode;
   isTouchDevice: boolean;
+  isSimulatedLandscape?: boolean;
   onChange: (next: GameSettings) => void;
   onCameraModeChange: (mode: CameraMode) => void;
   onResetDefaults: () => void;
@@ -213,7 +214,7 @@ function RangeSlider({
         disabled={disabled}
         value={value}
         onChange={(e) => onChange(parseFloat(e.target.value))}
-        className="flex-1 h-2 bg-white/15 appearance-none cursor-pointer accent-amber-500 rounded-full touch-pan-y disabled:opacity-40 disabled:cursor-not-allowed"
+        className="flex-1 h-2 bg-white/15 appearance-none cursor-pointer accent-amber-500 rounded-full touch-auto disabled:opacity-40 disabled:cursor-not-allowed"
       />
       <span className="w-14 text-right font-mono text-xs sm:text-sm text-slate-200 tabular-nums shrink-0">
         {displayValue}
@@ -264,6 +265,7 @@ export default function SettingsModal({
   settings,
   cameraMode,
   isTouchDevice,
+  isSimulatedLandscape = false,
   onChange,
   onCameraModeChange,
   onResetDefaults,
@@ -347,6 +349,13 @@ export default function SettingsModal({
   const selectedPaint =
     PAINT_FINISHES.find((p) => p.hex === settings.paintColor)?.name ?? 'Custom';
 
+  const effectiveViewportWidth = isSimulatedLandscape
+    ? Math.max(viewportInfo.width, viewportInfo.height)
+    : viewportInfo.width;
+  const effectiveViewportHeight = isSimulatedLandscape
+    ? Math.min(viewportInfo.width, viewportInfo.height)
+    : viewportInfo.height;
+
   const activeCategoryMeta = CATEGORIES.find((c) => c.id === activeCategory)!;
 
   return (
@@ -357,16 +366,29 @@ export default function SettingsModal({
       initial={{ opacity: 0.01 }}
       animate={{ opacity: 1 }}
       transition={{ duration: 0.14, ease: 'easeOut' }}
-      className="fixed inset-0 z-40 w-full h-dvh overflow-hidden flex flex-col bg-[#080A0F]/[0.98] text-slate-100 select-none touch-manipulation"
-      style={{
-        paddingTop: 'env(safe-area-inset-top)',
-        paddingBottom: 'env(safe-area-inset-bottom)',
-        paddingLeft: 'env(safe-area-inset-left)',
-        paddingRight: 'env(safe-area-inset-right)',
-      }}
+      className="absolute inset-0 z-40 w-full h-full overflow-hidden flex flex-col bg-[#080A0F]/[0.98] text-slate-100 select-none touch-manipulation"
+      style={
+        isSimulatedLandscape
+          ? {
+              paddingLeft: 'env(safe-area-inset-bottom)',
+              paddingRight: 'env(safe-area-inset-top)',
+              paddingTop: 'env(safe-area-inset-left)',
+              paddingBottom: 'env(safe-area-inset-right)',
+            }
+          : {
+              paddingTop: 'env(safe-area-inset-top)',
+              paddingBottom: 'env(safe-area-inset-bottom)',
+              paddingLeft: 'env(safe-area-inset-left)',
+              paddingRight: 'env(safe-area-inset-right)',
+            }
+      }
     >
       {/* Top Bar */}
-      <header className="shrink-0 flex items-center justify-between gap-4 px-5 sm:px-8 lg:px-12 h-16 sm:h-20 border-b border-white/[0.08] bg-[#080A0F]">
+      <header
+        className={`shrink-0 flex items-center justify-between gap-4 border-b border-white/[0.08] bg-[#080A0F] ${
+          isSimulatedLandscape ? 'px-5 h-14' : 'px-5 sm:px-8 lg:px-12 h-16 sm:h-20'
+        }`}
+      >
         <div className="flex items-center gap-4 sm:gap-6 min-w-0">
           <button
             ref={backButtonRef}
@@ -395,8 +417,10 @@ export default function SettingsModal({
             className="min-h-[40px] px-3 sm:px-4 inline-flex items-center gap-2 border border-white/12 bg-white/[0.02] hover:bg-white/[0.06] hover:border-white/25 text-xs font-medium tracking-wider text-slate-300 hover:text-white transition-colors cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
           >
             <RotateCcw className="w-3.5 h-3.5 text-slate-400" />
-            <span className="sm:hidden">Reset</span>
-            <span className="hidden sm:inline">Reset Defaults</span>
+            <span className={isSimulatedLandscape ? 'inline' : 'hidden sm:inline'}>
+              Reset Defaults
+            </span>
+            <span className={isSimulatedLandscape ? 'hidden' : 'sm:hidden'}>Reset</span>
           </button>
 
           {!isTouchDevice && (
@@ -407,37 +431,51 @@ export default function SettingsModal({
         </div>
       </header>
 
-      {/* Mobile / Narrow Tablet Horizontal Category Tabs */}
-      <nav
-        aria-label="Settings categories"
-        className="md:hidden shrink-0 flex items-center overflow-x-auto border-b border-white/[0.08] bg-[#0B0E15]/80 px-4 gap-1"
-      >
-        {CATEGORIES.map((cat) => {
-          const Icon = cat.icon;
-          const active = activeCategory === cat.id;
-          return (
-            <button
-              key={cat.id}
-              type="button"
-              onClick={() => setActiveCategory(cat.id)}
-              className={`min-h-[48px] px-4 inline-flex items-center gap-2 text-xs font-semibold tracking-wider uppercase border-b-2 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-                active
-                  ? 'border-amber-400 text-amber-400'
-                  : 'border-transparent text-slate-400 hover:text-slate-200'
-              }`}
-            >
-              <Icon className="w-3.5 h-3.5" />
-              <span>{cat.label}</span>
-            </button>
-          );
-        })}
-      </nav>
+      {/* Mobile / Narrow Portrait Horizontal Category Tabs */}
+      {!isSimulatedLandscape && (
+        <nav
+          aria-label="Settings categories"
+          className="md:hidden shrink-0 flex items-center overflow-x-auto border-b border-white/[0.08] bg-[#0B0E15]/80 px-4 gap-1"
+        >
+          {CATEGORIES.map((cat) => {
+            const Icon = cat.icon;
+            const active = activeCategory === cat.id;
+            return (
+              <button
+                key={cat.id}
+                type="button"
+                onClick={() => setActiveCategory(cat.id)}
+                className={`min-h-[48px] px-4 inline-flex items-center gap-2 text-xs font-semibold tracking-wider uppercase border-b-2 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                  active
+                    ? 'border-amber-400 text-amber-400'
+                    : 'border-transparent text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                <Icon className="w-3.5 h-3.5" />
+                <span>{cat.label}</span>
+              </button>
+            );
+          })}
+        </nav>
+      )}
 
       {/* Main Split Body */}
-      <div className="flex-1 min-h-0 grid grid-cols-1 md:grid-cols-[260px_minmax(0,1fr)] lg:grid-cols-[300px_minmax(0,1fr)]">
-        {/* Desktop / Tablet Sidebar Navigation */}
-        <aside className="hidden md:flex flex-col justify-between border-r border-white/[0.08] bg-[#0A0D14]/70 p-5 lg:p-7">
-          <nav aria-label="Settings categories" className="space-y-1.5">
+      <div
+        className={`flex-1 min-h-0 grid ${
+          isSimulatedLandscape
+            ? 'grid-cols-[205px_minmax(0,1fr)]'
+            : 'grid-cols-1 md:grid-cols-[260px_minmax(0,1fr)] lg:grid-cols-[300px_minmax(0,1fr)]'
+        }`}
+      >
+        {/* Desktop / Tablet / Landscape Sidebar Navigation */}
+        <aside
+          className={`${
+            isSimulatedLandscape
+              ? 'flex flex-col justify-between border-r border-white/[0.08] bg-[#0A0D14]/70 p-3.5 overflow-y-auto overscroll-contain touch-auto'
+              : 'hidden md:flex flex-col justify-between border-r border-white/[0.08] bg-[#0A0D14]/70 p-5 lg:p-7'
+          }`}
+        >
+          <nav aria-label="Settings categories" className="space-y-1">
             {CATEGORIES.map((cat) => {
               const Icon = cat.icon;
               const active = activeCategory === cat.id;
@@ -446,7 +484,9 @@ export default function SettingsModal({
                   key={cat.id}
                   type="button"
                   onClick={() => setActiveCategory(cat.id)}
-                  className={`w-full text-left px-4 py-3.5 flex items-start gap-3.5 border transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 ${
+                  className={`w-full text-left flex items-start gap-3 border transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 ${
+                    isSimulatedLandscape ? 'px-3 py-2.5' : 'px-4 py-3.5 gap-3.5'
+                  } ${
                     active
                       ? 'bg-white/[0.06] border-white/15 text-white'
                       : 'bg-transparent border-transparent text-slate-400 hover:text-slate-200 hover:bg-white/[0.025]'
@@ -470,11 +510,15 @@ export default function SettingsModal({
             })}
           </nav>
 
-          <div className="pt-5 border-t border-white/[0.08] text-xs text-slate-500 space-y-1.5">
+          <div
+            className={`border-t border-white/[0.08] text-xs text-slate-500 space-y-1.5 ${
+              isSimulatedLandscape ? 'pt-3 mt-3' : 'pt-5'
+            }`}
+          >
             <div className="flex items-center justify-between">
               <span>Viewport</span>
               <span className="font-mono text-slate-300 tabular-nums">
-                {viewportInfo.width} × {viewportInfo.height}
+                {effectiveViewportWidth} × {effectiveViewportHeight}
               </span>
             </div>
             <div className="flex items-center justify-between">
@@ -487,8 +531,14 @@ export default function SettingsModal({
         </aside>
 
         {/* Scrollable Content Pane */}
-        <div className="min-h-0 overflow-y-auto touch-pan-y">
-          <div className="max-w-4xl px-5 sm:px-8 lg:px-14 py-6 sm:py-10">
+        <div className="min-h-0 overflow-y-auto overscroll-contain touch-auto">
+          <div
+            className={`max-w-4xl ${
+              isSimulatedLandscape
+                ? 'px-6 py-5'
+                : 'px-5 sm:px-8 lg:px-14 py-6 sm:py-10'
+            }`}
+          >
             <div className="pb-5 border-b border-white/[0.08]">
               <h2 className="font-[family-name:var(--font-display)] text-2xl sm:text-3xl font-semibold tracking-wide text-white">
                 {activeCategoryMeta.label}
@@ -518,7 +568,7 @@ export default function SettingsModal({
 
                 <SettingRow
                   title="Render Resolution Scale"
-                  description={`Scales WebGL pixel density relative to your display (${viewportInfo.width} × ${viewportInfo.height} viewport).`}
+                  description={`Scales WebGL pixel density relative to your display (${effectiveViewportWidth} × ${effectiveViewportHeight} viewport).`}
                 >
                   <SegmentedOption<ResolutionScale>
                     value={settings.resolutionScale}
@@ -691,7 +741,11 @@ export default function SettingsModal({
                     Standard desktop driving and camera inputs.
                   </p>
 
-                  <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 border-t border-l border-white/[0.08]">
+                  <div
+                    className={`mt-4 grid border-t border-l border-white/[0.08] ${
+                      isSimulatedLandscape ? 'grid-cols-2' : 'grid-cols-1 sm:grid-cols-2'
+                    }`}
+                  >
                     {KEYBOARD_BINDINGS.map((item) => (
                       <div
                         key={item.action}
@@ -787,7 +841,11 @@ export default function SettingsModal({
                     </div>
                   </div>
 
-                  <div className="mt-4 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
+                  <div
+                    className={`mt-4 grid gap-2.5 ${
+                      isSimulatedLandscape ? 'grid-cols-3' : 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-6'
+                    }`}
+                  >
                     {PAINT_FINISHES.map((finish) => {
                       const selected = settings.paintColor === finish.hex;
                       return (

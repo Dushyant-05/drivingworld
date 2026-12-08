@@ -28,35 +28,35 @@ export const metadata: Metadata = {
   metadataBase: new URL('https://drivingworld.xyz'),
   applicationName: 'DrivingWorld',
   title: {
-    default: 'DrivingWorld – Free Open World 3D Driving Simulator',
+    default: 'DrivingWorld – Free Open World Driving Simulator',
     template: '%s | DrivingWorld',
   },
   description:
-    'Explore a vast open world in DrivingWorld, a free 3D browser driving simulator with scenic mountain roads, highways, villages, and realistic physics.',
+    'Explore a vast open world in a 3D driving simulator. Experience realistic vehicle physics, scenic roads, immersive environments and free browser-based driving.',
   alternates: {
     canonical: 'https://drivingworld.xyz/',
   },
   openGraph: {
     type: 'website',
     siteName: 'DrivingWorld',
-    title: 'DrivingWorld – Free Open World 3D Driving Simulator',
+    title: 'DrivingWorld – Free Open World Driving Simulator',
     description:
-      'Explore a vast open world in DrivingWorld, a free 3D browser driving simulator with scenic mountain roads, highways, villages, and realistic physics.',
+      'Explore a vast open world in a 3D driving simulator. Experience realistic vehicle physics, scenic roads, immersive environments and free browser-based driving.',
     url: 'https://drivingworld.xyz/',
     images: [
       {
         url: 'https://drivingworld.xyz/drivingworld-og.png',
         width: 1200,
         height: 630,
-        alt: 'DrivingWorld – Free Open World Driving Simulator featuring an off-road SUV on a scenic mountain highway',
+        alt: 'DrivingWorld – Free Open World Driving Simulator',
       },
     ],
   },
   twitter: {
     card: 'summary_large_image',
-    title: 'DrivingWorld – Free Open World 3D Driving Simulator',
+    title: 'DrivingWorld – Free Open World Driving Simulator',
     description:
-      'Explore a vast open world in DrivingWorld, a free 3D browser driving simulator with scenic mountain roads, highways, villages, and realistic physics.',
+      'Explore a vast open world in a 3D driving simulator. Experience realistic vehicle physics, scenic roads, immersive environments and free browser-based driving.',
     images: ['https://drivingworld.xyz/drivingworld-og.png'],
   },
   icons: {

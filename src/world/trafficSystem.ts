@@ -279,10 +279,24 @@ function canVehicleEnterBranch(kind: TrafficVehicleKind, branchId: RoadId): bool
   return true;
 }
 
+const ROAD_BUCKET_INDEX: Record<RoadId, number> = {
+  main: 0,
+  'rural-tea-link': 1,
+  'hill-valley-connector': 2,
+  'central-valley-road': 3,
+  'riverside-boulevard': 4,
+};
+
+function makeSpatialKey(roadId: RoadId, cx: number, cz: number): number {
+  return (ROAD_BUCKET_INDEX[roadId] * 4096 + (cx + 1024)) * 4096 + (cz + 1024);
+}
+
 export class IndianTrafficManager {
   public readonly units: TrafficUnitState[];
   private readonly mainJunctions: MainJunctionNode[] = [];
   private readonly branchEndpoints = new Map<RoadId, BranchEndpoints>();
+  private readonly spatialBuckets = new Map<number, number[]>();
+  private readonly bucketPool: number[][] = [];
   private densityTimer = 0;
 
   constructor() {
@@ -1345,21 +1359,25 @@ export class IndianTrafficManager {
     let farthestIdx = -1;
     let farthestDistSq = -1;
 
-    // Lightweight Spatial Bucketing Grid (Cell size = 60m)
+    // Lightweight Spatial Bucketing Grid (Cell size = 60m) with zero per-frame allocations
     // Avoids O(N^2) pairwise checks across all 44 vehicles.
     const CELL_SIZE = 60.0;
-    const bucketMap = new Map<string, number[]>();
-    const unitCells: string[] = new Array(this.units.length);
+    const bucketMap = this.spatialBuckets;
+    const pool = this.bucketPool;
+    for (const arr of bucketMap.values()) {
+      arr.length = 0;
+      pool.push(arr);
+    }
+    bucketMap.clear();
 
     for (let i = 0; i < this.units.length; i++) {
       const u = this.units[i];
       const cx = Math.floor(u.position.x / CELL_SIZE);
       const cz = Math.floor(u.position.z / CELL_SIZE);
-      const key = `${u.roadId}:${cx},${cz}`;
-      unitCells[i] = key;
+      const key = makeSpatialKey(u.roadId, cx, cz);
       let bucket = bucketMap.get(key);
       if (!bucket) {
-        bucket = [];
+        bucket = pool.pop() ?? [];
         bucketMap.set(key, bucket);
       }
       bucket.push(i);
@@ -1452,7 +1470,7 @@ export class IndianTrafficManager {
 
       for (let dcx = -1; dcx <= 1; dcx++) {
         for (let dcz = -1; dcz <= 1; dcz++) {
-          const neighborKey = `${u.roadId}:${uCx + dcx},${uCz + dcz}`;
+          const neighborKey = makeSpatialKey(u.roadId, uCx + dcx, uCz + dcz);
           const bucket = bucketMap.get(neighborKey);
           if (!bucket) continue;
 
