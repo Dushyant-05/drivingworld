@@ -5,7 +5,7 @@ import * as THREE from 'three';
 import { useFrame } from '@react-three/fiber';
 import type RAPIER from '@dimforge/rapier3d-compat';
 import type { PhysicsEnvironment } from '@/src/physics/rapierWorld';
-import type { GameMode, VehicleTelemetry } from '@/src/types/game';
+import type { GameMode, GraphicsQuality, VehicleTelemetry } from '@/src/types/game';
 import {
   IndianTrafficManager,
   TRAFFIC_UNIT_COUNT,
@@ -25,6 +25,7 @@ interface IndianTrafficProps {
   physicsEnvRef: React.MutableRefObject<PhysicsEnvironment | null>;
   physicsReady: boolean;
   isMobile?: boolean;
+  graphicsQuality?: GraphicsQuality;
 }
 
 interface RapierTrafficHandle {
@@ -121,6 +122,7 @@ export default function IndianTraffic({
   physicsEnvRef,
   physicsReady,
   isMobile = false,
+  graphicsQuality = 'high',
 }: IndianTrafficProps) {
   const [trafficManager] = useState(() => new IndianTrafficManager());
   const unitCount = TRAFFIC_UNIT_COUNT;
@@ -281,12 +283,34 @@ export default function IndianTraffic({
     const handles = rapierHandlesRef.current;
     const env = physicsEnvRef.current;
 
-    const visRadiusSq = isMobile ? 300 * 300 : 420 * 420;
-    const shadowRadiusSq = isMobile ? 75 * 75 : 120 * 120;
-    const contactShadowSq = isMobile ? 115 * 115 : 165 * 165;
-    const wheelAnimSq = isMobile ? 140 * 140 : 210 * 210;
-    const physicsRadiusSq = isMobile ? 220 * 220 : 350 * 350;
-    let shadowTogglesLeft = isMobile ? 2 : 8;
+    const isLow = graphicsQuality === 'low';
+    const isMed = graphicsQuality === 'medium';
+    const visRadiusSq = isLow
+      ? (isMobile ? 240 * 240 : 340 * 340)
+      : isMed
+        ? (isMobile ? 280 * 280 : 390 * 390)
+        : (isMobile ? 320 * 320 : 440 * 440);
+    const shadowRadiusSq = isLow
+      ? 0
+      : isMed
+        ? (isMobile ? 45 * 45 : 75 * 75)
+        : (isMobile ? 75 * 75 : 120 * 120);
+    const contactShadowSq = isLow
+      ? (isMobile ? 75 * 75 : 110 * 110)
+      : isMed
+        ? (isMobile ? 95 * 95 : 140 * 140)
+        : (isMobile ? 120 * 120 : 170 * 170);
+    const wheelAnimSq = isLow
+      ? (isMobile ? 60 * 60 : 90 * 90)
+      : isMed
+        ? (isMobile ? 95 * 95 : 145 * 145)
+        : (isMobile ? 140 * 140 : 210 * 210);
+    const physicsRadiusSq = isLow
+      ? (isMobile ? 180 * 180 : 260 * 260)
+      : isMed
+        ? (isMobile ? 200 * 200 : 300 * 300)
+        : (isMobile ? 220 * 220 : 350 * 350);
+    let shadowTogglesLeft = isLow ? 0 : isMobile ? 2 : 8;
 
     for (let i = 0; i < units.length; i++) {
       const u = units[i];

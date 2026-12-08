@@ -294,12 +294,24 @@ export default function SkyAndLighting({
 
       {/* Custom Procedural GLSL Atmospheric Sky & Two-Layer Cloud Dome */}
       <mesh ref={domeRef} material={skyMaterial} renderOrder={-10} frustumCulled={false}>
-        <sphereGeometry args={[2800, 48, 32]} />
+        <sphereGeometry
+          args={[
+            2800,
+            isMobile || graphicsQuality === 'low' ? 24 : 48,
+            isMobile || graphicsQuality === 'low' ? 16 : 32,
+          ]}
+        />
       </mesh>
 
       {/* Balanced Late-Afternoon Sky & Sun IBL Reflection Dome */}
       <Environment
-        resolution={isSoftwareGl ? 64 : isMobile ? 128 : 256}
+        resolution={
+          isSoftwareGl || graphicsQuality === 'low'
+            ? 64
+            : isMobile || graphicsQuality === 'medium'
+              ? 128
+              : 256
+        }
         frames={1}
         environmentIntensity={0.92}
       >

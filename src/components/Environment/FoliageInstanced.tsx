@@ -2899,10 +2899,10 @@ export default function FoliageInstanced({
   }, [geos, mats, tex]);
 
   const castTrunkShadows = isMobile
-    ? graphicsQuality === 'high' || graphicsQuality === 'ultra'
-    : graphicsQuality !== 'low';
-  // Alpha-tested double-sided leaf cards casting into shadow map are prohibitively expensive on mobile GPUs
-  const castLeafShadows = !isMobile && graphicsQuality !== 'low';
+    ? graphicsQuality === 'ultra'
+    : graphicsQuality === 'high' || graphicsQuality === 'ultra';
+  // Alpha-tested double-sided leaf cards casting into shadow map are prohibitively expensive on mobile GPUs & low/medium GPUs
+  const castLeafShadows = !isMobile && (graphicsQuality === 'high' || graphicsQuality === 'ultra');
 
   return (
     <group>

@@ -6,6 +6,7 @@ import { RotateCw, Smartphone } from 'lucide-react';
 import { useControls } from '@/src/hooks/useControls';
 import { useDeviceEnvironment } from '@/src/hooks/useDeviceEnvironment';
 import { EngineAudioSystem } from '@/src/systems/audioEngine';
+import { getRenderProfile } from '@/src/systems/webglDetect';
 import type {
   CameraMode,
   GameMode,
@@ -105,6 +106,8 @@ function tryLockLandscape(force = false) {
   }
 }
 
+const SETTINGS_STORAGE_KEY = 'drivingworld_settings_v3';
+
 const DEFAULT_SETTINGS: GameSettings = {
   graphicsQuality: 'high',
   resolutionScale: 1,
@@ -123,6 +126,45 @@ const DEFAULT_SETTINGS: GameSettings = {
   paintColor: '#efe8d8',
 };
 
+function getInitialSettings(): GameSettings {
+  if (typeof window === 'undefined') {
+    return DEFAULT_SETTINGS;
+  }
+  try {
+    const saved = localStorage.getItem(SETTINGS_STORAGE_KEY);
+    if (saved) {
+      const parsed = JSON.parse(saved);
+      if (parsed && typeof parsed === 'object') {
+        return { ...DEFAULT_SETTINGS, ...parsed };
+      }
+    }
+  } catch {
+    // Ignore localStorage access errors
+  }
+
+  // Device-Adaptive Auto Default:
+  // Low-end mobile / software WebGL gets 'low', mid-range gets 'medium', capable hardware gets 'high'
+  const profile = getRenderProfile();
+  let defaultQuality: GameSettings['graphicsQuality'] = 'high';
+  let defaultFrameLimit: GameSettings['frameRateLimit'] = 'native';
+
+  if (profile.isSoftwareGl || profile.hardwareTier === 'low') {
+    defaultQuality = 'low';
+    defaultFrameLimit = profile.isCompactMobile ? 30 : 60;
+  } else if (profile.hardwareTier === 'mid' || profile.isCompactMobile) {
+    defaultQuality = 'medium';
+    defaultFrameLimit = profile.isCompactMobile ? 60 : 'native';
+  } else {
+    defaultQuality = 'high';
+  }
+
+  return {
+    ...DEFAULT_SETTINGS,
+    graphicsQuality: defaultQuality,
+    frameRateLimit: defaultFrameLimit,
+  };
+}
+
 export default function App() {
   const [gameMode, setGameMode] = useState<GameMode>('menu');
   const [cameraMode, setCameraMode] = useState<CameraMode>('chase');
@@ -138,8 +180,8 @@ export default function App() {
   const showPortraitOverlay = gameMode === 'playing' && isTouchDevice && isPortrait;
   const isMobilePortraitMenu = gameMode === 'menu' && isTouchDevice && isPortrait;
 
-  const [settings, setSettings] = useState<GameSettings>(DEFAULT_SETTINGS);
-  const [committedSettings, setCommittedSettings] = useState<GameSettings>(DEFAULT_SETTINGS);
+  const [settings, setSettings] = useState<GameSettings>(() => getInitialSettings());
+  const [committedSettings, setCommittedSettings] = useState<GameSettings>(() => getInitialSettings());
 
   const [audioSystem] = useState(() => new EngineAudioSystem());
 
@@ -197,16 +239,27 @@ export default function App() {
     setResetSignal((n) => n + 1);
   }, []);
 
+  const persistSettings = useCallback((newSettings: GameSettings) => {
+    try {
+      if (typeof window !== 'undefined') {
+        localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(newSettings));
+      }
+    } catch {
+      // Ignore localStorage write errors
+    }
+  }, []);
+
   const handleToggleMenu = useCallback(() => {
     if (activeModal !== 'none') {
       if (activeModal === 'settings') {
         setCommittedSettings(settings);
+        persistSettings(settings);
       }
       setActiveModal('none');
       return;
     }
     setGameMode((prev) => (prev === 'playing' ? 'menu' : 'playing'));
-  }, [activeModal, settings]);
+  }, [activeModal, settings, persistSettings]);
 
   const handleToggleHud = useCallback(() => {
     setHudHidden((prev) => !prev);
@@ -223,13 +276,32 @@ export default function App() {
   const handleCloseModal = useCallback(() => {
     if (activeModal === 'settings') {
       setCommittedSettings(settings);
+      persistSettings(settings);
     }
     setActiveModal('none');
-  }, [activeModal, settings]);
+  }, [activeModal, settings, persistSettings]);
 
   const handleResetDefaults = useCallback(() => {
-    setSettings(DEFAULT_SETTINGS);
-  }, []);
+    const profile = getRenderProfile();
+    const defaultQuality: GameSettings['graphicsQuality'] =
+      profile.isSoftwareGl || profile.hardwareTier === 'low'
+        ? 'low'
+        : profile.hardwareTier === 'mid' || profile.isCompactMobile
+          ? 'medium'
+          : 'high';
+    const defaultFrameLimit: GameSettings['frameRateLimit'] =
+      profile.isSoftwareGl || profile.hardwareTier === 'low'
+        ? profile.isCompactMobile ? 30 : 60
+        : profile.isCompactMobile ? 60 : 'native';
+    const reset: GameSettings = {
+      ...DEFAULT_SETTINGS,
+      graphicsQuality: defaultQuality,
+      frameRateLimit: defaultFrameLimit,
+    };
+    setSettings(reset);
+    setCommittedSettings(reset);
+    persistSettings(reset);
+  }, [persistSettings]);
 
   const handleOpenMenu = useCallback(() => {
     setGameMode('menu');
@@ -309,11 +381,13 @@ export default function App() {
       settings.environmentVolume,
     );
     setCommittedSettings(settings);
+    persistSettings(settings);
     setActiveModal('none');
     setGameMode('playing');
   }, [
     audioSystem,
     settings,
+    persistSettings,
   ]);
 
   const isModalOpen = activeModal !== 'none';

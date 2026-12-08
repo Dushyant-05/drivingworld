@@ -502,13 +502,13 @@ function AdaptivePerformanceController({
           triggerShadow = true;
         } else if (gameMode !== 'playing') {
           // Idle menu: static hero Jeep; occasional refresh keeps passing traffic shadows accurate
-          if (shadowFrameCounterRef.current % 45 === 0) {
+          if (shadowFrameCounterRef.current % 90 === 0) {
             triggerShadow = true;
           }
         } else {
           const level = adaptiveDetailRef.current;
           const cadence =
-            level >= 2
+            level >= 2 || (isMobile && graphicsQuality === 'medium')
               ? 3
               : level === 1 || isMobile || hardwareTier === 'low' || graphicsQuality === 'medium'
                 ? 2
@@ -715,19 +715,19 @@ const GameCanvas = memo(function GameCanvas({
   const baseMaxDpr =
     renderProfile.isSoftwareGl || settings.graphicsQuality === 'low'
       ? isMobile
-        ? 0.9
-        : 1
+        ? 0.82
+        : 0.95
       : isMobile
         ? settings.graphicsQuality === 'ultra'
-          ? Math.min(2, renderProfile.dpr[1] * 1.25)
+          ? Math.min(1.8, renderProfile.dpr[1] * 1.2)
           : settings.graphicsQuality === 'high'
-            ? Math.min(1.35, renderProfile.dpr[1])
-            : Math.min(1.15, renderProfile.dpr[1])
+            ? Math.min(1.3, renderProfile.dpr[1])
+            : Math.min(1.05, renderProfile.dpr[1])
         : settings.graphicsQuality === 'ultra'
           ? Math.max(renderProfile.dpr[1], 2)
           : settings.graphicsQuality === 'high'
             ? renderProfile.dpr[1]
-            : Math.min(renderProfile.dpr[1], 1.4);
+            : Math.min(renderProfile.dpr[1], 1.25);
   const rawMaxDpr = Math.max(
     0.5,
     Math.min(2.5, Number((baseMaxDpr * settings.resolutionScale).toFixed(2))),
@@ -807,7 +807,11 @@ const GameCanvas = memo(function GameCanvas({
 
         {/* Priority 2: Nearby Structures */}
         {sceneStage >= 2 && (
-          <IndianStructures telemetryRef={telemetryRef} isMobile={isMobile} />
+          <IndianStructures
+            telemetryRef={telemetryRef}
+            isMobile={isMobile}
+            graphicsQuality={settings.graphicsQuality}
+          />
         )}
 
         {/* Priority 3: Foliage & Tea Shrubs */}
@@ -827,6 +831,7 @@ const GameCanvas = memo(function GameCanvas({
             physicsEnvRef={physicsEnvRef}
             physicsReady={physicsReady}
             isMobile={isMobile}
+            graphicsQuality={settings.graphicsQuality}
           />
         )}
 

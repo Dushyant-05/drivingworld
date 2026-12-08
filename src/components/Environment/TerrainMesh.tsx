@@ -580,8 +580,18 @@ export default function TerrainMesh({
   const chunkCacheRef = useRef<Map<string, THREE.Mesh>>(new Map());
   const activeBuilderRef = useRef<IncrementalTerrainChunkBuilder | null>(null);
 
-  const activeChunkRadius = isMobile && graphicsQuality === 'low' ? 1 : 2;
-  const chunkSegs = isMobile ? 48 : 72;
+  const activeChunkRadius =
+    graphicsQuality === 'low'
+      ? 1
+      : graphicsQuality === 'medium' && isMobile
+        ? 1
+        : 2;
+  const chunkSegs =
+    graphicsQuality === 'low'
+      ? (isMobile ? 36 : 48)
+      : graphicsQuality === 'medium'
+        ? (isMobile ? 48 : 60)
+        : (isMobile ? 56 : 72);
 
   const {
     distantGeo,

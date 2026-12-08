@@ -712,7 +712,7 @@ export default function MahindraJeep({
       ))}
 
       {/* Non-shadow warm halogen forward road beam for grounded lighting depth */}
-      {!(isMobile && graphicsQuality === 'low') && (
+      {!(isMobile && (graphicsQuality === 'low' || graphicsQuality === 'medium')) && (
         <>
           <object3D ref={headlightTargetRef} position={[0, -0.35, -18]} />
           <spotLight

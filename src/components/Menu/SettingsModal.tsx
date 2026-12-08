@@ -552,7 +552,7 @@ export default function SettingsModal({
               <div className="divide-y divide-white/[0.07]">
                 <SettingRow
                   title="Graphics Quality"
-                  description="Controls real-time shadow resolution, cloud shader detail, and foliage draw distance."
+                  description="Low (lightweight for entry-level mobile), Medium (balanced 60 FPS), High (standard fidelity), Ultra (maximum visuals)."
                 >
                   <SegmentedOption<GraphicsQuality>
                     value={settings.graphicsQuality}

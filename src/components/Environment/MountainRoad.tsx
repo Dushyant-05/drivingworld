@@ -3046,7 +3046,7 @@ export default function MountainRoad({ isMobile = false }: { isMobile?: boolean 
             ref={edgeMarkerRef}
             args={[edgeMarkerGeo, undefined, worldProps.edgeMarkers.length]}
             material={roadMaterials.bridgeCurbMat}
-            castShadow={!isMobile}
+            castShadow={false}
             receiveShadow
           />
           <instancedMesh

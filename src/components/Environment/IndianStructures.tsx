@@ -4,7 +4,7 @@ import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { useFrame, useThree } from '@react-three/fiber';
-import type { VehicleTelemetry } from '@/src/types/game';
+import type { GraphicsQuality, VehicleTelemetry } from '@/src/types/game';
 import { getWorldPropsData, type StructurePlacement } from '@/src/world/worldData';
 import {
   acquireConcreteNormalTexture,
@@ -202,7 +202,20 @@ const BatchedStructure = memo(function BatchedStructure({
             key={sl.slot}
             geometry={sl.geo}
             material={mat}
-            castShadow={sl.castShadow && !(disableSmallShadows && sl.slot === 'minor')}
+            castShadow={
+              sl.castShadow &&
+              !(
+                disableSmallShadows &&
+                (sl.slot === 'minor' ||
+                  sl.slot === 'timberDark' ||
+                  sl.slot === 'timberMid' ||
+                  sl.slot === 'railingSteel' ||
+                  sl.slot === 'acc' ||
+                  sl.slot === 'pipe' ||
+                  sl.slot === 'winBox' ||
+                  sl.slot === 'lintel')
+              )
+            }
             receiveShadow={sl.receiveShadow}
           />
         );
@@ -2513,6 +2526,7 @@ const InfoBoard = memo(function InfoBoard({
 interface IndianStructuresProps {
   telemetryRef?: React.MutableRefObject<VehicleTelemetry | null>;
   isMobile?: boolean;
+  graphicsQuality?: GraphicsQuality;
 }
 
 interface StructureBucket {
@@ -2525,9 +2539,21 @@ interface StructureBucket {
 export default function IndianStructures({
   telemetryRef,
   isMobile = false,
+  graphicsQuality = 'high',
 }: IndianStructuresProps) {
   const { gl } = useThree();
-  const sectorSize = isMobile ? 280 : 420;
+  const sectorSize =
+    graphicsQuality === 'low'
+      ? isMobile
+        ? 220
+        : 320
+      : graphicsQuality === 'medium'
+        ? isMobile
+          ? 260
+          : 380
+        : isMobile
+          ? 280
+          : 420;
   const worldProps = useMemo(() => getWorldPropsData(), []);
   const [activeSector, setActiveSector] = useState<[number, number]>(() => [
     Math.floor(-2.6 / sectorSize),

@@ -2060,7 +2060,7 @@ export default function LivingWorldDetails({
     }
   });
 
-  const castStructuralShadows = !isMobile && graphicsQuality !== 'low';
+  const castStructuralShadows = !isMobile && (graphicsQuality === 'high' || graphicsQuality === 'ultra');
 
   return (
     <group>
